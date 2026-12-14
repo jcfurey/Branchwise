@@ -19,6 +19,8 @@ const NO_ROWS: ReadonlyArray<number> = [];
  */
 type Walk = {
   lastRow: number;
+  /** Combine each straight run along a branch into one drawing segment. */
+  compactLines: boolean;
   /** The first parent of each row that is loaded and below it, or `NONE`. */
   firstParent: Int32Array;
   /** Every other such parent of each row, in the commit's order, each once. */
@@ -161,6 +163,15 @@ function walkBranch(walk: Walk, start: number, heading: number, isTip: boolean) 
       child = row;
       target = walk.firstParent[row]!;
     } else {
+      // Reserve the usual lane on every row, but draw only one line until
+      // the next bend or commit. A bend always stays one row tall.
+      if (walk.compactLines && lane === from.x) {
+        const end = target === NONE ? walk.lastRow : target - 1;
+        while (row < end && walk.lanesTaken[row + 1] === lane) {
+          row++;
+          takeLane(walk, row);
+        }
+      }
       const to = { x: lane, y: row };
       addLine(walk, branch, child, target, from, to, lane > from.x);
       from = to;
@@ -182,10 +193,25 @@ function joinPoint(walk: Walk, parent: number, row: number): GraphPoint | undefi
   }
   const arrival = walk.arrival[parent]!;
   if (arrival !== NONE) {
-    // The arriving line has one piece per row below the commit it comes from.
     const lines = walk.branches[walk.placedBy[parent]!]!.lines;
     if (lines[arrival]!.child < row) {
-      return lines[arrival - (parent - row)]!.p2;
+      if (!walk.compactLines) {
+        return lines[arrival - (parent - row)]!.p2;
+      }
+      // Up to the arrival, branch lines end in increasing row order. Find
+      // the segment covering this row. Only a vertical can span several rows.
+      let first = Math.max(0, arrival - (parent - row));
+      let last = arrival;
+      while (first < last) {
+        const middle = Math.floor((first + last) / 2);
+        if (lines[middle]!.p2.y < row) {
+          first = middle + 1;
+        } else {
+          last = middle;
+        }
+      }
+      const point = lines[first]!.p2;
+      return point.y === row ? point : { x: point.x, y: row };
     }
   }
   return walk.mergePoints.get(parent)?.get(row);
@@ -229,10 +255,13 @@ function walkMerge(walk: Walk, child: number, parent: number) {
  * `commits` are in display order. When the first row holds the uncommitted
  * changes, that row is the current one and the lines of its edge are drawn as
  * uncommitted; otherwise the row of `commitHead`, if loaded, is current.
+ * `compactLines` lets the renderer skip intermediate points of vertical
+ * lines. By default each branch still has one segment per row it visits.
  */
 export function computeGraphLayout(
   commits: Array<GitCommitNode>,
-  commitHead: string | null
+  commitHead: string | null,
+  { compactLines = false } = {}
 ): GraphLayout {
   const rows = commits.length;
   const rowOf = new Map<string, number>();
@@ -243,6 +272,7 @@ export function computeGraphLayout(
 
   const walk: Walk = {
     lastRow: rows - 1,
+    compactLines,
     ...parentRows(commits, rowOf),
     lanesTaken: new Int32Array(rows),
     dots: Array.from({ length: rows }, () => undefined),

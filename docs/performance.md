@@ -9,8 +9,11 @@ pnpm benchmark:ui
 
 The backend benchmark creates a disposable repository with merges, remote-only history, and
 submodules. It measures history/search, workspace scanning, loading 300/1,000/3,000 rows, finding the
-signed commits among 3,000, hiding one remote, focusing local/remote branches, graph layout, and cancellation. Each case runs three
-sequential samples. The default fixture has 53,158 commits (including the submodule commit),
+signed commits among 3,000, hiding one remote, focusing local/remote branches, and cancellation.
+It also lays out 10,000 rows with merges and a wide page of 1,000 tips whose parent lies beyond
+the page. The last case previews **Push All** with 25 branches one commit ahead of their
+upstreams, without contacting a remote. Each case runs three sequential samples.
+The default fixture has 53,158 commits (including the submodule commit),
 999 merges, 16 remote lanes, and 40 submodules.
 
 The UI benchmark builds the production extension and runs an isolated VS Code workflow using

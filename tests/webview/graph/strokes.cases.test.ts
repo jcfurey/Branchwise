@@ -517,3 +517,65 @@ describe("lines spanning several rows", () => {
     expect(pathsOf(lines("0,0 1,3 LF"), true)).toEqual(["M8,12.0L24,74.9L24,84.0"]);
   });
 });
+
+describe("compact straight branch lines", () => {
+  it("uses one line per straight tail on a page of sibling tips", () => {
+    const tips = Array.from({ length: 1000 }, (_, i) => commit(String(i), "outside"));
+    const layout = computeGraphLayout(tips, "0", { compactLines: true });
+    expect(layout.lanes).toBe(tips.length);
+    expect(layout.branches.reduce((sum, branch) => sum + branch.lines.length, 0)).toBe(999);
+    expect(layout.branches[0]!.lines[0]?.p2).toEqual({ x: 0, y: 999 });
+  });
+
+  it("also bounds the number of lines when the common parent is visible", () => {
+    const tips = Array.from({ length: 1000 }, (_, i) => commit(String(i), "base"));
+    const layout = computeGraphLayout([...tips, commit("base")], "0", { compactLines: true });
+    expect(layout.lanes).toBe(tips.length);
+    expect(layout.branches.reduce((sum, branch) => sum + branch.lines.length, 0)).toBeLessThan(
+      3 * tips.length
+    );
+  });
+
+  it("compacts long lines to separate parents, including a later merge into a straight run", () => {
+    const tips = Array.from({ length: 500 }, (_, i) => commit(String(i), "p" + i));
+    const parents = tips.map((_, i) => commit("p" + i, "outside"));
+    tips[1] = commit("1", "p1", "p0");
+    const layout = computeGraphLayout([...tips, ...parents], "0", { compactLines: true });
+    expect(layout.branches.reduce((sum, branch) => sum + branch.lines.length, 0)).toBeLessThan(
+      4 * tips.length
+    );
+    expect(layout.branches[0]!.lines.at(-1)).toMatchObject({
+      child: 1,
+      parent: tips.length,
+      p2: { x: 0, y: 2 }
+    });
+  });
+
+  it("draws identical paths, bends and focus colours across expanded details", () => {
+    const mixed = [
+      commit("*", "merge"),
+      commit("merge", "left", "right"),
+      commit("other", "outside"),
+      commit("left", "base"),
+      commit("right", "base"),
+      commit("base", "outside"),
+      commit("alone"),
+      commit("end")
+    ];
+    const siblings = Array.from({ length: 32 }, (_, i) => commit(String(i), "base"));
+    for (const rows of [...Object.values(histories), mixed, [...siblings, commit("base")]]) {
+      const original = computeGraphLayout(rows, null);
+      const compact = computeGraphLayout(rows, null, { compactLines: true });
+      expect(compact.vertices).toEqual(original.vertices);
+      expect(compact.lanes).toBe(original.lanes);
+      const focus = commitRelations(rows, { direct: ["other", "merge"], merged: ["left"] });
+      const relation = (line: GraphLine) => lineRelation(line, rows, focus);
+      for (const angular of [false, true]) {
+        for (const expansion of [null, panelUnder(0), panelUnder(3), panelUnder(6)]) {
+          const draw = (branch: GraphBranch) => branchStrokes(branch, angular, expansion, relation);
+          expect(compact.branches.map(draw)).toEqual(original.branches.map(draw));
+        }
+      }
+    }
+  });
+});

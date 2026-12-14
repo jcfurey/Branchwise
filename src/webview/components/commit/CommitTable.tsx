@@ -245,7 +245,10 @@ export function CommitTable({
     () => new Map(applied?.map((commit) => [commit.hash, commit.equivalent])),
     [applied]
   );
-  const layout = useMemo(() => computeGraphLayout(commits, head), [commits, head]);
+  const layout = useMemo(
+    () => computeGraphLayout(commits, head, { compactLines: true }),
+    [commits, head]
+  );
   const focusRelations = useMemo(() => commitRelations(commits, focus), [commits, focus]);
   // A preview is drawn over the focus; once it ends, the focus's relations are shown unchanged.
   const membership = preview?.membership ?? null;

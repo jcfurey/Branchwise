@@ -1,7 +1,7 @@
 /* eslint-disable no-await-in-loop -- Sequential measurements avoid contention between cases. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -16,7 +16,8 @@ const total = Number(process.env.NGG_BENCH_COMMITS || 50000);
 const children = Number(process.env.NGG_BENCH_SUBMODULES || 40);
 assert.ok(Number.isSafeInteger(total) && total >= 1000 && total <= 500000);
 assert.ok(Number.isSafeInteger(children) && children > 0 && children <= 200);
-const fixture = mkdtempSync(join(tmpdir(), "ngg-benchmark-"));
+// Git resolves symlinks in --show-toplevel, including macOS's /var -> /private/var.
+const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "ngg-benchmark-")));
 const artifacts = resolve("test-results");
 mkdirSync(artifacts, { recursive: true });
 const bundle = join(artifacts, "benchmark-query.cjs");
@@ -35,6 +36,7 @@ try {
     stdin: {
       contents: `export {loadHistory} from "./src/backend/queries/history";
 export {loadWorkspace} from "./src/backend/queries/workspace";
+export {loadBulkSyncPlan} from "./src/backend/queries/workflows";
 export {loadCommits} from "./src/backend/queries/loadCommits";
 export {signedCommits} from "./src/backend/queries/signatures";
 export {loadBranchFocus} from "./src/backend/queries/branchFocus";
@@ -52,6 +54,7 @@ export {computeGraphLayout} from "./src/webview/graph/layout";`,
   const {
     loadHistory,
     loadWorkspace,
+    loadBulkSyncPlan,
     loadCommits,
     signedCommits,
     loadBranchFocus,
@@ -169,7 +172,15 @@ export {computeGraphLayout} from "./src/webview/graph/layout";`,
     date: 0,
     message: "commit"
   }));
-  await measure("graphLayout10000", () => computeGraphLayout(commits, "0"));
+  await measure("graphLayout10000", () => computeGraphLayout(commits, "0", { compactLines: true }));
+  const tips = commits.slice(0, 1000).map(({ hash }) => ({ hash, parentHashes: ["outside"] }));
+  await measure("graphWide1000", () => {
+    const graph = computeGraphLayout(tips, "0", { compactLines: true });
+    assert.equal(
+      graph.branches.reduce((count, branch) => count + branch.lines.length, 0),
+      999
+    );
+  });
   await measure("cancelHistoryQuery", async () => {
     const controller = new AbortController();
     const task = gitClientFactory(fixture, "git", controller.signal)
@@ -181,6 +192,24 @@ export {computeGraphLayout} from "./src/webview/graph/layout";`,
     } finally {
       clearTimeout(timer);
     }
+  });
+  // Add these refs after all history measurements. Each local branch is one
+  // commit ahead of its upstream. The preview never contacts the remote.
+  const branches = Array.from({ length: 25 }, (_, index) => `push-${index}`);
+  git(
+    ["update-ref", "--stdin"],
+    fixture,
+    branches
+      .map((name) => `create refs/remotes/origin/${name} ${head}\ncreate refs/heads/${name} HEAD\n`)
+      .join("")
+  );
+  for (const name of branches) {
+    git(["branch", `--set-upstream-to=origin/${name}`, name]);
+  }
+  await measure("pushPreview25", async () => {
+    const { syncs } = await loadBulkSyncPlan(client, "push");
+    assert.equal(syncs.length, branches.length);
+    assert.ok(syncs.every((sync) => sync.ahead === 1 && sync.behind === 0));
   });
   const report = {
     platform: process.platform,

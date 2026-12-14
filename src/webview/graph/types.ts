@@ -14,7 +14,7 @@ export type GraphPoint = { x: number; y: number };
  */
 export type BranchRelation = "normal" | "direct" | "merged" | "unrelated";
 
-/** One row's worth of an edge between a commit and its parent. */
+/** A segment of an edge between a commit and its parent. */
 export type GraphLine = {
   /** Row of the commit the edge leaves, the same for each segment of the edge. */
   child: number;
@@ -22,7 +22,7 @@ export type GraphLine = {
   parent: number | null;
   /** The upper end. */
   p1: GraphPoint;
-  /** The lower end, one row below `p1`. */
+  /** The lower end, one row below `p1` unless a straight line spans several rows. */
   p2: GraphPoint;
   /** `false` only on the edge from the uncommitted-changes row. */
   isCommitted: boolean;
