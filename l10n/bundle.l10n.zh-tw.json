@@ -946,6 +946,8 @@
   "Check out {0} first: Undo also brings back the uncommitted changes the reset discarded.": "請先簽出 {0}：復原還會恢復重設時捨棄的未提交變更。",
   "Check out another branch first: Undo would delete {0}.": "請先簽出其他分支：復原會刪除 {0}。",
   "Undo would unstage your staged changes. Commit or unstage them first.": "復原會取消暫存你已暫存的變更。請先提交或取消暫存它們。",
+  "These files could be overwritten. Commit or stash untracked files and move ignored files first. {0}": "以下檔案可能會被覆寫。請先提交或儲藏未追蹤的檔案，並移走已忽略的檔案。{0}",
+  "Undo this detached HEAD change in the worktree where it was made.": "請在執行此操作的工作樹中復原對分離 HEAD 的變更。",
   "Commit or stash your changes first: Undo brings back the changes the reset discarded.": "請先提交或暫存你的變更：復原會恢復重設時捨棄的變更。",
   "A ref changed while Undo ran, so nothing was changed: {0}": "復原執行期間有參照發生了變化，因此未做任何變更：{0}",
   "The Safety Net cannot tell how to undo this rename.": "安全網無法確定如何復原此重新命名。",

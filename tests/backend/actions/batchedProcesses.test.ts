@@ -4,14 +4,17 @@ import * as fs from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { manageRemote } from "@/backend/actions/remotes";
-import { createGit } from "@/backend/gitClient";
+import * as gitClient from "@/backend/gitClient";
 import { loadBatchPlan } from "@/backend/queries/history";
 import { loadRebasePlan } from "@/backend/queries/repository";
 
 import { git, gitOutput, makeRepo } from "@tests/backend/helpers";
 
 let repo: string;
-afterEach(() => fs.rmSync(repo, { recursive: true, force: true }));
+afterEach(() => {
+  vi.restoreAllMocks();
+  fs.rmSync(repo, { recursive: true, force: true });
+});
 
 /**
  * Add empty commits with these messages to the current branch in one Git process, and return
@@ -40,14 +43,19 @@ function emptyCommits(messages: string[]): string[] {
 
 /** A client that counts the Git processes simple-git starts. */
 function countingClient() {
-  const client = createGit(repo, "git");
+  const client = gitClient.createGit(repo, "git");
+  // Config writes use a separate client with permission for that one setting.
+  const writes = vi.spyOn(gitClient, "writeLocalConfig");
   const raw = vi.spyOn(client, "raw");
   const getConfig = vi.spyOn(client, "getConfig");
   const getRemotes = vi.spyOn(client, "getRemotes");
   return {
     client,
     processes: () =>
-      raw.mock.calls.length + getConfig.mock.calls.length + getRemotes.mock.calls.length
+      raw.mock.calls.length +
+      getConfig.mock.calls.length +
+      getRemotes.mock.calls.length +
+      writes.mock.calls.length
   };
 }
 

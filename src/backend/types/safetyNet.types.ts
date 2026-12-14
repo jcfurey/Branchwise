@@ -66,7 +66,8 @@ export type SafetyRecord = {
   undoable: boolean;
   /**
    * `pending` while an operation the action left stopped, such as a rebase on a conflict, is
-   * unfinished; `unfinished` when it ended outside Branchwise, so the new values are unknown.
+   * in progress. An action is `unfinished` if it ended outside Branchwise or failed with
+   * changes that cannot safely be attributed to that action.
    */
   state: "pending" | "unfinished" | "done" | "undone";
   /** The operation a pending record waits for. */

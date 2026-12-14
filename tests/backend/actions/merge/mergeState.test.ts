@@ -56,7 +56,9 @@ describe("the merge process", () => {
         recorder.gitPath
       )
     ).resolves.toBeUndefined();
-    expect(recorder.runs()).toEqual(["merge --no-ff --no-edit --end-of-options feature"]);
+    expect(recorder.runs()).toEqual([
+      "merge --no-overwrite-ignore --no-ff --no-edit --end-of-options feature"
+    ]);
   });
 
   it("merges by the full ref when a tag has the branch's name", async () => {

@@ -13,16 +13,12 @@ import type {
   CleanupPlan,
   FastForwardPlan,
   SubmodulePlan,
-  SyncPlan
+  SyncPlan,
+  SyncTips
 } from "@/backend/types";
 import { headBranchName } from "@/backend/utils/refs";
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
-import {
-  requireBranchName,
-  requireRemote,
-  resolveCommit,
-  splitRemoteRef
-} from "@/backend/utils/validation";
+import { requireBranchName, requireRemote, resolveCommit } from "@/backend/utils/validation";
 
 export async function loadSubmodulePlan(
   git: SimpleGit,
@@ -77,18 +73,66 @@ export async function submoduleComparison(
   return { plan, comparison };
 }
 
-export async function loadSyncPlan(
+// A remote name can contain slashes. A fetch mapping can also store remote heads
+// under different names locally. Ask Git for both ends instead of splitting a path.
+const SYNC_REF = [
+  "%(refname)",
+  "%(objectname)",
+  "%(upstream)",
+  "%(upstream:remotename)",
+  "%(upstream:remoteref)"
+].join("%00");
+
+function syncBranch(line: string) {
+  const [ref = "", local = "", tracking = "", remote = "", source = "", track = "", head] =
+    line.split("\0");
+  const remoteBranch = source.startsWith("refs/heads/") ? source.slice("refs/heads/".length) : "";
+  return {
+    name: ref.slice("refs/heads/".length),
+    local,
+    remote,
+    remoteBranch,
+    current: head === "*",
+    upstream: tracking.startsWith("refs/remotes/") && remoteBranch && remote ? tracking : "",
+    ahead: Number(track.match(/ahead (\d+)/)?.[1] ?? 0),
+    behind: Number(track.match(/behind (\d+)/)?.[1] ?? 0)
+  };
+}
+
+/** Read the tips independently of the preview. Never trust counts or identities from the page. */
+export async function loadSyncTips(
   git: SimpleGit,
   branch: string,
-  remote: string,
-  remoteBranch: string
-): Promise<SyncPlan> {
-  await requireRemote(git, remote);
-  await Promise.all([requireBranchName(git, branch), requireBranchName(git, remoteBranch)]);
-  const local = await resolveCommit(git, `refs/heads/${branch}`);
-  const remoteHead = await resolveCommit(git, `refs/remotes/${remote}/${remoteBranch}`).catch(
-    () => null
-  );
+  target?: Pick<SyncTips, "remote" | "remoteBranch">
+): Promise<SyncTips> {
+  await requireBranchName(git, branch);
+  const ref = `refs/heads/${branch}`;
+  const output = await git.raw(["for-each-ref", `--format=${SYNC_REF}`, ref]);
+  const row = output.split("\n").find((line) => line.startsWith(ref + "\0"));
+  if (row === undefined) {
+    throw new Error(l10n.t("The branch changed. Refresh the graph and try again."));
+  }
+  const local = syncBranch(row);
+  if (target === undefined && !local.upstream) {
+    throw new Error(l10n.t("Configure a remote upstream for the current branch first."));
+  }
+  const { remote, remoteBranch } = target ?? local;
+  await Promise.all([requireRemote(git, remote), requireBranchName(git, remoteBranch)]);
+  const tracking =
+    local.upstream && remote === local.remote && remoteBranch === local.remoteBranch
+      ? local.upstream
+      : `refs/remotes/${remote}/${remoteBranch}`;
+  const remoteHead = await resolveCommit(git, tracking).catch(() => null);
+  const tips: SyncTips = { branch, remote, remoteBranch, local: local.local, remoteHead };
+  if (target === undefined) {
+    tips.followsUpstream = true;
+  }
+  return tips;
+}
+
+/** Only an individual review needs a page of commits from each side. */
+async function withSyncHistory(git: SimpleGit, tips: SyncTips): Promise<SyncPlan> {
+  const { local, remoteHead } = tips;
   const [incoming, outgoing, counts] =
     remoteHead === null
       ? [
@@ -115,11 +159,7 @@ export async function loadSyncPlan(
         ]);
   const [ahead = 0, behind = 0] = counts.trim().split(/\s+/).map(Number);
   return {
-    branch,
-    remote,
-    remoteBranch,
-    local,
-    remoteHead,
+    ...tips,
     incoming,
     outgoing,
     ahead,
@@ -128,16 +168,18 @@ export async function loadSyncPlan(
   };
 }
 
+export async function loadSyncPlan(
+  git: SimpleGit,
+  branch: string,
+  remote: string,
+  remoteBranch: string
+) {
+  return withSyncHistory(git, await loadSyncTips(git, branch, { remote, remoteBranch }));
+}
+
 export async function loadUpstreamPlan(git: SimpleGit) {
   const branch = await headBranchName(git);
-  const ref = (
-    await git.raw(["for-each-ref", "--format=%(upstream)", `refs/heads/${branch}`])
-  ).trim();
-  if (!ref.startsWith("refs/remotes/")) {
-    throw new Error(l10n.t("Configure a remote upstream for the current branch first."));
-  }
-  const upstream = await splitRemoteRef(git, ref.slice("refs/remotes/".length));
-  return loadSyncPlan(git, branch, upstream.remote, upstream.branch);
+  return withSyncHistory(git, await loadSyncTips(git, branch));
 }
 
 /**
@@ -151,40 +193,57 @@ export async function loadBulkSyncPlan(
   git: SimpleGit,
   operation: "pull" | "push"
 ): Promise<BulkSyncPlan> {
+  // The bulk review shows counts and branch names only. Read the upstream and both
+  // object IDs together. The action still rechecks each pair before writing anything.
   const [status, stopped, refs] = await Promise.all([
-    git.status(),
+    // A push uses committed tips only. Even a status without untracked files can
+    // visit every submodule, so get the checked-out branch from the ref listing.
+    operation === "pull" ? git.status() : null,
     loadOperationKind(git),
     git.raw([
       "for-each-ref",
-      "--format=%(refname:lstrip=2)%00%(upstream)%00%(upstream:track)",
-      "refs/heads/"
+      `--format=${SYNC_REF}%00%(upstream:track)%00%(HEAD)`,
+      "refs/heads/",
+      "refs/remotes/"
     ])
   ]);
-  const current = status.detached ? "" : (status.current ?? "");
   const plan: BulkSyncPlan = { operation, syncs: [], skipped: [] };
   const skip = (branch: string, reason: BulkSkipReason) => {
     plan.skipped.push({ branch, reason });
     return plan;
   };
+  const tips = new Map<string, string>();
+  const branches: ReturnType<typeof syncBranch>[] = [];
+  for (const line of refs.split("\n")) {
+    if (line.startsWith("refs/heads/")) {
+      branches.push(syncBranch(line));
+    } else if (line.startsWith("refs/remotes/")) {
+      const [ref, tip] = line.split("\0", 2);
+      tips.set(ref!, tip!);
+    }
+  }
+  const here = branches.find((branch) => branch.current);
+  // An unborn branch has no ref yet. A detached checkout has no name.
+  const current = here?.name ?? (await headBranchName(git));
   if (stopped !== null) {
     return skip(current, "operation");
   }
-  const branches = refs
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      const [name = "", upstream = "", track = ""] = line.split("\0");
-      return {
-        name,
-        // A local branch as upstream has nowhere to pull from or push to.
-        upstream: upstream.startsWith("refs/remotes/") ? upstream.slice(13) : "",
-        gone: track === "[gone]",
-        ahead: /ahead \d+/.test(track),
-        behind: /behind \d+/.test(track)
-      };
+  function include(branch: (typeof branches)[number], remoteHead: string) {
+    const { name, local, remote, remoteBranch, ahead, behind } = branch;
+    plan.syncs.push({
+      branch: name,
+      followsUpstream: true,
+      local,
+      remote,
+      remoteBranch,
+      remoteHead,
+      ahead,
+      behind,
+      canFastForward: ahead === 0
     });
-  const here = branches.find((branch) => branch.name === current);
-  if (operation === "pull") {
+    return plan;
+  }
+  if (status !== null) {
     if (!status.isClean()) {
       return skip(current, "uncommitted");
     }
@@ -194,7 +253,8 @@ export async function loadBulkSyncPlan(
     if (!here?.upstream) {
       return skip(current, "noUpstream");
     }
-    if (here.gone) {
+    const remoteHead = tips.get(here.upstream);
+    if (remoteHead === undefined) {
       return skip(current, "upstreamGone");
     }
     if (!here.behind) {
@@ -203,8 +263,7 @@ export async function loadBulkSyncPlan(
     if (here.ahead) {
       return skip(current, "diverged");
     }
-    plan.syncs.push(await loadUpstreamPlan(git));
-    return plan;
+    return include(here, remoteHead);
   }
   if (current !== "" && here !== undefined && !here.upstream) {
     skip(current, "noUpstream");
@@ -213,16 +272,13 @@ export async function loadBulkSyncPlan(
     if (!branch.upstream) {
       continue;
     }
-    if (branch.gone) {
+    const remoteHead = tips.get(branch.upstream);
+    if (remoteHead === undefined) {
       skip(branch.name, "upstreamGone");
     } else if (branch.ahead && branch.behind) {
       skip(branch.name, "diverged");
     } else if (branch.ahead) {
-      // One branch at a time keeps the number of Git processes bounded.
-      // eslint-disable-next-line no-await-in-loop
-      const upstream = await splitRemoteRef(git, branch.upstream);
-      // eslint-disable-next-line no-await-in-loop
-      plan.syncs.push(await loadSyncPlan(git, branch.name, upstream.remote, upstream.branch));
+      include(branch, remoteHead);
     }
   }
   if (plan.syncs.length === 0 && plan.skipped.length === 0) {

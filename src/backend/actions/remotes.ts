@@ -1,6 +1,7 @@
 import * as l10n from "@vscode/l10n";
 import type { SimpleGit } from "simple-git";
 
+import { writeLocalConfig } from "@/backend/gitClient";
 import type { RepositoryAction } from "@/backend/types";
 import { runGit } from "@/backend/utils/runGit";
 import {
@@ -44,15 +45,15 @@ async function replaceConfig(git: SimpleGit, key: string, values: string[]) {
   const existing = await git.getConfig(key, "local");
   if (values.length === 0) {
     if (existing.values.length > 0) {
-      await git.raw(["config", "--local", "--unset-all", key]);
+      await writeLocalConfig(git, "--unset-all", key);
     }
     return;
   }
-  await git.raw(["config", "--local", "--replace-all", key, values[0]!]);
+  await writeLocalConfig(git, "--replace-all", key, values[0]!);
   for (const value of values.slice(1)) {
     // Git config writes share config.lock and must preserve URL order.
     // eslint-disable-next-line no-await-in-loop
-    await git.raw(["config", "--local", "--add", key, value]);
+    await writeLocalConfig(git, "--add", key, value);
   }
 }
 

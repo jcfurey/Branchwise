@@ -15,7 +15,7 @@ async function localBranchExists(git: SimpleGit, branch: string) {
  * path, and `--no-guess` from creating a tracking branch should the branch vanish meanwhile.
  */
 async function switchTo(git: SimpleGit, branch: string) {
-  await git.raw(["checkout", "--no-guess", branch, "--"]);
+  await git.raw(["checkout", "--no-overwrite-ignore", "--no-guess", branch, "--"]);
 }
 
 export async function createBranch(git: SimpleGit, input: ActionPayload<"createBranch">) {
@@ -81,12 +81,13 @@ export async function checkoutBranch(git: SimpleGit, input: ActionPayload<"check
 
   if (await localBranchExists(git, branchName)) {
     await switchTo(git, branchName);
-    await git.raw(["merge", "--ff-only", trackingRef]);
+    await git.raw(["merge", "--ff-only", "--no-overwrite-ignore", trackingRef]);
     return;
   }
   // Explicit, so that `branch.autoSetupMerge` cannot change whether the branch tracks.
   await git.raw([
     "checkout",
+    "--no-overwrite-ignore",
     source === null ? "--no-track" : "--track",
     "-b",
     branchName,

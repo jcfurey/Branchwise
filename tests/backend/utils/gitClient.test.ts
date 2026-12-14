@@ -10,7 +10,8 @@ import {
   gitClientFactory,
   gitProcessOf,
   PARSED_OUTPUT_ARGS,
-  PARSED_OUTPUT_CONFIG
+  PARSED_OUTPUT_CONFIG,
+  writeLocalConfig
 } from "@/backend/gitClient";
 
 import { makeRepo } from "@tests/backend/helpers";
@@ -186,6 +187,31 @@ describe("Git's environment", () => {
     } finally {
       fs.rmSync(repo, { recursive: true, force: true });
     }
+  });
+});
+
+describe("local config writes", () => {
+  it("permits the exact section or setting being written without simple-git warnings", async () => {
+    const repo = box.repo();
+    const git = createGit(repo, "git");
+    const warnings = vi.spyOn(process, "emitWarning");
+    await writeLocalConfig(git, "--add", "branch.my.topic.remote", "origin");
+    await writeLocalConfig(git, "--remove-section", "branch.my.topic");
+    await writeLocalConfig(git, "--replace-all", "remote.team/project.url", ".");
+    expect(run(repo, "config", "--get", "remote.team/project.url")).toBe(".");
+    expect(run(repo, "config", "--local", "--list")).not.toContain("branch.my.topic.remote");
+    expect(warnings.mock.calls.map(([warning]) => String(warning)).join("\n")).not.toContain(
+      "simple-git: configuration key"
+    );
+  });
+
+  it("keeps the client's cancellation signal for the write", async () => {
+    const repo = box.repo();
+    const controller = new AbortController();
+    const git = createGit(repo, "git", controller.signal);
+    controller.abort();
+    await expect(writeLocalConfig(git, "--add", "remote.pushDefault", "main")).rejects.toThrow();
+    expect(run(repo, "config", "--local", "--list")).not.toContain("remote.pushdefault");
   });
 });
 

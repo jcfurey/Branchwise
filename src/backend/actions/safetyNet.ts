@@ -8,6 +8,8 @@ import type { SimpleGit } from "simple-git";
 
 import { requireNothingInTheWay } from "@/backend/actions/commit";
 import { requireIdle } from "@/backend/actions/rebase";
+import { BranchBatchError } from "@/backend/actions/workflows";
+import { writeLocalConfig } from "@/backend/gitClient";
 import {
   gitDirectory,
   loadOperation,
@@ -18,6 +20,7 @@ import {
 import {
   BACKUP_NAMESPACE,
   backupRef,
+  foreignDetachedRecords,
   readSafetyJournal,
   SAFETY_NET_AGE,
   SAFETY_NET_LIMIT,
@@ -35,7 +38,8 @@ import type {
 } from "@/backend/types";
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
 import { readGitWithInput, runGit } from "@/backend/utils/runGit";
-import { requireRemoteBranchLease } from "@/backend/utils/validation";
+import { protectUntrackedFiles } from "@/backend/utils/untracked";
+import { requireRemoteBranchLease, resolveCommit } from "@/backend/utils/validation";
 
 /** What a destructive action is about to change, worked out before it runs. */
 type SafetyPlan = {
@@ -53,8 +57,12 @@ type SafetyPlan = {
   operation?: OperationKind;
   /** Keep the uncommitted changes the action discards: all of them, or only what is staged. */
   saveChanges?: "worktree" | "index";
+  /** The full ID the reset moves to, even if HEAD moves again before the journal is written. */
+  resetTarget?: string;
   stash?: { hash: string; message: string };
   deletedBranches?: string[];
+  /** Expected changes in execution order for a compare-and-swap batch. */
+  batch?: SafetyRefChange[];
   /** The reviewed remote tip and the local source to push. A null source deletes the branch. */
   push?: { ref: string; old: string; source: string | null };
   /**
@@ -126,20 +134,20 @@ async function updateRefs(git: SimpleGit, lines: string[], message?: string) {
   );
 }
 
-/** The configuration of branches about to be deleted, such as their upstream. */
-async function branchConfig(git: SimpleGit, branches: string[]) {
-  const output = await git.raw(["config", "--null", "--get-regexp", "^branch\\."]).catch(() => "");
+/** Everything between `branch.` and the last dot is the name, including any dots in it. */
+const configuredBranch = (key: string) => key.slice("branch.".length, key.lastIndexOf("."));
+
+/** Only local settings can be lost when a branch is deleted. */
+async function branchConfig(git: SimpleGit, names: ReadonlySet<string>) {
+  const output = await git
+    .raw(["config", "--local", "--null", "--get-regexp", "^branch\\."])
+    .catch(() => "");
   const entries: Array<[string, string]> = [];
   for (const item of output.split("\0")) {
     const newline = item.indexOf("\n");
     const key = newline < 0 ? item : item.slice(0, newline);
     const value = newline < 0 ? "" : item.slice(newline + 1);
-    if (
-      branches.some((branch) => {
-        const prefix = `branch.${branch}.`;
-        return key.startsWith(prefix) && !key.slice(prefix.length).includes(".");
-      })
-    ) {
+    if (names.has(configuredBranch(key))) {
       entries.push([key, value]);
     }
   }
@@ -336,6 +344,11 @@ function safetyPlan(request: ActionRequest): SafetyPlan | null {
         subject: names.length === 1 ? names[0]! : "",
         detail: names.length === 1 ? "" : String(names.length),
         refs: names.map((name) => `refs/heads/${name}`),
+        batch: action.branches.map(({ name, from, to }) => ({
+          ref: `refs/heads/${name}`,
+          old: from,
+          new: to
+        })),
         movesHead: action.branches.some((branch) => branch.current)
       };
     }
@@ -345,6 +358,11 @@ function safetyPlan(request: ActionRequest): SafetyPlan | null {
         kind: "cleanup",
         subject: String(names.length),
         refs: names.map((name) => `refs/heads/${name}`),
+        batch: action.plan.branches.map(({ name, hash }) => ({
+          ref: `refs/heads/${name}`,
+          old: hash,
+          new: null
+        })),
         deletedBranches: names
       };
     }
@@ -489,6 +507,15 @@ async function openRecord(
     loadOperation(git).catch(() => null),
     safetyWorktree(git)
   ]);
+  // A batch may only replace its reviewed tips. Keep the same values in the backup
+  // refs and journal even if a branch changes twice before the action validates it.
+  if (plan.batch?.some(({ ref, old }) => values.get(ref) !== old)) {
+    throw new Error(
+      plan.kind === "cleanup"
+        ? l10n.t("The branch cleanup plan changed. Review the merged branches again.")
+        : l10n.t("The branches or their upstreams changed. Review the fast-forwards again.")
+    );
+  }
   const saved = plan.saveChanges === undefined ? null : await saveChanges(git, plan.saveChanges);
   const id = newId(records);
   const changes: SafetyRefChange[] = plan.push
@@ -506,7 +533,7 @@ async function openRecord(
     changes,
     saved,
     stash: plan.stash ?? null,
-    config: plan.deletedBranches ? await branchConfig(git, plan.deletedBranches) : [],
+    config: plan.deletedBranches ? await branchConfig(git, new Set(plan.deletedBranches)) : [],
     undoable: plan.undoable ?? true,
     state: "pending",
     operation: null
@@ -532,13 +559,14 @@ async function openRecord(
 /**
  * Write down what the action changed. A record of nothing is dropped, unless it keeps discarded
  * changes or a dropped stash. With `operation`, an action that stopped part way stays pending
- * until that operation is continued or aborted.
+ * until that operation is continued or aborted. An ambiguous failure stays unfinished
+ * so its backups remain available without offering to undo another client's work.
  */
 async function settleRecord(
   git: SimpleGit,
   record: SafetyRecord,
   changes: SafetyRefChange[],
-  operation: OperationKind | null
+  operation: OperationKind | "unfinished" | null
 ): Promise<SafetyRecord | null> {
   const records = await readSafetyJournal(git);
   const index = records.findIndex((item) => item.id === record.id);
@@ -546,7 +574,10 @@ async function settleRecord(
     return null;
   }
   if (operation !== null) {
-    records[index] = { ...record, state: "pending", operation };
+    records[index] =
+      operation === "unfinished"
+        ? { ...record, state: "unfinished", operation: null }
+        : { ...record, state: "pending", operation };
     await writeJournal(git, records);
     return null;
   }
@@ -575,8 +606,52 @@ async function closeRecord(
   record: SafetyRecord,
   plan: SafetyPlan,
   succeeded: boolean,
-  busy: boolean
+  busy: boolean,
+  completed = 0
 ) {
+  if (plan.batch !== undefined) {
+    // A rejected plan can see another client's edits between the backup and validation.
+    // Only an update that this command completed belongs to Undo. Record its expected tip
+    // so that even a later edit before the journal write will invalidate the Undo.
+    const applied = succeeded ? plan.batch : plan.batch.slice(0, completed);
+    if (applied.length === 0) {
+      return settleRecord(git, record, [], null);
+    }
+    const names = new Set(applied.map((change) => shortRef(change.ref)));
+    const partial = {
+      ...record,
+      config: record.config.filter(([key]) => names.has(configuredBranch(key)))
+    };
+    if (record.kind === "cleanup") {
+      partial.subject = String(applied.length);
+    } else {
+      partial.subject = applied.length === 1 ? shortRef(applied[0]!.ref) : "";
+      partial.detail = applied.length === 1 ? "" : String(applied.length);
+    }
+    return settleRecord(git, partial, applied, null);
+  }
+  // Use the known result. Reading the refs back can capture another client's
+  // later commit or a branch or tag it already recreated.
+  if (succeeded && plan.resetTarget !== undefined) {
+    const target = plan.resetTarget;
+    const changes = record.changes.map((change) => ({ ...change, new: target }));
+    return settleRecord(git, record, changes, null);
+  }
+  if (record.kind === "deleteBranch" || record.kind === "deleteTag") {
+    const changes = succeeded ? record.changes.map((change) => ({ ...change, new: null })) : [];
+    return settleRecord(git, record, changes, null);
+  }
+  if (record.kind === "renameBranch") {
+    const [from, to] = record.changes;
+    const changes =
+      succeeded && from?.old && to?.old === null
+        ? [
+            { ...from, new: null },
+            { ...to, new: from.old }
+          ]
+        : [];
+    return settleRecord(git, record, changes, null);
+  }
   if (!succeeded && !busy && plan.operation !== undefined) {
     const operation = await loadOperation(git);
     if (operation?.kind === plan.operation) {
@@ -601,7 +676,14 @@ async function closeRecord(
       return null;
     }
   }
-  return settleRecord(git, record, await currentValues(git, record.changes), null);
+  const changes = await currentValues(git, record.changes);
+  if (
+    !succeeded &&
+    (record.saved !== null || changes.some((change) => change.old !== change.new))
+  ) {
+    return settleRecord(git, record, record.changes, "unfinished");
+  }
+  return settleRecord(git, record, changes, null);
 }
 
 /** `changes` with each ref's value now as its new value. */
@@ -642,8 +724,8 @@ async function operationStart(git: SimpleGit, kind: OperationKind) {
 
 /**
  * Once a stopped operation is continued to its end or aborted, complete the pending record of
- * the action that started it, if it is the newest one. `start` is where the operation began. A
- * record whose branch stood elsewhere before its action waited for another operation, one that
+ * the action that started it, even if an unrelated tag or branch was deleted meanwhile.
+ * A record whose branch stood elsewhere at `start` waited for another operation, one that
  * ended outside Branchwise: it is left unfinished, since completing it with this operation's
  * result would offer an Undo that rewinds the branch past everything done in between.
  */
@@ -654,9 +736,12 @@ async function settlePending(git: SimpleGit, kind: OperationKind, start: string 
   const worktree = await safetyWorktree(git);
   const records = await readSafetyJournal(git);
   const last = records.findLast(
-    (item) => item.worktree === worktree || item.worktree === undefined
+    (item) =>
+      item.state === "pending" &&
+      item.operation !== null &&
+      (item.worktree === worktree || item.worktree === undefined)
   );
-  if (last?.state !== "pending" || last.operation !== kind) {
+  if (last?.operation !== kind) {
     return;
   }
   // Old records have no worktree ID. A checked-out branch also identifies its worktree
@@ -701,6 +786,9 @@ export async function recordedAction<T>(
     return { result: await work(), record: null };
   }
   await plan.guard?.(git);
+  if (request.command === "resetToCommit") {
+    plan.resetTarget = await resolveCommit(git, request.commitHash);
+  }
   let record: SafetyRecord;
   let busy: boolean;
   try {
@@ -718,7 +806,10 @@ export async function recordedAction<T>(
   try {
     result = await work();
   } catch (error) {
-    await withJournalLock(git, () => closeRecord(git, record, plan, false, busy)).catch(() => {});
+    const completed = error instanceof BranchBatchError ? error.completed : 0;
+    await withJournalLock(git, () => closeRecord(git, record, plan, false, busy, completed)).catch(
+      () => {}
+    );
     throw error;
   }
   // The action is done; a record that cannot be completed must not make it look failed.
@@ -840,6 +931,15 @@ async function restoreRefs(git: SimpleGit, record: SafetyRecord, title: string) 
         )
       );
     }
+    if (record.mode === "keep") {
+      // Both reset --keep and stash apply --index may overwrite ignored files. Check
+      // every tree before moving a ref, including additions that were only staged.
+      const targets =
+        record.saved === null
+          ? [checkedOut.old]
+          : [checkedOut.old, record.saved, record.saved + "^2"];
+      await protectUntrackedFiles(git, targets);
+    }
     await moveHead(git, record.mode, checkedOut.old);
   }
   try {
@@ -863,17 +963,21 @@ async function restoreRefs(git: SimpleGit, record: SafetyRecord, title: string) 
       { cause: error }
     );
   }
-  // Deleting a branch also removed its upstream and other settings.
-  for (const key of new Set(record.config.map(([name]) => name))) {
-    // eslint-disable-next-line no-await-in-loop
-    const current = await git.raw(["config", "--get-all", key]).catch(() => "");
-    if (current.trim() === "") {
-      for (const [name, value] of record.config) {
-        if (name === key) {
-          // eslint-disable-next-line no-await-in-loop
-          await git.raw(["config", "--add", key, value]);
-        }
-      }
+  if (record.config.length === 0) {
+    return;
+  }
+  // Read the settings once. Keep any newer value, even an empty one, and restore
+  // multivalued entries for the branches we just recreated in their original order.
+  const names = new Set(
+    record.changes
+      .filter((change) => change.new === null && change.ref.startsWith("refs/heads/"))
+      .map((change) => shortRef(change.ref))
+  );
+  const existing = new Set((await branchConfig(git, names)).map(([key]) => key));
+  for (const [key, value] of record.config) {
+    if (key.startsWith("branch.") && names.has(configuredBranch(key)) && !existing.has(key)) {
+      // eslint-disable-next-line no-await-in-loop
+      await writeLocalConfig(git, "--add", key, value);
     }
   }
 }
@@ -932,6 +1036,9 @@ async function undoRecordedChanges(git: SimpleGit, id: string) {
         title
       )
     );
+  }
+  if ((await foreignDetachedRecords(git, [record])).has(record.id)) {
+    throw new Error(l10n.t("Undo this detached HEAD change in the worktree where it was made."));
   }
   await updateRefs(
     git,

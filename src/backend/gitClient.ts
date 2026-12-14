@@ -72,12 +72,18 @@ function withoutConsoleWarnings<T>(create: () => T): T {
  * at once when the folder does not exist. `abort` cancels everything the client runs.
  */
 export function createGit(repoPath: string, gitPath: string, abort?: AbortSignal): SimpleGit {
+  return makeClient(repoPath, gitPath, abort);
+}
+
+function makeClient(repoPath: string, gitPath: string, abort?: AbortSignal, setting?: string) {
   const git = withoutConsoleWarnings(() =>
     simpleGit({
       baseDir: repoPath,
       // simple-git adds its `-c` settings to the command, then puts this second entry first.
       binary: [gitPath, "--no-optional-locks"],
       config: [...PARSED_OUTPUT_CONFIG],
+      // Keep log output parseable even when the user enables signature verification.
+      allowConfig: setting === undefined ? ["log.showSignature"] : ["log.showSignature", setting],
       maxConcurrentProcesses: 6,
       // Finished means Git's output has closed. simple-git's default also counts a process as
       // finished 50 ms after it exits, which on a busy machine cut a large output short, such
@@ -96,6 +102,28 @@ export function createGit(repoPath: string, gitPath: string, abort?: AbortSignal
   processes.set(git, abort ? { gitPath, abort } : { gitPath });
   folders.set(git, repoPath);
   return git;
+}
+
+type ConfigWrite =
+  | [operation: "--remove-section" | "--unset-all", key: string]
+  | [operation: "--add" | "--replace-all", key: string, value: string];
+
+/**
+ * simple-git checks config writes against a list fixed at client creation. Grant
+ * only this command its exact branch section, branch setting or remote URL/default.
+ * A literal '*' would be a pattern, so leave that and third-party clients under
+ * their existing checks.
+ */
+export function writeLocalConfig(git: SimpleGit, ...args: ConfigWrite) {
+  const folder = gitFolderOf(git);
+  const process = gitProcessOf(git);
+  const key = args[1];
+  const known = /^(?:branch\..+|remote\.(?:pushdefault|.+\.(?:url|pushurl)))$/i.test(key);
+  const writer =
+    folder !== undefined && process !== undefined && known && !key.includes("*")
+      ? makeClient(folder, process.gitPath, process.abort, key)
+      : git;
+  return writer.raw(["config", "--local", ...args]);
 }
 
 /** Holds a client and replaces it when the folder or the executable changes. */

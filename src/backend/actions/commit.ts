@@ -27,7 +27,14 @@ function mainlineArgs(parentIndex: number) {
 
 export async function checkoutCommit(git: SimpleGit, input: ActionPayload<"checkoutCommit">) {
   requireCommitId(input.commitHash);
-  await git.raw(["checkout", "--detach", "--no-guess", input.commitHash, "--"]);
+  await git.raw([
+    "checkout",
+    "--no-overwrite-ignore",
+    "--detach",
+    "--no-guess",
+    input.commitHash,
+    "--"
+  ]);
 }
 
 export async function cherrypickCommit(git: SimpleGit, input: ActionPayload<"cherrypickCommit">) {

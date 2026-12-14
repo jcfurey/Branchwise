@@ -1,6 +1,7 @@
-import { lstat } from "node:fs/promises";
+import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
 
+import * as l10n from "@vscode/l10n";
 import type { SimpleGit } from "simple-git";
 
 /** How many paths one `git ls-files` is asked about, which keeps its command line short. */
@@ -16,30 +17,74 @@ function chunks<T>(values: T[], size: number) {
 }
 
 /**
- * What is on disk where `file` would be written: `file` itself when anything is there, a parent
- * that is a file where a folder is needed, or `null` when the way is free.
+ * Visit each parent before its children. An untracked symlink can point at a directory
+ * containing the entire target path, but the link itself would be replaced. Cache shared
+ * parents so that a whole new subtree needs only one lookup when its root is absent.
  */
-async function standsAt(root: string, file: string) {
-  const parts = file.split("/");
-  for (let depth = parts.length; depth > 0; depth--) {
-    const candidate = parts.slice(0, depth).join("/");
-    try {
-      // eslint-disable-next-line no-await-in-loop
-      const found = await lstat(path.join(root, candidate));
-      // A folder above the file is no obstacle; anything else there is.
-      return depth === parts.length || !found.isDirectory() ? candidate : null;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT") {
-        // Nothing here. A parent may still be a file on some systems, which report it so.
-        continue;
+function checkPath(root: string) {
+  const lookup = (file: string) =>
+    lstat(path.join(root, file)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") {
+        return null;
       }
-      if (code !== "ENOTDIR") {
-        throw error;
+      throw error;
+    });
+  const parents = new Map<string, ReturnType<typeof lookup>>();
+  return async (file: string) => {
+    let candidate = "";
+    for (const part of file.split("/")) {
+      candidate = candidate ? candidate + "/" + part : part;
+      const request = parents.get(candidate) ?? lookup(candidate);
+      if (candidate !== file) {
+        parents.set(candidate, request);
+      }
+      // Never descend through a link, even to see whether a child exists.
+      // eslint-disable-next-line no-await-in-loop
+      const found = await request;
+      if (found === null) {
+        return null;
+      }
+      if (candidate === file || !found.isDirectory()) {
+        return candidate;
       }
     }
-  }
-  return null;
+    return null;
+  };
+}
+
+/**
+ * lstat can find Notes.txt under the name notes.txt, but Git's literal pathspec needs the
+ * spelling on disk. Check only paths that exist and share each parent's listing across them.
+ * An alias we cannot identify uniquely is an obstruction, never permission to overwrite.
+ */
+function onDisk(root: string) {
+  const listings = new Map<string, Promise<Set<string>>>();
+  return async (file: string) => {
+    let folder = root;
+    const parts: string[] = [];
+    for (const part of file.split("/")) {
+      let listing = listings.get(folder);
+      if (listing === undefined) {
+        listing = readdir(folder).then((names) => new Set(names));
+        listings.set(folder, listing);
+      }
+      // The next folder depends on this component's actual spelling.
+      // eslint-disable-next-line no-await-in-loop
+      const names = await listing;
+      let name = part;
+      if (!names.has(part)) {
+        const folded = part.normalize().toLowerCase();
+        const matches = [...names].filter((item) => item.normalize().toLowerCase() === folded);
+        if (matches.length !== 1) {
+          return null;
+        }
+        name = matches[0]!;
+      }
+      parts.push(name);
+      folder = path.join(folder, name);
+    }
+    return parts.join("/");
+  };
 }
 
 /**
@@ -51,17 +96,44 @@ async function standsAt(root: string, file: string) {
  * Git lists obstructions to the current index directly. Paths that are new in the target
  * need a separate check, since the index cannot tell what will be written there.
  */
-export async function untrackedInTheWay(git: SimpleGit, target: string, limit = 20) {
+export async function untrackedInTheWay(
+  git: SimpleGit,
+  target: string,
+  limit = 20,
+  operation: "replace" | "merge" = "replace"
+) {
   const [diff, killed] = await Promise.all([
     git.raw(["diff", "--cached", "--raw", "--no-renames", "--diff-filter=DT", "-z", target, "--"]),
     git.raw(["ls-files", "--killed", "--directory", "--no-empty-directory", "-z"])
   ]);
   const fields = diff.split("\0");
-  const written: string[] = [];
+  let written: string[] = [];
   for (let index = 0; index + 1 < fields.length; index += 2) {
     // A submodule is a folder Git leaves alone, whatever it holds.
     if (!fields[index]!.startsWith(":160000 ")) {
       written.push(fields[index + 1]!);
+    }
+  }
+  if (operation === "merge" && written.length > 0) {
+    // If our branch removed a file and the other side never changed it, the merge
+    // respects the deletion. A private copy there is safe. Without a unique merge
+    // base, or on older Git, keep checking the whole incoming tree.
+    const changes = await git
+      .raw([
+        "diff",
+        "--merge-base",
+        "--name-only",
+        "--no-renames",
+        "--diff-filter=AMT",
+        "-z",
+        "HEAD",
+        target,
+        "--"
+      ])
+      .catch(() => null);
+    if (changes !== null) {
+      const incoming = new Set(changes.split("\0"));
+      written = written.filter((file) => incoming.has(file));
     }
   }
   // A file still in the index can have been replaced on disk by a directory of untracked
@@ -87,31 +159,60 @@ export async function untrackedInTheWay(git: SimpleGit, target: string, limit = 
     return [];
   }
   const root = (await git.raw(["rev-parse", "--show-toplevel"])).replace(/\n$/, "");
+  const standsAt = checkPath(root);
   const standing = new Set<string>();
   for (const run of chunks(written, CHUNK)) {
     // eslint-disable-next-line no-await-in-loop
-    for (const found of await Promise.all(run.map((file) => standsAt(root, file)))) {
+    for (const found of await Promise.all(run.map(standsAt))) {
       if (found !== null) {
         standing.add(found);
       }
     }
   }
-  // What stands there may be a tracked file after all, as when a file system that ignores case
-  // has it under another spelling. Git says which of them it does not track.
+  // A case-only rename of a tracked file is safe. Ask Git about the names on disk,
+  // including all the untracked contents of a directory that would become a file.
+  const spelling = onDisk(root);
   const inTheWay: string[] = [];
   for (const run of chunks([...standing], CHUNK)) {
     if (inTheWay.length >= limit) {
       break;
     }
-    const literal = run.map((file) => ":(literal)" + file);
     // eslint-disable-next-line no-await-in-loop
-    const listed = await git.raw(["ls-files", "--others", "-z", "--", ...literal]);
-    const others = listed.split("\0").filter(Boolean);
-    for (const file of run) {
-      if (others.some((other) => other === file || other.startsWith(file + "/"))) {
-        inTheWay.push(file);
+    const names = await Promise.all(run.map(spelling));
+    const literal: string[] = [];
+    names.forEach((name, at) => {
+      if (name === null) {
+        inTheWay.push(run[at]!);
+      } else {
+        literal.push(":(literal)" + name);
       }
+    });
+    if (literal.length > 0) {
+      // eslint-disable-next-line no-await-in-loop
+      const listed = await git.raw(["ls-files", "--others", "-z", "--", ...literal]);
+      inTheWay.push(...listed.split("\0").filter(Boolean).slice(0, limit));
     }
   }
   return inTheWay.slice(0, limit);
+}
+
+/** Refuse before moving a ref if a target tree could cover local files. */
+export async function protectUntrackedFiles(
+  git: SimpleGit,
+  targets: string[],
+  operation: "replace" | "merge" = "replace"
+) {
+  for (const target of new Set(targets)) {
+    // Check one tree at a time, stopping at the first obstruction.
+    // eslint-disable-next-line no-await-in-loop
+    const files = await untrackedInTheWay(git, target, 5, operation);
+    if (files.length > 0) {
+      throw new Error(
+        l10n.t(
+          "These files could be overwritten. Commit or stash untracked files and move ignored files first. {0}",
+          files.join(", ")
+        )
+      );
+    }
+  }
 }

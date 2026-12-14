@@ -2,11 +2,12 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runRepositoryAction } from "@/backend/actions/repository";
 import { createGit } from "@/backend/gitClient";
 import { repositoryQuery } from "@/backend/queries/repository";
+import { loadUpstreamPlan } from "@/backend/queries/workflows";
 import type { BulkSyncPlan } from "@/backend/types";
 
 import { git, gitOutput, makeRepo } from "@tests/backend/helpers";
@@ -244,4 +245,111 @@ describe("pushing across the workspace", () => {
       skipped: [{ branch: "main", reason: "operation" }]
     });
   });
+});
+
+it("reads many outgoing branches without loading either side's history or starting Git per branch", async () => {
+  const dir = clone("many");
+  const remoteHead = gitOutput(["rev-parse", "HEAD"], dir);
+  const local = commit(dir, "f", "one outgoing commit");
+  // The local tips coincide, as after several branches were created from the same commit.
+  for (let i = 0; i < 12; i++) {
+    git(["branch", `wip/${i}`, "HEAD"], dir);
+    git(["branch", "--set-upstream-to=origin/main", `wip/${i}`], dir);
+  }
+  const client = createGit(dir, "git");
+  const raw = vi.spyOn(client, "raw");
+  const remotes = vi.spyOn(client, "getRemotes");
+  const status = vi.spyOn(client, "status");
+  const result = await repositoryQuery(client, { kind: "bulkSyncPlan", operation: "push" });
+  if (result.kind !== "bulkSyncPlan") {
+    throw new Error("Expected a workspace plan.");
+  }
+  expect(result.plan.syncs).toHaveLength(13);
+  for (const sync of result.plan.syncs) {
+    expect(sync).toMatchObject({
+      remote: "origin",
+      remoteBranch: "main",
+      local,
+      remoteHead,
+      ahead: 1,
+      behind: 0,
+      canFastForward: false
+    });
+    expect(sync).not.toHaveProperty("outgoing");
+    expect(sync).not.toHaveProperty("incoming");
+  }
+  expect(status).not.toHaveBeenCalled();
+  expect(raw.mock.calls.length + remotes.mock.calls.length).toBe(2);
+
+  commit(dir, "f", "work after the preview");
+  await expect(apply(dir, result.plan)).rejects.toThrow("changed");
+  expect(gitOutput(["rev-parse", "main"], origin)).toBe(remoteHead);
+});
+
+it("identifies detached and unborn checkouts without scanning their working trees for a push", async () => {
+  const dir = clone("detached");
+  git(["checkout", "-q", "--detach"], dir);
+  expect((await plan(dir, "push")).skipped).toEqual([{ branch: "", reason: "upToDate" }]);
+  const unborn = path.join(folder, "unborn");
+  git(["init", "-q", "-b", "unborn", unborn], folder);
+  expect((await plan(unborn, "push")).skipped).toEqual([
+    { branch: "unborn", reason: "noUpstream" }
+  ]);
+});
+
+it("keeps a nested remote name and a slash in the upstream branch distinct", async () => {
+  const dir = clone("nested");
+  git(["remote", "add", "team/upstream", origin], dir);
+  git(["update-ref", "refs/remotes/team/upstream/topic/pr", "HEAD"], dir);
+  git(["branch", "--set-upstream-to=team/upstream/topic/pr", "main"], dir);
+  commit(dir, "f", "new");
+  const bulk = await plan(dir, "push");
+  expect(bulk.syncs).toMatchObject([
+    { branch: "main", remote: "team/upstream", remoteBranch: "topic/pr" }
+  ]);
+});
+
+it("uses the remote branch behind a custom fetch mapping for both review and execution", async () => {
+  const dir = clone("remapped");
+  const remoteHead = gitOutput(["rev-parse", "HEAD"], dir);
+  git(["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/mirror/*"], dir);
+  git(["fetch", "-q", "origin"], dir);
+  git(["update-ref", "-d", "refs/remotes/origin/main"], dir);
+  const local = commit(dir, "f", "ready to publish");
+  const bulk = await plan(dir, "push");
+  const expected = { branch: "main", remote: "origin", remoteBranch: "main", local, remoteHead };
+  expect(bulk.syncs).toMatchObject([expected]);
+  expect.soft(await loadUpstreamPlan(createGit(dir, "git"))).toMatchObject(expected);
+  await apply(dir, bulk);
+  expect(gitOutput(["rev-parse", "refs/heads/main"], origin)).toBe(local);
+  expect(gitOutput(["for-each-ref", "refs/heads/mirror"], origin)).toBe("");
+});
+
+it("refuses a bulk push when the upstream changed even if both remote tips still match", async () => {
+  const dir = clone("retargeted");
+  git(["push", "-q", "origin", "main:other"], dir);
+  const before = gitOutput(["rev-parse", "HEAD"], dir);
+  commit(dir, "f", "outgoing");
+  const bulk = await plan(dir, "push");
+  git(["branch", "--set-upstream-to=origin/other", "main"], dir);
+  await expect(apply(dir, bulk)).rejects.toThrow(/changed/);
+  expect(gitOutput(["rev-parse", "main", "other"], origin).split("\n")).toEqual([before, before]);
+});
+
+it("revalidates a reviewed pull without rereading either history", async () => {
+  const dir = clone("recheck");
+  const target = publish();
+  git(["fetch", "-q", "origin"], dir);
+  const bulk = await plan(dir, "pull");
+  const client = createGit(dir, "git");
+  const raw = vi.spyOn(client, "raw");
+  await runRepositoryAction(client, {
+    kind: "sync",
+    operation: "pull",
+    plan: bulk.syncs[0]!,
+    setUpstream: false,
+    force: false
+  });
+  expect(gitOutput(["rev-parse", "HEAD"], dir)).toBe(target);
+  expect(raw.mock.calls.map(([args]) => [args].flat()[0])).not.toContain("log");
 });

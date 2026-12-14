@@ -273,6 +273,25 @@ describe("recording and undoing each destructive action", () => {
     );
   });
 
+  it("restores a dotted branch's settings in order and leaves newer empty values alone", async () => {
+    read(["branch", "release.1"]);
+    read(["config", "branch.release.1.description", "before"]);
+    read(["config", "--add", "branch.release.1.notes", "first"]);
+    read(["config", "--add", "branch.release.1.notes", "second"]);
+    read(["config", "branch.release.description", "unrelated"]);
+    const { record } = await act({
+      command: "deleteBranch",
+      branchName: "release.1",
+      forceDelete: false
+    });
+    expect(record?.config).toHaveLength(3);
+    read(["config", "branch.release.1.description", ""]);
+    await undo();
+    expect(read(["config", "--get-all", "branch.release.1.description"])).toBe("");
+    expect(read(["config", "--get-all", "branch.release.1.notes"])).toBe("first\nsecond");
+    expect(read(["config", "branch.release.description"])).toBe("unrelated");
+  });
+
   it("undoes a cleanup of merged branches", async () => {
     read(["branch", "done-1"]);
     read(["branch", "done-2"]);
@@ -926,4 +945,292 @@ describe("what a reset would destroy", () => {
     expect(read(["log", "--format=%s", "-1"])).toBe("one");
     expect(fs.readFileSync(path.join(repo, "b"), "utf8")).toBe("staged since");
   });
+});
+
+describe("files and worktrees a reset or its Undo must leave alone", () => {
+  it("keeps an untracked link even if its destination already has the incoming path", async () => {
+    const base = hash("HEAD");
+    fs.mkdirSync(path.join(repo, "folder"));
+    const target = commit("folder/file", "incoming");
+    read(["reset", "--hard", base]);
+    fs.mkdirSync(path.join(repo, "elsewhere"));
+    write("elsewhere/file", "local");
+    const link = path.join(repo, "folder");
+    fs.symlinkSync(path.join(repo, "elsewhere"), link, "junction");
+
+    await expect(
+      act({ command: "resetToCommit", commitHash: target, resetMode: "hard" })
+    ).rejects.toThrow(/untracked.*folder/);
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(fs.readFileSync(path.join(link, "file"), "utf8")).toBe("local");
+    expect(hash("HEAD")).toBe(base);
+  });
+
+  it("keeps an untracked file whose name differs in case on a case-insensitive volume", async ({
+    skip
+  }) => {
+    const base = hash("HEAD");
+    const target = commit("Notes.txt", "checked in");
+    read(["reset", "--hard", base]);
+    write("notes.txt", "local only");
+    if (!fs.existsSync(path.join(repo, "Notes.txt"))) {
+      skip("This volume distinguishes file names by case.");
+    }
+
+    await expect(
+      act({ command: "resetToCommit", commitHash: target, resetMode: "hard" })
+    ).rejects.toThrow(/untracked/);
+    expect(fs.readFileSync(path.join(repo, "notes.txt"), "utf8")).toBe("local only");
+    expect(hash("HEAD")).toBe(base);
+    expect(await readSafetyJournal(git())).toEqual([]);
+  });
+
+  it("still lets a tracked file change case", async () => {
+    const older = commit("Notes.txt", "checked in");
+    read(["mv", "-f", "Notes.txt", "notes.txt"]);
+    read(["commit", "-qm", "lowercase"]);
+    await act({ command: "resetToCommit", commitHash: older, resetMode: "hard" });
+    expect(hash("HEAD")).toBe(older);
+    expect(fs.readFileSync(path.join(repo, "Notes.txt"), "utf8")).toBe("checked in");
+  });
+
+  it.each(["committed", "staged"])(
+    "preserves an ignored file created after a hard reset removed a %s file",
+    async (source) => {
+      const base = hash("HEAD");
+      if (source === "committed") {
+        commit("local.txt", "before reset");
+      } else {
+        write("local.txt", "before reset");
+        read(["add", "--", "local.txt"]);
+      }
+      const { record } = await act({
+        command: "resetToCommit",
+        commitHash: base,
+        resetMode: "hard"
+      });
+      fs.writeFileSync(path.join(repo, ".git", "info", "exclude"), "local.txt\n");
+      write("local.txt", "local only");
+
+      await expect(undoRecord(record!)).rejects.toThrow(/local.txt/);
+      expect(fs.readFileSync(path.join(repo, "local.txt"), "utf8")).toBe("local only");
+      expect(hash("HEAD")).toBe(base);
+      expect((await loadSafetyUndo(git()))?.id).toBe(record!.id);
+
+      fs.renameSync(path.join(repo, "local.txt"), path.join(repo, "saved.txt"));
+      await undoRecord(record!);
+      expect(fs.readFileSync(path.join(repo, "local.txt"), "utf8")).toBe("before reset");
+      expect(fs.readFileSync(path.join(repo, "saved.txt"), "utf8")).toBe("local only");
+    }
+  );
+
+  it("keeps a detached HEAD and its saved edits in the worktree that reset it", async () => {
+    const base = hash("HEAD");
+    const tip = commit("f", "tracked later");
+    const linked = repo + "-linked";
+    dirs.push(linked);
+    read(["worktree", "add", "--detach", linked, base]);
+    read(["checkout", "--detach", tip]);
+    write("f", "my edits");
+    const { record } = await act({ command: "resetToCommit", commitHash: base, resetMode: "hard" });
+    const other = createGit(linked, "git");
+
+    expect.soft(await loadSafetyUndo(other)).toBeNull();
+    expect.soft((await loadSafetyNet(other))[0]?.restorable).toBe(false);
+    await expect(
+      runRepositoryAction(other, { kind: "undoSafetyNet", id: record!.id })
+    ).rejects.toThrow(/worktree/);
+    expect(read(["rev-parse", "HEAD"], linked)).toBe(base);
+    expect(fs.readFileSync(path.join(linked, "f"), "utf8")).toBe("x");
+    expect((await readSafetyJournal(git()))[0]?.state).toBe("done");
+
+    await undo();
+    expect(hash("HEAD")).toBe(tip);
+    expect(fs.readFileSync(path.join(repo, "f"), "utf8")).toBe("my edits");
+  });
+});
+
+describe("which action a Safety Net record belongs to", () => {
+  it("does not undo a commit made between a reset and its journal update", async () => {
+    const base = hash("HEAD");
+    const old = commit("f", "before reset");
+    const client = git();
+    const request = {
+      command: "resetToCommit",
+      repo,
+      commitHash: base.slice(0, 12),
+      resetMode: "hard"
+    } as const;
+    const { record, result: later } = await recordedAction(client, request, async () => {
+      await resetToCommit(client, request);
+      return commit("f", "another client's commit");
+    });
+    expect.soft(record?.changes).toEqual([{ ref: "refs/heads/main", old, new: base }]);
+    await expect(undoRecord(record!)).rejects.toThrow(/changed/);
+    expect(hash("HEAD")).toBe(later);
+  });
+
+  it("keeps a backup without offering Undo when a failed action saw another client's commit", async () => {
+    const base = hash("HEAD");
+    const old = commit("f", "before action");
+    const client = git();
+    await expect(
+      recordedAction(
+        client,
+        { command: "resetToCommit", repo, commitHash: base, resetMode: "soft" },
+        async () => {
+          commit("f", "someone else's change");
+          throw new Error("reset refused");
+        }
+      )
+    ).rejects.toThrow("reset refused");
+    const [entry] = await loadSafetyNet(client);
+    expect(entry).toMatchObject({ state: "unfinished", restorable: false });
+    expect(await loadSafetyUndo(client)).toBeNull();
+    expect(hash(`refs/branchwise/backup/${entry!.id}/old-0`)).toBe(old);
+  });
+
+  it("keeps a branch movement out of Undo when Git rejects a deletion", async () => {
+    read(["branch", "temp"]);
+    const moved = read(["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "not merged"]);
+    const client = git();
+    const request = {
+      command: "deleteBranch",
+      repo,
+      branchName: "temp",
+      forceDelete: false
+    } as const;
+    await expect(
+      recordedAction(client, request, async () => {
+        read(["branch", "-f", "temp", moved]);
+        await deleteBranch(client, request);
+      })
+    ).rejects.toThrow();
+    expect(await loadSafetyUndo(client)).toBeNull();
+    expect(hash("temp")).toBe(moved);
+  });
+
+  it("refuses to replace a tag recreated after the deletion but before recording it", async () => {
+    read(["tag", "old"]);
+    const newer = commit("f", "new work");
+    const client = git();
+    const request = { command: "deleteTag", repo, tagName: "old" } as const;
+    const { record } = await recordedAction(client, request, async () => {
+      await deleteTag(client, request);
+      read(["tag", "old", newer]);
+    });
+    await expect(undoRecord(record!)).rejects.toThrow(/changed/);
+    expect(hash("old")).toBe(newer);
+  });
+
+  it("leaves a branch alone when another client moved it before fast-forward validation", async () => {
+    const tip = commit("g", "upstream");
+    read(["branch", "behind", "HEAD^"]);
+    read(["remote", "add", "origin", "."]);
+    read(["update-ref", "refs/remotes/origin/behind", tip]);
+    read(["branch", "--set-upstream-to=origin/behind", "behind"]);
+    const client = git();
+    const { branches } = await loadFastForwardPlan(client);
+    expect(branches.map(({ name }) => name)).toEqual(["behind"]);
+    const action = { kind: "fastForward", branches } as const;
+    await expect(
+      recordedAction(
+        client,
+        { command: "repositoryAction", repo, requestId: "ff", action },
+        async () => {
+          read(["branch", "-f", "behind", tip]);
+          await runRepositoryAction(client, action, "git");
+        }
+      )
+    ).rejects.toThrow(/changed/);
+    expect(await loadSafetyUndo(client)).toBeNull();
+    expect(hash("behind")).toBe(tip);
+  });
+
+  it("completes a merge when an unrelated action ran in the same worktree in between", async () => {
+    read(["checkout", "-q", "-b", "other"]);
+    commit("f", "other side");
+    read(["checkout", "-q", "main"]);
+    const start = commit("f", "main side");
+    read(["tag", "spare"]);
+    await expect(
+      act({ command: "mergeBranch", branchName: "other", createNewCommit: false })
+    ).rejects.toThrow(/conflicts/);
+    await act({ command: "deleteTag", tagName: "spare" });
+    write("f", "both");
+    read(["add", "--", "f"]);
+    const { operation } = await loadRepositoryState(git());
+    await repositoryAction({ kind: "recover", operation: operation!, resolution: "continue" });
+
+    const merge = (await loadSafetyNet(git())).find((entry) => entry.kind === "merge");
+    expect(merge).toMatchObject({ state: "done", restorable: true });
+    await undoRecord(merge!);
+    expect(hash("HEAD")).toBe(start);
+    expect(read(["tag", "--list", "spare"])).toBe("");
+  });
+
+  it("never records another client's branch move as a rejected cleanup", async () => {
+    const old = hash("HEAD");
+    read(["branch", "temp"]);
+    const tip = commit("g", "later work");
+    const plan = await loadCleanupPlan(git());
+    expect(plan.branches).toContainEqual({ name: "temp", hash: old });
+    const client = git();
+    const action = { kind: "cleanup", plan } as const;
+    // The branch moves after the backup and before the action validates its plan.
+    await expect(
+      recordedAction(
+        client,
+        { command: "repositoryAction", repo, requestId: "cleanup", action },
+        async () => {
+          read(["branch", "-f", "temp", tip]);
+          return runRepositoryAction(client, action, "git");
+        }
+      )
+    ).rejects.toThrow(/plan changed/);
+    const offer = await loadSafetyUndo(client);
+    if (offer) {
+      await undo();
+    }
+    expect.soft(hash("temp")).toBe(tip);
+    expect(offer).toBeNull();
+  });
+});
+
+it("only undoes the branches a partially completed cleanup actually removed", async () => {
+  read(["branch", "first"]);
+  read(["branch", "second"]);
+  const plan = await loadCleanupPlan(git());
+  const lock = path.join(repo, ".git", "refs", "heads", "second.lock");
+  fs.writeFileSync(lock, "");
+  try {
+    await expect(repositoryAction({ kind: "cleanup", plan })).rejects.toThrow(/Deleted 1/);
+  } finally {
+    fs.unlinkSync(lock);
+  }
+  expect((await readSafetyJournal(git())).at(-1)?.changes.map((change) => change.ref)).toEqual([
+    "refs/heads/first"
+  ]);
+  const next = commit("f", "second moved since");
+  read(["branch", "-f", "second", next]);
+  await undo();
+  expect(hash("first")).toBe(plan.base);
+  expect(hash("second")).toBe(next);
+});
+
+it("leaves a deleted branch that another client recreated before the journal settled", async () => {
+  read(["branch", "temp"]);
+  const tip = commit("f", "new work");
+  const action = { kind: "cleanup", plan: await loadCleanupPlan(git()) } as const;
+  const client = git();
+  const { record } = await recordedAction(
+    client,
+    { command: "repositoryAction", repo, requestId: "cleanup", action },
+    async () => {
+      await runRepositoryAction(client, action, "git");
+      read(["branch", "temp", tip]);
+    }
+  );
+  await expect(undoRecord(record!)).rejects.toThrow(/changed/);
+  expect(hash("temp")).toBe(tip);
 });

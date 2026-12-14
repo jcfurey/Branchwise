@@ -3,17 +3,46 @@ import type { SimpleGit } from "simple-git";
 
 import { requireIdle } from "@/backend/actions/rebase";
 import { fetchRemote } from "@/backend/actions/remote";
+import { writeLocalConfig } from "@/backend/gitClient";
 import { loadBisect } from "@/backend/queries/bisect";
 import { loadOperation } from "@/backend/queries/repository";
 import {
   loadCleanupPlan,
   loadFastForwardPlan,
   loadSubmodulePlan,
-  loadSyncPlan
+  loadSyncTips
 } from "@/backend/queries/workflows";
 import type { WorkflowAction } from "@/backend/types";
-import { runGit } from "@/backend/utils/runGit";
+import { readGitCode, runGit } from "@/backend/utils/runGit";
 import { requireCurrentBranch, resolveCommit } from "@/backend/utils/validation";
+
+/** The first `completed` branches of a reviewed batch were written before Git stopped. */
+export class BranchBatchError extends Error {
+  constructor(
+    readonly completed: number,
+    message: string,
+    options: ErrorOptions
+  ) {
+    super(message, options);
+  }
+}
+
+/** A nonempty selection from the current plan. Consume each name once to reject duplicates. */
+function matchesPlan<T extends { name: string }>(
+  reviewed: T[],
+  current: T[],
+  matches: (selected: T, available: T) => boolean
+) {
+  const available = new Map(current.map((branch) => [branch.name, branch]));
+  return (
+    reviewed.length > 0 &&
+    reviewed.every((branch) => {
+      const candidate = available.get(branch.name);
+      available.delete(branch.name);
+      return candidate !== undefined && matches(branch, candidate);
+    })
+  );
+}
 
 async function requireClean(git: SimpleGit) {
   if (!(await git.status()).isClean()) {
@@ -48,15 +77,29 @@ export async function runWorkflowAction(
     }
     case "sync": {
       const { plan } = action;
-      const current = await loadSyncPlan(git, plan.branch, plan.remote, plan.remoteBranch);
-      if (current.local !== plan.local || current.remoteHead !== plan.remoteHead) {
+      const current = await loadSyncTips(git, plan.branch, plan.followsUpstream ? undefined : plan);
+      if (
+        current.remote !== plan.remote ||
+        current.remoteBranch !== plan.remoteBranch ||
+        current.local !== plan.local ||
+        current.remoteHead !== plan.remoteHead
+      ) {
         throw new Error(l10n.t("The local or fetched remote branch changed. Refresh the preview."));
       }
       if (action.operation === "pull") {
         await requireIdle(git);
         await requireCurrentBranch(git, plan.branch, plan.local);
         await requireClean(git);
-        if (!current.canFastForward || !current.remoteHead) {
+        if (
+          !current.remoteHead ||
+          (
+            await readGitCode(
+              git,
+              ["merge-base", "--is-ancestor", current.local, current.remoteHead],
+              [0, 1]
+            )
+          ).code !== 0
+        ) {
           throw new Error(
             l10n.t(
               "This branch cannot be fast-forwarded. Inspect its incoming and outgoing commits."
@@ -64,7 +107,13 @@ export async function runWorkflowAction(
           );
         }
         // Merge the reviewed commit. A second fetch must not silently expand the plan.
-        await git.raw(["merge", "--ff-only", "--no-autostash", current.remoteHead]);
+        await git.raw([
+          "merge",
+          "--ff-only",
+          "--no-overwrite-ignore",
+          "--no-autostash",
+          current.remoteHead
+        ]);
       } else {
         if (action.force && !plan.remoteHead) {
           throw new Error(
@@ -97,15 +146,7 @@ export async function runWorkflowAction(
       const current = await loadCleanupPlan(git);
       if (
         current.base !== action.plan.base ||
-        action.plan.branches.length === 0 ||
-        new Set(action.plan.branches.map((item) => item.name)).size !==
-          action.plan.branches.length ||
-        action.plan.branches.some(
-          (item) =>
-            !current.branches.some(
-              (candidate) => candidate.name === item.name && candidate.hash === item.hash
-            )
-        )
+        !matchesPlan(action.plan.branches, current.branches, (a, b) => a.hash === b.hash)
       ) {
         throw new Error(
           l10n.t("The branch cleanup plan changed. Review the merged branches again.")
@@ -120,10 +161,11 @@ export async function runWorkflowAction(
           deleted++;
           // Match git branch -d's cleanup of the deleted branch's configuration.
           // eslint-disable-next-line no-await-in-loop
-          await git.raw(["config", "--remove-section", `branch.${branch.name}`]).catch(() => {});
+          await writeLocalConfig(git, "--remove-section", `branch.${branch.name}`).catch(() => {});
         }
       } catch (error) {
-        throw new Error(
+        throw new BranchBatchError(
+          deleted,
           l10n.t(
             "Deleted {0} branches before stopping: {1}",
             deleted,
@@ -139,17 +181,10 @@ export async function runWorkflowAction(
       const current = await loadFastForwardPlan(git);
       const reviewed = action.branches;
       if (
-        reviewed.length === 0 ||
-        new Set(reviewed.map((branch) => branch.name)).size !== reviewed.length ||
-        reviewed.some(
-          (branch) =>
-            !current.branches.some(
-              (candidate) =>
-                candidate.name === branch.name &&
-                candidate.from === branch.from &&
-                candidate.to === branch.to &&
-                candidate.current === branch.current
-            )
+        !matchesPlan(
+          reviewed,
+          current.branches,
+          (a, b) => a.from === b.from && a.to === b.to && a.current === b.current
         )
       ) {
         throw new Error(
@@ -167,7 +202,13 @@ export async function runWorkflowAction(
         for (const branch of reviewed) {
           if (branch.current) {
             // eslint-disable-next-line no-await-in-loop
-            await git.raw(["merge", "--ff-only", "--no-autostash", branch.to]);
+            await git.raw([
+              "merge",
+              "--ff-only",
+              "--no-overwrite-ignore",
+              "--no-autostash",
+              branch.to
+            ]);
           } else {
             // Compare-and-swap: a branch another Git client moved meanwhile is left alone.
             // eslint-disable-next-line no-await-in-loop
@@ -183,7 +224,8 @@ export async function runWorkflowAction(
           moved++;
         }
       } catch (error) {
-        throw new Error(
+        throw new BranchBatchError(
+          moved,
           l10n.t(
             "Fast-forwarded {0} branches before stopping: {1}",
             moved,

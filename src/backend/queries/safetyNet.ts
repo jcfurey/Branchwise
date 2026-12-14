@@ -5,7 +5,12 @@ import * as l10n from "@vscode/l10n";
 import type { SimpleGit } from "simple-git";
 
 import { notReachedArgs } from "@/backend/queries/history";
-import { gitDirectory, readOperationMarkers, readOptional } from "@/backend/queries/repository";
+import {
+  gitDirectory,
+  loadWorktrees,
+  readOperationMarkers,
+  readOptional
+} from "@/backend/queries/repository";
 import type { LostCommit, SafetyNetEntry, SafetyRecord, SafetyUndo } from "@/backend/types";
 
 /**
@@ -208,10 +213,38 @@ async function lostCommits(git: SimpleGit) {
   return byRecord;
 }
 
+/**
+ * A branch ref is shared, but a detached HEAD belongs to just one worktree. Matching its
+ * commit is not enough to identify it. Older journals without an owner are unambiguous
+ * only when this is the sole worktree. Resolve the owner once per list, and only if needed.
+ */
+export async function foreignDetachedRecords(git: SimpleGit, records: SafetyRecord[]) {
+  const detached = records.filter((record) =>
+    record.changes.some((change) => change.ref === "HEAD")
+  );
+  const foreign = new Set<string>();
+  if (detached.length === 0) {
+    return foreign;
+  }
+  const here = await safetyWorktree(git);
+  const ambiguous =
+    detached.some((record) => record.worktree === undefined) &&
+    (await loadWorktrees(git)).length > 1;
+  for (const record of detached) {
+    if (record.worktree === undefined ? ambiguous : record.worktree !== here) {
+      foreign.add(record.id);
+    }
+  }
+  return foreign;
+}
+
 /** The recorded actions, newest first, with the commits each one left unreachable. */
 export async function loadSafetyNet(git: SimpleGit): Promise<SafetyNetEntry[]> {
   const [records, lost] = await Promise.all([readSafetyJournal(git), lostCommits(git)]);
-  const operations = await pendingOperations(git, records);
+  const [operations, foreign] = await Promise.all([
+    pendingOperations(git, records),
+    foreignDetachedRecords(git, records)
+  ]);
   // The records were just read from the journal, so they are completed in place.
   return records.toReversed().map((record) => {
     const state =
@@ -222,7 +255,7 @@ export async function loadSafetyNet(git: SimpleGit): Promise<SafetyNetEntry[]> {
     return Object.assign(record, {
       state,
       title: safetyTitle(record),
-      restorable: state === "done" && record.undoable,
+      restorable: state === "done" && record.undoable && !foreign.has(record.id),
       lost: commits.slice(0, LOST_PER_RECORD),
       moreLost: commits.length > LOST_PER_RECORD
     });
@@ -235,11 +268,11 @@ export async function loadSafetyNet(git: SimpleGit): Promise<SafetyNetEntry[]> {
  */
 export async function loadSafetyUndo(git: SimpleGit): Promise<SafetyUndo | null> {
   const records = await readSafetyJournal(git);
-  for (const record of records.toReversed()) {
-    if (record.state === "undone" || (record.state === "done" && !record.undoable)) {
-      continue;
-    }
-    return record.state === "done" ? { id: record.id, title: safetyTitle(record) } : null;
+  const record = records.findLast(
+    (item) => item.state !== "undone" && !(item.state === "done" && !item.undoable)
+  );
+  if (record?.state !== "done" || (await foreignDetachedRecords(git, [record])).has(record.id)) {
+    return null;
   }
-  return null;
+  return { id: record.id, title: safetyTitle(record) };
 }

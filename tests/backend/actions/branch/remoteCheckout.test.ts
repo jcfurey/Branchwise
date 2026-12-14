@@ -155,7 +155,7 @@ describe("checking out a remote branch with a fetch", () => {
       "rev-parse --show-toplevel",
       "fetch --no-tags -- origin +refs/heads/main:refs/remotes/origin/main",
       "for-each-ref --format=%(if)%(symref)%(then)%(else)%(refname)%(end) refs/heads/",
-      "checkout --track -b nb refs/remotes/origin/main"
+      "checkout --no-overwrite-ignore --track -b nb refs/remotes/origin/main"
     ]);
   });
 

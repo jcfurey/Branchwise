@@ -8,18 +8,24 @@ export type SubmodulePlan = {
   committed: string | null;
   head: string;
 };
-export type SyncPlan = {
+/** The identities and exact tips checked again before a sync. */
+export type SyncTips = {
   branch: string;
+  /** The workspace chose the branch's upstream. Recheck that choice as well as both tips. */
+  followsUpstream?: true;
   remote: string;
   remoteBranch: string;
   local: string;
   remoteHead: string | null;
-  incoming: HistoryPage;
-  outgoing: HistoryPage;
+};
+/** The bulk review shows counts without loading any commit history. */
+export type SyncSummary = SyncTips & {
   ahead: number;
   behind: number;
   canFastForward: boolean;
 };
+/** A single-branch review also shows the first page of each history. */
+export type SyncPlan = SyncSummary & { incoming: HistoryPage; outgoing: HistoryPage };
 export type CleanupBranch = { name: string; hash: string };
 export type CleanupPlan = { base: string; branches: CleanupBranch[] };
 /** A local branch whose upstream has moved ahead of it, and where it would move. */
@@ -55,7 +61,11 @@ export type BulkSkip = { branch: string; reason: BulkSkipReason };
  * What a pull or push across the workspace would do in one repository. Each sync is the reviewed
  * sync of one branch, which the action checks again just before it runs.
  */
-export type BulkSyncPlan = { operation: "pull" | "push"; syncs: SyncPlan[]; skipped: BulkSkip[] };
+export type BulkSyncPlan = {
+  operation: "pull" | "push";
+  syncs: SyncSummary[];
+  skipped: BulkSkip[];
+};
 export type BisectState = {
   id: string;
   original: string;
@@ -91,7 +101,7 @@ export type WorkflowAction =
   | {
       kind: "sync";
       operation: "push" | "pull";
-      plan: SyncPlan;
+      plan: SyncSummary;
       setUpstream: boolean;
       force: boolean;
     }

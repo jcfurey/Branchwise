@@ -3,6 +3,8 @@ import type { SimpleGit } from "simple-git";
 
 import type { ActionPayload } from "@/backend/types";
 import { runGit } from "@/backend/utils/runGit";
+import { protectUntrackedFiles } from "@/backend/utils/untracked";
+import { resolveCommit } from "@/backend/utils/validation";
 
 /** Whether `MERGE_HEAD` exists. A check that fails, for example once cancelled, counts as no. */
 async function mergeInProgress(git: SimpleGit) {
@@ -17,7 +19,16 @@ async function mergeInProgress(git: SimpleGit) {
  */
 async function merge(git: SimpleGit, revision: string, createNewCommit: boolean, binary: string) {
   const alreadyMerging = await mergeInProgress(git);
-  const args = ["merge", ...(createNewCommit ? ["--no-ff"] : []), "--no-edit", "--end-of-options"];
+  // Git honours --no-overwrite-ignore for fast-forwards. A real merge can
+  // still replace an ignored path, so check the incoming tree as well.
+  await protectUntrackedFiles(git, [await resolveCommit(git, revision)], "merge");
+  const args = [
+    "merge",
+    "--no-overwrite-ignore",
+    ...(createNewCommit ? ["--no-ff"] : []),
+    "--no-edit",
+    "--end-of-options"
+  ];
   try {
     await runGit(git, [...args, revision], binary);
   } catch (error) {
