@@ -19,6 +19,8 @@ export function legacyPage(
   setup: {
     config?: Partial<Config>;
     repoManager?: Partial<RepoManager>;
+    /** Observe a recorded message, including one sent after the original handler returns. */
+    onPost?: (message: ResponseMessage) => void;
     /** Replaces the recording post, for pages that fail to receive. */
     post?: WebviewBridge["post"];
   } = {}
@@ -29,6 +31,7 @@ export function legacyPage(
     setup.post ??
       (async (message: ResponseMessage) => {
         received.push(message);
+        setup.onPost?.(message);
         return true;
       })
   );

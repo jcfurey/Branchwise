@@ -1,5 +1,5 @@
 // What the Vitest `extension` project loads for the bare specifier `vscode` (see
-// vitest.config.ts). It holds no state and records nothing, so a test that needs to observe the
+// vitest.config.mts). It holds no state and records nothing, so a test that needs to observe the
 // API spies on a member here or replaces the whole module with its own factory.
 
 /** A subscription whose end does nothing. */

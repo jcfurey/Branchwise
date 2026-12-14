@@ -120,6 +120,10 @@ export function stalledOrigin(repo: string) {
 /** Whether a process is still running, as opposed to finished, even if not yet reaped. */
 export function isRunning(pid: number) {
   const status = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" });
+  // A missing or blocked ps says nothing about whether the child is still running.
+  if (status.error) {
+    throw status.error;
+  }
   const state = status.stdout.trim();
   return status.status === 0 && state !== "" && !state.startsWith("Z");
 }

@@ -56,6 +56,51 @@ function commit(file, value, cwd = repo) {
   git(["add", "--", file], cwd);
   git(["commit", "-m", value], cwd);
 }
+/**
+ * Build empty commits in one Git process so large histories don't stall the extension host.
+ * Supply the parent of an existing tip once. Later commits inherit their branch's last tree.
+ */
+function importCommits(dir, commits) {
+  const now = Math.floor(Date.now() / 1000);
+  const input = commits
+    .map(({ branch = "main", parent, title, author, seconds = now }) => {
+      const message = title + "\n";
+      return [
+        `commit refs/heads/${branch}`,
+        ...(author ? [`author ${author} ${seconds} +0000`] : []),
+        `committer UI Test <ui@test> ${seconds} +0000`,
+        `data ${Buffer.byteLength(message)}`,
+        message,
+        ...(parent ? [`from ${parent}`] : []),
+        ""
+      ].join("\n");
+    })
+    .join("\n");
+  cp.execFileSync("git", ["fast-import", "--quiet"], { cwd: dir, input });
+}
+function emptyCommits(dir, count, title) {
+  const branch = git(["symbolic-ref", "--short", "HEAD"], dir);
+  const parent = git(["rev-parse", "HEAD"], dir);
+  importCommits(
+    dir,
+    Array.from({ length: count }, (_, i) => ({
+      branch,
+      parent: i === 0 ? parent : undefined,
+      title: title(i)
+    }))
+  );
+  return git(["rev-list", "--reverse", `${parent}..HEAD`], dir).split("\n");
+}
+function sideBranches(dir, parent, prefix, count, title) {
+  importCommits(
+    dir,
+    Array.from({ length: count }, (_, i) => ({
+      branch: prefix + i,
+      parent,
+      title: title(i)
+    }))
+  );
+}
 /** A PNG of `width` × `height` pixels, all of the colour `rgb`, built from its chunks. */
 function png(width, height, rgb) {
   const crc = (bytes) => {
@@ -128,8 +173,25 @@ async function keypress(key, modifiers = 0) {
   }
 }
 
+// A webview can retain an active element while the workbench still has the keyboard.
+async function focusGraphControl(selector) {
+  if (!(await graph.evaluate("document.hasFocus()"))) {
+    // Revealing the panel schedules a focus change. Repeating it would race the control.
+    await vscode.commands.executeCommand("branchwise.view");
+  }
+  await until(
+    () =>
+      graph.evaluate(`(() => {
+      const control = document.querySelector(${JSON.stringify(selector)});
+      control?.focus({ preventScroll: true });
+      return document.hasFocus() && document.activeElement === control;
+    })()`),
+    `keyboard focus on ${selector}`
+  );
+}
+
 async function keyboardSelect(selector, label, value) {
-  await graph.evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+  await focusGraphControl(selector);
   // Re-enter by keyboard to reset native type-ahead and verify the select is a tab stop.
   await keypress("Tab");
   await keypress("Tab", 8);
@@ -298,6 +360,11 @@ async function connect(url, type) {
   await connection.call("Runtime.enable");
   await connection.call("Log.enable").catch(() => {});
   if (type === "page") {
+    // A covered test window on macOS can stop painting the webview mid-scroll or resize.
+    // Keep the workbench active. Tests still have to focus the right control inside it.
+    if (process.platform === "darwin") {
+      await connection.call("Emulation.setFocusEmulationEnabled", { enabled: true });
+    }
     await connection.call("Emulation.setDeviceMetricsOverride", {
       width: 1440,
       height: 1000,
@@ -1487,9 +1554,7 @@ suite("Branchwise workflow UI", function () {
     git(["commit", "--allow-empty", "-m", "historical needle"], history);
     git(["mv", "old.txt", "current.txt"], history);
     git(["commit", "-m", "rename historical file"], history);
-    for (let i = 0; i < 305; i++) {
-      git(["commit", "--allow-empty", "-m", "recent commit " + i], history);
-    }
+    emptyCommits(history, 305, (i) => "recent commit " + i);
     await openRepo(history);
     assert.equal(
       await graph.evaluate(
@@ -1577,9 +1642,7 @@ suite("Branchwise workflow UI", function () {
     git(["tag", "v1.2.3"], named);
     git(["commit", "--allow-empty", "-m", "hotfix work"], named);
     git(["branch", "hotfix"], named);
-    for (let i = 0; i < 120; i++) {
-      git(["commit", "--allow-empty", "-m", "later commit " + i], named);
-    }
+    emptyCommits(named, 120, (i) => "later commit " + i);
     const head = git(["rev-parse", "HEAD"], named);
     await openRepo(named);
     await openSearch();
@@ -1590,20 +1653,18 @@ suite("Branchwise workflow UI", function () {
 
     // A typed field moves into Filters and limits the results to the tag's commit.
     await searchHistory("tag:v1.2");
-    await until(
-      async () => JSON.stringify(await commitRows()).includes("tagged release"),
-      "tag search"
-    );
-    assert.equal((await commitRows()).length, 1);
+    // The unfiltered graph already contains the tagged commit.
+    await until(async () => {
+      const rows = await commitRows();
+      return rows.length === 1 && rows[0].includes("tagged release");
+    }, "tag search");
     assert.equal(await graph.evaluate('document.querySelector("[data-history-search]").value'), "");
     assert.equal(await searchField("Tag name contains"), "v1.2");
     await screenshot("search-tag.png");
 
     // Plain text searches messages and offers the branches and tags whose names hold it.
     await button("Clear Filters", 'document.querySelector("form[role=search]")');
-    // The row takes the cleared filter a frame later; type after the graph is back.
     await until(() => graph.evaluate(visible(head)), "graph after clearing");
-    await delay(200);
     await searchHistory("hotfix");
     await until(
       () => graph.evaluate("!!document.querySelector(\"main button[title='refs/heads/hotfix']\")"),
@@ -1776,13 +1837,8 @@ suite("Branchwise workflow UI", function () {
     commit("side.txt", "goto side work", named);
     const side = git(["rev-parse", "HEAD"], named);
     git(["checkout", "-q", "main"], named);
-    for (let i = 0; i < 80; i++) {
-      git(["commit", "--allow-empty", "-m", "goto filler " + i], named);
-      if (i === 20) {
-        git(["tag", "goto-release"], named);
-      }
-    }
-    const tagged = git(["rev-parse", "goto-release"], named);
+    const tagged = emptyCommits(named, 80, (i) => "goto filler " + i)[20];
+    git(["tag", "goto-release", tagged], named);
     const typed = git(["rev-parse", "HEAD~5"], named);
     await openRepo(named);
     const workbench = connections[0];
@@ -1863,17 +1919,8 @@ suite("Branchwise workflow UI", function () {
     await goTo(command, typed.slice(0, 10), typed.slice(0, 10));
     await revealed(typed);
 
-    // The shortcut works while the graph has focus. A row can be focused while the workbench
-    // still holds the keyboard after the last picker closed, so bring the graph forward first.
-    await until(async () => {
-      if (!(await graph.evaluate("document.hasFocus()"))) {
-        await vscode.commands.executeCommand("branchwise.view");
-      }
-      await graph.evaluate(`document.querySelector('tr[data-commit-hash="${typed}"]').focus()`);
-      return graph.evaluate(
-        `document.hasFocus() && document.activeElement?.dataset?.commitHash === "${typed}"`
-      );
-    }, "the graph has the keyboard");
+    // The shortcut works while the graph has focus.
+    await focusGraphControl(`tr[data-commit-hash="${typed}"]`);
     const shortcut = () => keypress("g", process.platform === "darwin" ? 1 | 4 : 1 | 2);
     await goTo(shortcut, "goto-target", "goto-target");
     await revealed(target);
@@ -2318,13 +2365,9 @@ suite("Branchwise workflow UI", function () {
     init(counted);
     const day = 24 * 60 * 60;
     const now = Math.floor(Date.now() / 1000);
-    const at = (daysAgo, author, message) => {
-      const date = `${now - daysAgo * day} +0000`;
-      cp.execFileSync("git", ["commit", "--allow-empty", `--author=${author}`, "-m", message], {
-        cwd: counted,
-        stdio: "pipe",
-        env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }
-      });
+    const activity = [];
+    const at = (daysAgo, author, title) => {
+      activity.push({ title, author, seconds: now - daysAgo * day });
     };
     for (let i = 0; i < 40; i++) {
       at(i * 7 + (i % 3), "Ann Lee <ann@example.test>", "ann " + i);
@@ -2332,6 +2375,7 @@ suite("Branchwise workflow UI", function () {
     for (let i = 0; i < 12; i++) {
       at(i * 3, "Bob Stone <bob@example.test>", "bob " + i);
     }
+    importCommits(counted, activity);
     await openRepo(counted);
     await graph.evaluate(`document.querySelector('[data-view-tab="statistics"]').click()`);
     await until(
@@ -4320,11 +4364,10 @@ suite("Branchwise workflow UI", function () {
     const history = directory();
     init(history);
     commit("f", "bisect good", history);
-    const hashes = [git(["rev-parse", "HEAD"], history)];
-    for (let i = 1; i <= 8; i++) {
-      git(["commit", "--allow-empty", "-m", "bisect revision " + i], history);
-      hashes.push(git(["rev-parse", "HEAD"], history));
-    }
+    const hashes = [
+      git(["rev-parse", "HEAD"], history),
+      ...emptyCommits(history, 8, (i) => "bisect revision " + (i + 1))
+    ];
     await openRepo(history);
     await contextCommit("bisect good");
     await menu("Use as Good Bisect Commit");
@@ -4517,10 +4560,7 @@ suite("Branchwise workflow UI", function () {
       git(["remote", "add", "origin", dir], dir);
       const base = git(["rev-parse", "HEAD"], dir);
       const tree = git(["rev-parse", "HEAD^{tree}"], dir);
-      for (let index = 0; index < 16; index++) {
-        const tip = git(["commit-tree", tree, "-p", base, "-m", `preferences-lane-${index}`], dir);
-        git(["update-ref", `refs/heads/lane-${index}`, tip], dir);
-      }
+      sideBranches(dir, base, "lane-", 16, (i) => `preferences-lane-${i}`);
       const remote = git(["commit-tree", tree, "-p", base, "-m", "preferences-remote-only"], dir);
       git(["update-ref", "refs/remotes/origin/topic", remote], dir);
     }
@@ -4942,11 +4982,7 @@ suite("Branchwise workflow UI", function () {
         init(dir);
         commit("base", "wide-base", dir);
         const base = git(["rev-parse", "HEAD"], dir);
-        const tree = git(["rev-parse", "HEAD^{tree}"], dir);
-        for (let index = 0; index < 14; index++) {
-          const hash = git(["commit-tree", tree, "-p", base, "-m", "wide-lane-" + index], dir);
-          git(["branch", "lane-" + index, hash], dir);
-        }
+        sideBranches(dir, base, "lane-", 14, (i) => `wide-lane-${i}`);
         await openRepo(dir);
         const measure = () =>
           graph.evaluate(`(() => {
@@ -4981,19 +5017,8 @@ suite("Branchwise workflow UI", function () {
         assert.deepEqual(after.rows, before.rows);
         assert.ok(after.dots[0] < before.dots[0]);
         before = after;
-        await graph.evaluate(`document.querySelector('[data-graph-scroll]').focus()`);
-        await connections[0].call("Input.dispatchKeyEvent", {
-          type: "keyDown",
-          key: "ArrowLeft",
-          code: "ArrowLeft",
-          windowsVirtualKeyCode: 37
-        });
-        await connections[0].call("Input.dispatchKeyEvent", {
-          type: "keyUp",
-          key: "ArrowLeft",
-          code: "ArrowLeft",
-          windowsVirtualKeyCode: 37
-        });
+        await focusGraphControl("[data-graph-scroll]");
+        await keypress("ArrowLeft");
         // Native scrolling and its scroll event can arrive in separate frames, and the keyboard
         // scrolls smoothly over several frames, so wait until two readings in a row agree.
         let previous = null;
@@ -5154,10 +5179,7 @@ suite("Branchwise workflow UI", function () {
         const topic = git(["commit-tree", tree, "-p", base, "-m", "theme-merged"], dir);
         const merge = git(["commit-tree", tree, "-p", main, "-p", topic, "-m", "theme-merge"], dir);
         git(["update-ref", "refs/heads/main", merge], dir);
-        for (let lane = 0; lane < 14; lane++) {
-          const hash = git(["commit-tree", tree, "-p", base, "-m", `theme-side-${lane}`], dir);
-          git(["branch", `side-${lane}`, hash], dir);
-        }
+        sideBranches(dir, base, "side-", 14, (i) => `theme-side-${i}`);
         const remote = git(["commit-tree", tree, "-p", base, "-m", "theme-remote"], dir);
         git(["remote", "add", "origin", "."], dir);
         git(["update-ref", "refs/remotes/origin/topic", remote], dir);
@@ -5271,7 +5293,7 @@ suite("Branchwise workflow UI", function () {
         });
         await until(() => graph.evaluate("innerWidth < 700"), "narrow theme viewport");
         const grip = 'thead th:nth-child(2) [role="separator"]';
-        await graph.evaluate(`document.querySelector('${grip}').focus()`);
+        await focusGraphControl(grip);
         await keypress("ArrowLeft");
         await visibleKeyboardFocus(grip);
         assert.ok(
@@ -5281,9 +5303,8 @@ suite("Branchwise workflow UI", function () {
           "graph resize handle has an accessible name"
         );
         const scroll = "[data-graph-scroll]";
-        await graph.evaluate(
-          `(() => { const element = document.querySelector('${scroll}'); element.scrollLeft = 0; element.focus(); })()`
-        );
+        await graph.evaluate(`document.querySelector('${scroll}').scrollLeft = 0`);
+        await focusGraphControl(scroll);
         await keypress("ArrowRight");
         await until(
           () => graph.evaluate(`document.querySelector('${scroll}').scrollLeft > 0`),
@@ -5340,14 +5361,17 @@ suite("Branchwise workflow UI", function () {
     init(dir);
     commit("base", "deep-base", dir);
     const base = git(["rev-parse", "HEAD"], dir);
-    const tree = git(["rev-parse", "HEAD^{tree}"], dir);
+    const lanes = [];
     for (let lane = 0; lane < 14; lane++) {
-      let parent = base;
       for (let depth = 0; depth < 8; depth++) {
-        parent = git(["commit-tree", tree, "-p", parent, "-m", `deep-${lane}-${depth}`], dir);
+        lanes.push({
+          branch: `deep-${lane}`,
+          parent: depth === 0 ? base : undefined,
+          title: `deep-${lane}-${depth}`
+        });
       }
-      git(["branch", `deep-${lane}`, parent], dir);
     }
+    importCommits(dir, lanes);
     const refsBefore = git(["show-ref"], dir);
     await openRepo(dir);
     await headerChoice("View", "Focus direct history");
@@ -5447,22 +5471,8 @@ suite("Branchwise workflow UI", function () {
     })()`),
       "ordinary vertical scrolling is not intercepted"
     );
-    await graph.evaluate(`(() => {
-      const scroll = document.querySelector('[data-graph-scroll]');
-      scroll.focus({ preventScroll: true });
-    })()`);
-    await connections[0].call("Input.dispatchKeyEvent", {
-      type: "keyDown",
-      key: "ArrowLeft",
-      code: "ArrowLeft",
-      windowsVirtualKeyCode: 37
-    });
-    await connections[0].call("Input.dispatchKeyEvent", {
-      type: "keyUp",
-      key: "ArrowLeft",
-      code: "ArrowLeft",
-      windowsVirtualKeyCode: 37
-    });
+    await focusGraphControl("[data-graph-scroll]");
+    await keypress("ArrowLeft");
     await until(
       async () => (await measure()).left < before.left,
       "sticky scrollbar keyboard access"
@@ -5516,18 +5526,15 @@ suite("Branchwise workflow UI", function () {
     const perDay = 10;
     const first = Date.UTC(2026, 8, 1, 12) / 1000;
     const stamps = [];
+    const dated = [];
     for (let day = 0; day < days; day++) {
       for (let n = 0; n < perDay; n++) {
         const seconds = first + day * 86400 + n * 60;
-        const date = `@${seconds} +0000`;
-        cp.execFileSync("git", ["commit", "--allow-empty", "-m", `day ${day} commit ${n}`], {
-          cwd: dir,
-          stdio: "pipe",
-          env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }
-        });
+        dated.push({ title: `day ${day} commit ${n}`, seconds });
         stamps.unshift(seconds);
       }
     }
+    importCommits(dir, dated);
     await openRepo(dir);
     await until(
       () =>
@@ -5630,20 +5637,11 @@ suite("Branchwise workflow UI", function () {
     const dir = directory();
     init(dir);
     commit("base", "strip-base", dir);
-    const tree = git(["rev-parse", "HEAD^{tree}"], dir);
-    let parent = git(["rev-parse", "HEAD"], dir);
     // A history far taller than the window, with a branch and a tag near its bottom.
-    for (let index = 1; index <= 150; index++) {
-      parent = git(["commit-tree", tree, "-p", parent, "-m", `strip-${index}`], dir);
-      if (index === 4) {
-        git(["tag", "strip-old-tag", parent], dir);
-      }
-      if (index === 8) {
-        git(["branch", "strip-old-branch", parent], dir);
-      }
-    }
-    git(["update-ref", "refs/heads/main", parent], dir);
-    const tagged = git(["rev-parse", "strip-old-tag"], dir);
+    const hashes = emptyCommits(dir, 150, (i) => `strip-${i + 1}`);
+    const tagged = hashes[3];
+    git(["tag", "strip-old-tag", tagged], dir);
+    git(["branch", "strip-old-branch", hashes[7]], dir);
     const refsBefore = git(["show-ref"], dir);
     await openRepo(dir);
     await until(

@@ -40,11 +40,26 @@ const deleteTopic = {
   forceDelete: false
 } as const;
 
+// Undo runs after the notification is answered. Wait for its completion signal,
+// since the real Git processes can take longer than the default polling timeout.
+function undoPage() {
+  const refresh = Promise.withResolvers<void>();
+  const page = legacyPage({
+    onPost: ({ command }) => {
+      if (command === "refresh") {
+        refresh.resolve();
+      }
+    }
+  });
+  return { ...page, refreshed: refresh.promise };
+}
+
 it("offers Undo once a destructive action is done, and puts the branch back when chosen", async () => {
   host.info.mockResolvedValue("Undo");
-  const page = legacyPage();
+  const page = undoPage();
   await page.send({ ...deleteTopic, repo });
-  await vi.waitFor(() => expect(page.postsOf("refresh")).toHaveLength(1));
+  await page.refreshed;
+  expect(page.postsOf("refresh")).toHaveLength(1);
 
   expect(host.info).toHaveBeenCalledWith(
     "Deletion of Branch topic is done. The Safety Net kept what it replaced, so it can be undone.",
@@ -63,16 +78,18 @@ it("offers Undo once a destructive action is done, and puts the branch back when
 it("leaves the action done when Undo is not chosen, and reports an Undo that is refused", async () => {
   const choice = Promise.withResolvers<string | undefined>();
   host.info.mockReturnValue(choice.promise);
-  const page = legacyPage();
+  const page = undoPage();
   await page.send({ ...deleteTopic, repo });
   expect(branches()).toBe("main");
 
   // A branch of the same name, made meanwhile, must not be replaced.
   git(["branch", "topic"], repo);
   choice.resolve("Undo");
-  await vi.waitFor(() => expect(host.error).toHaveBeenCalled());
+  await page.refreshed;
+  expect(host.error).toHaveBeenCalledOnce();
   expect(host.error.mock.calls[0]![0]).toMatch(/topic changed after the Deletion of Branch topic/);
   expect(page.postsOf("refresh")).toHaveLength(1);
+  expect(branches()).toBe("main\ntopic");
 });
 
 it("offers nothing for an action that is not destructive", async () => {
