@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 
 import type { HistoryFilter } from "@/backend/types";
 import { Button } from "@/webview/components/ui/Button";
@@ -22,7 +22,10 @@ import { TextField } from "./QueryControls";
 
 export function SearchBar() {
   const active = historyFilter.value;
-  const [draft, setDraft] = useState(active);
+  // A draft belongs to the filter the user started editing. Show a newly applied
+  // filter immediately, without a later effect that could overwrite fresh input.
+  const [edit, setEdit] = useState<{ base: HistoryFilter; draft: HistoryFilter }>();
+  const draft = edit?.base === active ? edit.draft : active;
   const [expanded, setExpanded] = useState(false);
   // The saved filter chosen is one of a repository's: in another repository a filter of the same
   // name is another filter, and nothing is chosen there until the user chooses again.
@@ -30,23 +33,13 @@ export function SearchBar() {
   const [chosen, setChosen] = useState({ repo, name: "" });
   const savedName = chosen.repo === repo ? chosen.name : "";
   const setSavedName = (name: string) => setChosen({ repo, name });
-  // Effects run a frame after mount. Only a filter that really changed replaces
-  // the draft, so text typed into a freshly opened row is not thrown away.
-  const applied = useRef(active);
-  useEffect(() => {
-    if (applied.current !== active) {
-      applied.current = active;
-      setDraft(active);
-    }
-  }, [active]);
   function update(patch: Partial<HistoryFilter>) {
-    setDraft({ ...draft, ...patch });
+    setEdit({ base: active, draft: { ...draft, ...patch } });
   }
   /** Search with the draft, moving any `name:value` in its text into the field it names. */
   function apply() {
     const filter = applySearchPrefixes(draft);
     if (filter !== draft) {
-      setDraft(filter);
       setExpanded(true);
     }
     setHistoryFilter(filter);
@@ -197,7 +190,6 @@ export function SearchBar() {
             )}
             <Button
               onClick={() => {
-                setDraft(emptyFilter());
                 setHistoryFilter(emptyFilter());
                 setSavedName("");
               }}

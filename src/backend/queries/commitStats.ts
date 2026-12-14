@@ -24,8 +24,8 @@ const BODY_LINE_LENGTH = 300;
 const CACHE_SIZE = 10_000;
 
 /**
- * Answers by repository folder and commit, for as long as the extension runs. A commit and its
- * parents never change, so neither does what it changed.
+ * A parentless commit may be a shallow boundary. Its diff against the empty tree
+ * can change when a fetch reveals the parent, so only cache ordinary commits.
  */
 const answers = new Map<string, CommitStats>();
 
@@ -52,7 +52,7 @@ function logArgs(hashes: string[]) {
     "--ignore-missing",
     "--encoding=UTF-8",
     "-z",
-    "--format=%H%x00%b",
+    "--format=%H%x00%P%x00%b",
     "--numstat",
     "--root",
     "--diff-merges=first-parent",
@@ -88,7 +88,7 @@ function bodyPreview(message: string): Pick<CommitStats, "body" | "bodyCut"> {
 const NUMSTAT = /^\n?(\d+|-)\t(\d+|-)\t(.*)$/s;
 
 /**
- * The commits of `log -z --format=%H%x00%b --numstat`. Each starts with its ID and its body, two
+ * The commits of `log -z --format=%H%x00%P%x00%b --numstat`. Each starts with its ID, parents and body, three
  * fields, then one field per changed file. A rename leaves that field's path empty and puts its
  * source and destination in the two fields after it, which can hold anything but a NUL.
  */
@@ -101,6 +101,7 @@ function parseLog(output: string) {
     if (hash === "" && index === fields.length) {
       break;
     }
+    const parents = fields[index++];
     const body = fields[index++];
     if (!OBJECT_ID.test(hash) || body === undefined) {
       throw new Error("Unexpected log output");
@@ -119,7 +120,11 @@ function parseLog(output: string) {
         counts.deletions += Number(entry[2]);
       }
     }
-    stats.set(hash, { ...counts, ...bodyPreview(body) });
+    stats.set(hash, {
+      ...counts,
+      ...bodyPreview(body),
+      ...(parents === "" ? { parentless: true } : {})
+    });
   }
   return stats;
 }
@@ -127,7 +132,7 @@ function parseLog(output: string) {
 /**
  * How many files, added lines and deleted lines each commit of `hashes` has, with the start of
  * its message body. A merge counts against its first parent and a root commit against the empty
- * tree, as the commit details do. Answers are remembered, so a commit is read once; the rest are
+ * tree, as the commit details do. Known counts are reused when possible. The rest are
  * read `COMMIT_STATS_BATCH` at a time, and a cancelled request stops between batches as well as
  * in one. Nothing on disk changes.
  */
@@ -172,7 +177,9 @@ export async function loadCommitStats(
     // eslint-disable-next-line no-await-in-loop
     const output = await git.raw(logArgs(unknown.slice(start, start + COMMIT_STATS_BATCH)));
     for (const [hash, stats] of parseLog(output)) {
-      remember(`${folder}\0${hash}`, stats);
+      if (!stats.parentless) {
+        remember(`${folder}\0${hash}`, stats);
+      }
       result[hash] = stats;
     }
   }

@@ -269,12 +269,16 @@ export async function readGitBytes(git: SimpleGit, args: string[]): Promise<Buff
 export async function readGitRecords(
   git: SimpleGit,
   args: string[],
-  limit: number
+  limit: number,
+  options: { cwd?: string; input?: string } = {}
 ): Promise<{ records: Buffer[]; more: boolean }> {
   const { gitPath = "git", abort: signal } = gitProcessOf(git) ?? {};
   signal?.throwIfAborted();
-  const cwd = await readDirectory(git);
-  const { child, done } = start(gitPath, args, cwd, process.env, { stoppable: true });
+  const cwd = options.cwd ?? (await readDirectory(git));
+  const { child, done } = start(gitPath, args, cwd, process.env, {
+    stoppable: true,
+    ...(options.input === undefined ? {} : { input: Buffer.from(options.input) })
+  });
   const records: Buffer[] = [];
   let partial: Buffer[] = [];
   const { promise: cut, resolve, reject } = Promise.withResolvers<boolean>();

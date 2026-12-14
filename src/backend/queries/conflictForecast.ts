@@ -1,15 +1,16 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
 import type { SimpleGit } from "simple-git";
 
-import { gitProcessOf } from "@/backend/gitClient";
+import { gitFolderOf, gitProcessOf } from "@/backend/gitClient";
 import type { ConflictForecastEntry, ConflictForecastScope } from "@/backend/types";
 import { gitVersionAtLeast } from "@/backend/utils/gitVersion";
 import { lacksFileContents } from "@/backend/utils/partialClone";
 import { type RemoteVisibility, remoteVisibility } from "@/backend/utils/remoteVisibility";
-import { readDirectory, readGitCode } from "@/backend/utils/runGit";
+import { readDirectory, readGitCode, readGitRecords } from "@/backend/utils/runGit";
 
 /** Local branches checked at most, those with the newest commits first. */
 export const CONFLICT_FORECAST_LIMIT = 50;
@@ -29,11 +30,107 @@ const PARALLEL = 4;
 /** Results remembered at most, oldest dropped first. */
 const CACHE_SIZE = 1000;
 
+/** Completed forecasts by repository, merge settings and ordered pair of commits. */
+const cache = new Map<string, string[]>();
+
+/** Bound the number of paths read and the number of attribute files checked per forecast. */
+const PATH_LIMIT = 10_000;
+const ATTRIBUTE_LIMIT = 256;
+
+/** Remember which paths to check for the most recent sets of tips. */
+const attributeFiles = new Map<string, string[] | null>();
+
 /**
- * Files in conflict by the pair of commits merged, or `null` for a merge Git could not try, such
- * as one between unrelated histories. Both commits are fixed, so the answer never goes stale.
+ * Only files that differ between the two tips can need a merge driver. Check
+ * their directories and ancestors, including attribute files yet to be created.
+ * Give all comparisons to one Git process without scanning the working tree.
  */
-const cache = new Map<string, string[] | null>();
+async function mergeAttributes(git: SimpleGit, folder: string, head: string, tips: string[]) {
+  const input = tips
+    .toSorted()
+    .map((tip) => `${head} ${tip}\n`)
+    .join("");
+  const key = folder + "\0" + input;
+  const previous = attributeFiles.get(key);
+  if (previous !== undefined) {
+    return previous;
+  }
+  // For a very wide change, run the forecast uncached.
+  const { records, more } = await readGitRecords(
+    git,
+    [
+      "diff-tree",
+      "--stdin",
+      "--name-only",
+      "--no-commit-id",
+      "-r",
+      "--no-renames",
+      "--no-relative",
+      "-z"
+    ],
+    PATH_LIMIT,
+    { cwd: folder, input }
+  );
+  const files = new Set([path.join(folder, ".gitattributes")]);
+  if (!more) {
+    for (const record of records) {
+      let dir = path.posix.dirname(record.toString());
+      while (dir !== ".") {
+        const file = path.join(folder, dir, ".gitattributes");
+        if (files.has(file)) {
+          break;
+        }
+        files.add(file);
+        dir = path.posix.dirname(dir);
+      }
+      if (files.size > ATTRIBUTE_LIMIT) {
+        break;
+      }
+    }
+  }
+  const paths = more || files.size > ATTRIBUTE_LIMIT ? null : [...files];
+  if (attributeFiles.size >= 32) {
+    attributeFiles.delete(attributeFiles.keys().next().value!);
+  }
+  attributeFiles.set(key, paths);
+  return paths;
+}
+
+/**
+ * Two clones can disagree about a merge. A fetch can reveal a common ancestor in a
+ * shallow clone, and repository attributes can change how a file is merged. Check
+ * those inputs once for the whole forecast, without reading configuration contents.
+ */
+async function forecastScope(git: SimpleGit, files: string[], head: string, tips: string[]) {
+  const folder = gitFolderOf(git) ?? (await readDirectory(git));
+  try {
+    const attributes = await mergeAttributes(git, folder, head, tips);
+    if (attributes === null) {
+      return null;
+    }
+    const inputs = [...files, ...attributes];
+    const stamps = await Promise.all(
+      inputs.map(async (file) => {
+        try {
+          const { ino, mtimeNs, ctimeNs, size } = await stat(file, { bigint: true });
+          return [file, ino, mtimeNs, ctimeNs, size].join(":");
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+            return "";
+          }
+          throw error;
+        }
+      })
+    );
+    return createHash("sha256")
+      .update([folder, ...stamps.filter(Boolean)].join("\0"))
+      .digest("hex");
+  } catch {
+    // If the merge settings cannot be checked, do the merges again.
+    gitProcessOf(git)?.abort?.throwIfAborted();
+    return null;
+  }
+}
 
 /**
  * Where the merges of one forecast write their objects: a folder of its own, made for the first
@@ -42,20 +139,12 @@ const cache = new Map<string, string[] | null>();
  * up, a few for every branch after every refresh, and a repository that cannot be written to
  * would have no forecast at all.
  */
-function scratchObjects(git: SimpleGit) {
+function scratchObjects(git: SimpleGit, objects: string) {
   let made: Promise<{ directory: string; cwd: string; env: NodeJS.ProcessEnv }> | undefined;
   const make = async () => {
-    // Git 2.38, which the forecast needs anyway, gives the path whole; it also suits a bare
-    // repository, which has no top level to resolve a relative path from.
-    const [objects, cwd] = await Promise.all([
-      git.raw(["rev-parse", "--path-format=absolute", "--git-path", "objects"]),
-      readDirectory(git)
-    ]);
+    const cwd = await readDirectory(git);
     const directory = await mkdtemp(path.join(os.tmpdir(), "branchwise-forecast-"));
-    const alternates = [
-      objects.replace(/\n$/, ""),
-      process.env["GIT_ALTERNATE_OBJECT_DIRECTORIES"]
-    ];
+    const alternates = [objects, process.env["GIT_ALTERNATE_OBJECT_DIRECTORIES"]];
     return {
       directory,
       cwd,
@@ -84,26 +173,19 @@ function scratchObjects(git: SimpleGit) {
 /**
  * The files that merging `tip` into `head` would leave in conflict, from a merge Git runs
  * entirely in memory: the work tree, the index and every ref stay as they are, and what the
- * merge writes goes to `scratch`. `null` for a merge Git could not try. Only the answer for
- * histories without a common commit is remembered as such: any other failure may pass.
+ * merge writes goes to `scratch`. A failed merge attempt is never cached.
  */
 async function conflictedFiles(
   git: SimpleGit,
   head: string,
   tip: string,
-  scratch: ReturnType<typeof scratchObjects>
+  scratch: ReturnType<typeof scratchObjects>,
+  scope: string | null
 ) {
-  const key = `${head}:${tip}`;
-  if (cache.has(key)) {
+  const key = scope === null ? null : `${scope}\0${head}:${tip}`;
+  if (key !== null && cache.has(key)) {
     return cache.get(key)!;
   }
-  const remember = (files: string[] | null) => {
-    if (cache.size >= CACHE_SIZE) {
-      cache.delete(cache.keys().next().value!);
-    }
-    cache.set(key, files);
-    return files;
-  };
   try {
     const { stdout, code } = await readGitCode(
       git,
@@ -112,18 +194,20 @@ async function conflictedFiles(
       await scratch.where()
     );
     // The new tree's ID, then each conflicted path, all ending in NUL.
-    return remember(code === 0 ? [] : stdout.split("\0").slice(1).filter(Boolean));
+    const files = code === 0 ? [] : stdout.split("\0").slice(1).filter(Boolean);
+    if (key !== null) {
+      if (cache.size >= CACHE_SIZE) {
+        cache.delete(cache.keys().next().value!);
+      }
+      cache.set(key, files);
+    }
+    return files;
   } catch (error) {
     // A merge stopped because its request was cancelled says nothing about the commits.
     if (gitProcessOf(git)?.abort?.aborted === true) {
       throw error;
     }
-    // Status 1 with nothing printed: the two commits share no history, and never will.
-    const base = await scratch
-      .where()
-      .then(({ cwd }) => readGitCode(git, ["merge-base", head, tip], [0, 1], { cwd }))
-      .catch(() => null);
-    return base?.code === 1 ? remember(null) : null;
+    return null;
   }
 }
 
@@ -244,13 +328,39 @@ export async function loadConflictForecast(
   if (options.scope === "off" || !(await gitVersionAtLeast(git, 2, 38))) {
     return [];
   }
-  const head = (
-    await git.raw(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).catch(() => "")
-  ).trim();
+  // Ask for absolute paths so linked worktrees use the common repository's
+  // attributes and the correct worktree settings. This also works in bare repos.
+  const [objects, attributes, config, worktreeConfig, shallow, head] = (
+    await git
+      .raw([
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "objects",
+        "--git-path",
+        "info/attributes",
+        "--git-path",
+        "config",
+        "--git-path",
+        "config.worktree",
+        "--is-shallow-repository",
+        "--verify",
+        "--quiet",
+        "HEAD^{commit}"
+      ])
+      .catch(() => "")
+  ).split("\n");
   // Merging takes the contents of every file both sides changed. A clone without them would
   // fetch each from its remote, again after every refresh, since what a forecast writes or
   // fetches is thrown away with its scratch folder.
-  if (head === "" || (await lacksFileContents(git))) {
+  if (
+    !head ||
+    !objects ||
+    !attributes ||
+    !config ||
+    !worktreeConfig ||
+    (await lacksFileContents(git))
+  ) {
     return [];
   }
   const local = parseRefs(
@@ -267,27 +377,37 @@ export async function loadConflictForecast(
   if (options.scope === "localAndRemote" && options.showRemoteBranches !== false) {
     branches.push(...(await remoteCandidates(git, head, local, options)));
   }
-  const conflicts: ConflictForecastEntry[] = [];
-  const scratch = scratchObjects(git);
+  // Several branches can point at the same commit. Try it once, then present
+  // every affected branch in the original order, even without a persistent cache.
+  const tips = [...new Set(branches.map((branch) => branch.tip))];
+  const byTip = new Map<string, string[]>();
+  const scope =
+    shallow === "false" && tips.length > 0
+      ? await forecastScope(git, [attributes, config, worktreeConfig], head, tips)
+      : null;
+  const scratch = scratchObjects(git, objects);
   try {
-    for (let start = 0; start < branches.length; start += PARALLEL) {
+    for (let start = 0; start < tips.length; start += PARALLEL) {
       // A few merges at a time, so that a repository with many branches stays responsive.
       // eslint-disable-next-line no-await-in-loop
-      const results = await Promise.all(
-        branches.slice(start, start + PARALLEL).map(async (branch) => ({
-          branch,
-          files: await conflictedFiles(git, head, branch.tip, scratch)
-        }))
+      await Promise.all(
+        tips.slice(start, start + PARALLEL).map(async (tip) => {
+          const files = await conflictedFiles(git, head, tip, scratch, scope);
+          if (files?.length) {
+            byTip.set(tip, files);
+          }
+        })
       );
-      for (const { branch, files } of results) {
-        if (files !== null && files.length > 0) {
-          const { branch: name, remote, committer, date } = branch;
-          conflicts.push({ branch: name, remote, files, committer, date });
-        }
-      }
     }
   } finally {
     await scratch.dispose();
+  }
+  const conflicts: ConflictForecastEntry[] = [];
+  for (const { branch, remote, committer, date, tip } of branches) {
+    const files = byTip.get(tip);
+    if (files !== undefined) {
+      conflicts.push({ branch, remote, committer, date, files });
+    }
   }
   return conflicts;
 }

@@ -5,6 +5,7 @@ import { abbrevCommit } from "@/backend/utils/string";
 import { ChangeCounts } from "@/webview/components/commit/ChangeCounts";
 import { commitStatsFailed, commitStatsOf, requestCommitStats } from "@/webview/lib/commit-stats";
 import { type Box, hideHoverCard, hoverCard, placeCard } from "@/webview/lib/hover-card";
+import { repositoryRevision } from "@/webview/lib/repository-actions";
 import { selectedRepo } from "@/webview/lib/stores";
 import { filesChanged } from "@/webview/utils/changes";
 import { getFullDate } from "@/webview/utils/date";
@@ -21,12 +22,13 @@ function Card({ commit, anchor }: { commit: HistoryEntry; anchor: Box }) {
   const { hash } = commit;
   const stats = commitStatsOf(repo, hash);
   const failed = stats === undefined && commitStatsFailed(repo, hash);
+  const readAt = stats === undefined && !failed ? repositoryRevision.value : undefined;
 
   useEffect(() => {
-    if (repo !== undefined) {
+    if (repo !== undefined && readAt !== undefined) {
       return requestCommitStats(repo, [hash]);
     }
-  }, [repo, hash]);
+  }, [repo, hash, readAt]);
 
   // Placed before it paints, and again when the counts and body arrive and make it taller.
   useLayoutEffect(() => {

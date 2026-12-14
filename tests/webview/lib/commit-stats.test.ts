@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { effect } from "@preact/signals";
 import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -143,6 +144,37 @@ describe("requestCommitStats", () => {
     answer(reads()[0]!, () => stats(7));
     expect(commitStatsOf(repo, "a")?.additions).toBe(7);
     expect(commitStatsOf(`${repo}-other`, "a")).toBeUndefined();
+  });
+
+  it("leaves cells with ordinary counts out of repository refreshes", () => {
+    requestCommitStats(repo, ["ordinary"]);
+    answer(reads()[0]!, () => stats(2));
+    const draw = vi.fn();
+    const stop = effect(() => {
+      draw(commitStatsOf(repo, "ordinary"));
+    });
+    try {
+      repositoryRevision.value += 1;
+      expect(draw).toHaveBeenCalledTimes(1);
+    } finally {
+      stop();
+    }
+  });
+
+  it("rechecks only parentless counts after a fetch can reveal more history", () => {
+    requestCommitStats(repo, ["ordinary", "boundary"]);
+    answer(reads()[0]!, (hash) =>
+      hash === "boundary" ? { ...stats(3), parentless: true } : stats(2)
+    );
+    requestCommitStats(repo, ["boundary"]);
+    expect(reads()).toHaveLength(1);
+    repositoryRevision.value += 1;
+    expect(commitStatsOf(repo, "boundary")).toBeUndefined();
+    requestCommitStats(repo, ["ordinary", "boundary"]);
+    expect(askedFor(reads()[1])).toEqual(["boundary"]);
+    answer(reads()[1]!, () => stats(1, 1));
+    expect(commitStatsOf(repo, "boundary")).toEqual(stats(1, 1));
+    expect(commitStatsOf(repo, "ordinary")).toEqual(stats(2));
   });
 
   it("asks again for a commit whose read was stopped", () => {

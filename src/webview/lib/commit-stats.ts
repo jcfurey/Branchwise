@@ -17,11 +17,17 @@ export const STATS_SETTLE_MS = 150;
 /** Answers remembered at most; the oldest goes first. */
 const CACHE_SIZE = 20_000;
 
-/**
- * Counts by repository and commit, for the rest of the session: a commit never changes, so
- * neither does what it changed.
- */
-const answers = new Map<string, CommitStats>();
+/** A fetch can reveal a parent for a commit previously at a shallow boundary. */
+const answers = new Map<string, { stats: CommitStats; revision: number }>();
+
+function known(key: string, revision?: number) {
+  const answer = answers.get(key);
+  // Only a possible shallow boundary needs to redraw on a repository refresh.
+  if (answer?.stats.parentless && answer.revision !== (revision ?? repositoryRevision.value)) {
+    return undefined;
+  }
+  return answer?.stats;
+}
 
 /** Commits being read now, so that no two reads ask for the same one. */
 const reading = new Set<string>();
@@ -37,12 +43,12 @@ export const commitStatsVersion = signal(0);
 
 const keyOf = (repo: string, hash: string) => `${repo}\0${hash}`;
 
-function remember(key: string, stats: CommitStats) {
+function remember(key: string, stats: CommitStats, revision: number) {
   answers.delete(key);
   if (answers.size >= CACHE_SIZE) {
     answers.delete(answers.keys().next().value!);
   }
-  answers.set(key, stats);
+  answers.set(key, { stats, revision });
 }
 
 /**
@@ -52,7 +58,7 @@ function remember(key: string, stats: CommitStats) {
 export function commitStatsOf(repo: string | undefined, hash: string): CommitStats | undefined {
   // Read for its subscription: the map itself is not a signal.
   void commitStatsVersion.value;
-  return repo === undefined ? undefined : answers.get(keyOf(repo, hash));
+  return repo === undefined ? undefined : known(keyOf(repo, hash));
 }
 
 /** Whether the last read of `hash` in `repo` found no counts since the repository last changed. */
@@ -71,7 +77,7 @@ export function requestCommitStats(repo: string, hashes: readonly string[]): () 
     const key = keyOf(repo, hash);
     return (
       hash !== UNCOMMITTED_CHANGES &&
-      !answers.has(key) &&
+      known(key, revision) === undefined &&
       !reading.has(key) &&
       failed.get(key) !== revision
     );
@@ -98,7 +104,7 @@ export function requestCommitStats(repo: string, hashes: readonly string[]): () 
           failed.set(keys[at]!, revision);
         } else {
           failed.delete(keys[at]!);
-          remember(keys[at]!, answer);
+          remember(keys[at]!, answer, revision);
         }
       });
       commitStatsVersion.value++;
@@ -147,6 +153,7 @@ export function useCommitStatsLoader(
   enabled: boolean
 ): void {
   // Read when the timer fires, so that opening details does not start everything again.
+  const revision = enabled ? repositoryRevision.value : 0;
   const open = useRef(detailsOpen);
   open.current = detailsOpen;
   useEffect(() => {
@@ -183,5 +190,5 @@ export function useCommitStatsLoader(
       window.removeEventListener("resize", later);
       reads.forEach((stop) => stop());
     };
-  }, [enabled, repo, hashes]);
+  }, [enabled, repo, hashes, revision]);
 }

@@ -252,6 +252,8 @@ export type EquivalentCommit = {
  * subject, for the hover card, as the same Git process reads both.
  */
 export type CommitStats = {
+  /** Diffed against the empty tree, possibly at the current shallow boundary. */
+  parentless?: true;
   /** Files changed, binary ones included. */
   files: number;
   /** Lines added and deleted in text files. A binary file counts as a file with neither. */

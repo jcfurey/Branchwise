@@ -7,7 +7,7 @@ import type { RepositoryQuery } from "@/backend/types";
 import { CommitTable } from "@/webview/components/commit/CommitTable";
 import { UNCOMMITTED_CHANGES } from "@/webview/constants";
 import { HOVER_CARD_DELAY, placeCard, pointerBox } from "@/webview/lib/hover-card";
-import { handleRepositoryQuery } from "@/webview/lib/repository-actions";
+import { handleRepositoryQuery, repositoryRevision } from "@/webview/lib/repository-actions";
 import {
   contextMenu,
   dialog,
@@ -162,6 +162,30 @@ describe("the commit card", () => {
     expect(card()?.className).toContain("pointer-events-none");
     expect(card()?.querySelector("button, a, input, [tabindex]")).toBeNull();
     expect(document.activeElement).toBe(before);
+  });
+
+  it("restarts a pending count when the repository changes while the card stays open", () => {
+    mouse(message(FULL), "mouseover");
+    wait(HOVER_CARD_DELAY);
+    const first = reads().at(-1)!;
+    act(() => {
+      repositoryRevision.value++;
+    });
+    const next = reads().at(-1)!;
+    expect(next.requestId).not.toBe(first.requestId);
+    expect(next.query).toEqual({ kind: "commitStats", hashes: [FULL] });
+    act(() =>
+      handleRepositoryQuery({
+        repo,
+        requestId: next.requestId,
+        data: {
+          kind: "commitStats",
+          stats: { [FULL]: { files: 2, additions: 1, deletions: 1, body: "", bodyCut: false } }
+        },
+        status: null
+      })
+    );
+    expect(field("changes")).toBe("+1 −1 2 files changed");
   });
 
   it("holds the subject, author, date, both IDs, and the counts once read", () => {

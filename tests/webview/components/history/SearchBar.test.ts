@@ -49,6 +49,32 @@ it("takes a filter that changes after mount, such as a repository switch", () =>
   );
 });
 
+it("uses the new repository's filter before the first frame and keeps immediate typing", async () => {
+  container = document.createElement("div");
+  document.body.append(container);
+  navigation.setHistoryFilter({
+    ...navigation.emptyFilter(),
+    text: "historical needle",
+    path: "old.txt"
+  });
+  act(() => render(h(SearchBar, {}), container));
+  const input = container.querySelector<HTMLInputElement>("[data-history-search]")!;
+  // As in the webview, the selected repository and search row have rendered but
+  // effects scheduled for after the paint have not run yet.
+  navigation.setHistoryFilter(navigation.emptyFilter());
+  render(h(SearchBar, {}), container);
+  expect.soft(input.value).toBe("");
+  input.value = "new search";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  await act(async () => {});
+  act(() => {
+    container
+      .querySelector("form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  expect(navigation.historyFilter.value).toMatchObject({ text: "new search", path: "" });
+});
+
 it("moves typed fields into the filter and shows them under Filters", async () => {
   container = document.createElement("div");
   document.body.append(container);
