@@ -8,6 +8,26 @@ Branchwise's history up to 0.9.7, including how it replaced the code it inherite
 
 ## [Unreleased]
 
+## [0.20.2] - 2026-12-14
+
+### Changed
+
+- Install Branchwise directly from the VS Code Marketplace or Open VSX with the same extension ID, `jcfurey.branchwise`.
+- **Push All** and **Pull All** review branch tips and counts together. Only a single-branch preview loads commit histories.
+- Wide graphs use less memory by drawing a straight line across several rows in one segment.
+
+### Fixed
+
+- Checkout, pull, fast-forward and merge protect ignored files when a tracked file is about to take their place.
+- Hard Reset protects untracked files when the file system ignores a difference in case.
+- Undo protects ignored files that a reset or its saved changes would overwrite. A reset on a detached HEAD can be undone only in its original worktree.
+- A stopped merge can be continued and undone after deleting an unrelated tag.
+- Undo leaves later commits and recreated branches or tags alone. After a partial cleanup or fast-forward it restores only the branches the action changed.
+- Restoring a deleted branch preserves any settings added since, including empty values.
+- Switching repositories immediately shows the right history filter and keeps text typed as soon as the new graph appears.
+- A fetch that fills in shallow history updates conflict forecasts and line counts. Forecasts also reflect changes to local merge settings and stay separate between clones.
+- Pull and push use the upstream branch's name on the remote even when a custom fetch rule gives the local copy a different name. A change of upstream after a workspace preview requires a new review.
+
 ## [0.20.1] - 2026-11-18
 
 ### Fixed

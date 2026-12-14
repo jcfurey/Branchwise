@@ -1,13 +1,14 @@
 # Packaging and releases
 
-The checked-in manifest is the source of truth: `jcfurey.branchwise@0.20.1`.
+The checked-in manifest identifies this release as `jcfurey.branchwise@0.20.2`.
 Keep `publisher` and `name` stable so that installed copies upgrade in place. When changing
 metadata, keep the README's [Origins and license](../README.md#origins-and-license) section, which
 credits the projects Branchwise began from and links to [Provenance](provenance.md); the manifest
 does not name them.
 
-Branchwise is published to [Open VSX](https://open-vsx.org/extension/jcfurey/branchwise). The
-release workflow can also publish to the VS Marketplace once a token for it is configured.
+The release workflow sends the same tested package to the
+[VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jcfurey.branchwise)
+and [Open VSX](https://open-vsx.org/extension/jcfurey/branchwise).
 
 ## Build and install a package
 
@@ -17,7 +18,7 @@ Use Node.js 24 and the pnpm version pinned in `package.json`, which Corepack pro
 corepack enable pnpm
 pnpm install --frozen-lockfile
 pnpm run package:vsix
-code --install-extension ./branchwise-0.20.1.vsix --force
+code --install-extension ./branchwise-0.20.2.vsix --force
 ```
 
 `package:vsix` checks the extension identity, then runs vsce. Its prepublish hook cleans the
@@ -66,8 +67,9 @@ name, or a tag that does not match the manifest version, the changelog and this 
 runs the whole [CI workflow](../.github/workflows/ci.yaml) from the tagged commit: formatting,
 lint, type and translation checks, the unit and component tests, the VS Code UI tests on Linux,
 macOS and Windows, the minimum-version check, and the package test. The publish job runs only
-after CI passes. It downloads the VSIX that CI tested, checks its identity against the tag, checks
-any registry tokens, and publishes that same file without rebuilding it.
+after CI passes. It downloads the VSIX that CI tested, checks its identity against the tag and
+publishes that file without rebuilding it. Each registry checks its own Trusted Publishing policy
+when the job requests a short-lived credential.
 
 Publishing to two registries is not atomic, so a failure can leave a version on one of them. Fix
 the cause and run the workflow again for the same tag: both publish commands skip a version that
@@ -79,7 +81,8 @@ changes. After checking what was published, correct the tag to point to the prep
 before starting a new publish run.
 
 To rehearse a release, run **Actions → publish → Run workflow**. A manual run checks and tests the
-manifest's version as if it were tagged, packages it and checks any tokens, but never publishes.
+manifest's version as if it were tagged, packages it and checks any configured Open VSX token.
+It skips both uploads, so it cannot test the Trusted Publishing policies.
 
 ## One-time setup
 
@@ -106,19 +109,15 @@ Instead, you can create an [access token](https://open-vsx.org/user-settings/tok
 as the `release` environment secret `OPEN_VSX_TOKEN`. When that secret is set, the workflow checks
 it before publishing and uses it in place of trusted publishing.
 
-### VS Marketplace (optional)
+### VS Code Marketplace
 
-Without a token, the workflow skips the VS Marketplace and says so in the run's notices. To
-publish there too, create the `jcfurey` publisher as the
-[publishing guide](https://code.visualstudio.com/api/working-with-extensions/publishing-extension)
-describes, and store its token as the `release` environment secret `VS_MARKETPLACE_TOKEN`:
-
-```sh
-gh secret set VS_MARKETPLACE_TOKEN --env release
-```
-
-The workflow then checks the token before publishing anything and publishes the same VSIX to both
-registries.
+Sign in to [Manage publishers](https://marketplace.visualstudio.com/manage) as an owner of
+`jcfurey`. Open that publisher and create a
+[Trusted Publishing policy](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#publish-with-github-actions-and-trusted-publishing)
+for repository owner `jcfurey`, repository `Branchwise`, workflow `publish.yml` and environment
+`release`. The environment restriction ties publishing to the approval above.
+The workflow runs `vsce publish --oidc` on the tested VSIX. It needs no Marketplace token
+stored in GitHub.
 
 ### Repository settings
 

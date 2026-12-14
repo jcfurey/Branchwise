@@ -1,8 +1,7 @@
-# Publishes to Open VSX when a v<version> tag is pushed, and to the VS Marketplace when configured.
+# Publish the same tested VSIX to the VS Code Marketplace and Open VSX on a v<version> tag.
 #
 # A manual run (Actions → publish → Run workflow) is a dry run: it checks the manifest's version
-# as if it were tagged, runs CI, checks the tested package and any registry tokens, and skips the
-# publish steps.
+# as if it were tagged, runs CI and checks the tested package. Only a tag exchanges OIDC tokens.
 name: publish
 
 on:
@@ -65,32 +64,10 @@ jobs:
     environment: release
     permissions:
       contents: read
-      # Open VSX trusted publishing trades the job's OIDC token for a short-lived publishing token.
+      # Each registry requests its own short-lived credential through GitHub OIDC.
       id-token: write
     steps:
       - uses: actions/checkout@v7
-
-      # Open VSX always: with OPEN_VSX_TOKEN when it is set, otherwise through trusted publishing.
-      # The VS Marketplace only when VS_MARKETPLACE_TOKEN is set.
-      - name: Choose the registries
-        id: registries
-        env:
-          VSCE_PAT: ${{ secrets.VS_MARKETPLACE_TOKEN }}
-          OVSX_PAT: ${{ secrets.OPEN_VSX_TOKEN }}
-        run: |
-          if [ -n "$OVSX_PAT" ]; then
-            echo "open_vsx_token=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::Open VSX: publishing with OPEN_VSX_TOKEN."
-          else
-            echo "open_vsx_token=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Open VSX: publishing through trusted publishing."
-          fi
-          if [ -n "$VSCE_PAT" ]; then
-            echo "marketplace=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "marketplace=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::VS_MARKETPLACE_TOKEN is not configured; skipping the VS Marketplace."
-          fi
 
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
@@ -116,23 +93,20 @@ jobs:
           unzip -p "$RUNNER_TEMP/vsix/branchwise.vsix" extension/package.json > "$manifest"
           node scripts/check-release.cjs "$TAG" "$manifest"
 
-      # Check every configured token before publishing the tested package. Trusted publishing has
-      # nothing to check in advance: the registry decides when the publish step asks for a token.
-      - name: Verify the Open VSX token
-        if: steps.registries.outputs.open_vsx_token == 'true'
+      # Check an optional Open VSX token before either upload. Trusted publishing policies
+      # are checked by each registry at the time of the exchange.
+      - name: Verify the Open VSX token if configured
         env:
           OVSX_PAT: ${{ secrets.OPEN_VSX_TOKEN }}
         run: |
-          publisher="$(node -p "require('./package.json').publisher")"
-          pnpm exec ovsx verify-pat "$publisher"
+          if [ -n "$OVSX_PAT" ]; then
+            publisher="$(node -p "require('./package.json').publisher")"
+            pnpm exec ovsx verify-pat "$publisher"
+          fi
 
-      - name: Verify the VS Marketplace token
-        if: steps.registries.outputs.marketplace == 'true'
-        env:
-          VSCE_PAT: ${{ secrets.VS_MARKETPLACE_TOKEN }}
-        run: |
-          publisher="$(node -p "require('./package.json').publisher")"
-          pnpm exec vsce verify-pat "$publisher"
+      - name: Publish to the VS Code Marketplace
+        if: github.event_name == 'push'
+        run: pnpm exec vsce publish --oidc --packagePath "$RUNNER_TEMP/vsix/branchwise.vsix" --skip-duplicate
 
       # A token in OVSX_PAT takes precedence; without one, --trusted-publishing fails clearly
       # instead of asking for a token.
@@ -141,9 +115,3 @@ jobs:
         env:
           OVSX_PAT: ${{ secrets.OPEN_VSX_TOKEN }}
         run: pnpm exec ovsx publish "$RUNNER_TEMP/vsix/branchwise.vsix" --skip-duplicate --trusted-publishing
-
-      - name: Publish to the VS Marketplace
-        if: github.event_name == 'push' && steps.registries.outputs.marketplace == 'true'
-        env:
-          VSCE_PAT: ${{ secrets.VS_MARKETPLACE_TOKEN }}
-        run: pnpm exec vsce publish --packagePath "$RUNNER_TEMP/vsix/branchwise.vsix" --skip-duplicate

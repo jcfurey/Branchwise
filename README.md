@@ -4,6 +4,7 @@
   <p><strong>A visual Git graph for VS Code.</strong><br />
   Read your history, focus on one branch, and run everyday Git without leaving the graph.</p>
   <p>
+    <a href="https://marketplace.visualstudio.com/items?itemName=jcfurey.branchwise"><img src="https://img.shields.io/visual-studio-marketplace/v/jcfurey.branchwise?label=VS%20Code%20Marketplace" alt="VS Code Marketplace version" /></a>
     <a href="https://open-vsx.org/extension/jcfurey/branchwise"><img src="https://img.shields.io/open-vsx/v/jcfurey/branchwise?label=Open%20VSX" alt="Open VSX version" /></a>
     <a href="https://open-vsx.org/extension/jcfurey/branchwise"><img src="https://img.shields.io/open-vsx/dt/jcfurey/branchwise" alt="Open VSX downloads" /></a>
     <a href="https://github.com/jcfurey/Branchwise/actions/workflows/ci.yaml"><img src="https://img.shields.io/github/actions/workflow/status/jcfurey/Branchwise/ci.yaml?branch=main&label=CI" alt="CI status" /></a>
@@ -15,11 +16,13 @@
 
 ## Install
 
-Search for **Branchwise** in VSCodium or another Open VSX editor, or run
-`codium --install-extension jcfurey.branchwise`. For Visual Studio Code, download
-the `.vsix` from [Open VSX](https://open-vsx.org/extension/jcfurey/branchwise) and choose
-**Extensions → ⋯ → Install from VSIX…**. Branchwise needs VS Code 1.125 or newer, or an editor
-based on it, and Git.
+Search for **Branchwise** in Extensions, or install it from the command line.
+
+- [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jcfurey.branchwise) — `code --install-extension jcfurey.branchwise`
+- [Open VSX](https://open-vsx.org/extension/jcfurey/branchwise) — `codium --install-extension jcfurey.branchwise`
+
+For an offline install, download the `.vsix` from Open VSX and choose **Extensions → ⋯ → Install from VSIX…**.
+Branchwise needs VS Code 1.125 or newer, or an editor based on it, and Git.
 
 Open the graph from the Branchwise button in Source Control, the status bar, or
 **Branchwise: View Graph (git log)**. The **Get started with Branchwise** walkthrough shows the
