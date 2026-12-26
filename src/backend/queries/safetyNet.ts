@@ -176,10 +176,10 @@ async function pendingOperations(git: SimpleGit, records: SafetyRecord[]) {
 }
 
 /**
- * The commits that only the Safety Net's backups still reach, by the record that keeps them. A
- * commit two records keep is listed under one of them.
+ * The newest `limit` commits that only backups below `namespace` still reach, by the record that
+ * keeps them. `reached` are the arguments that leave out what other refs reach.
  */
-async function lostCommits(git: SimpleGit) {
+async function readLost(git: SimpleGit, namespace: string, limit: number, reached: string[]) {
   const byRecord = new Map<string, LostCommit[]>();
   const output = await git
     .raw([
@@ -187,10 +187,10 @@ async function lostCommits(git: SimpleGit) {
       "-z",
       "--source",
       "--date-order",
-      `--max-count=${LOST_LIMIT}`,
+      `--max-count=${limit}`,
       "--format=%H%x00%S%x00%ct%x00%s",
-      `--glob=${BACKUP_NAMESPACE}`,
-      ...(await notReachedArgs(git)),
+      `--glob=${namespace}`,
+      ...reached,
       "--"
     ])
     // Without any backup there is nothing to walk.
@@ -209,6 +209,34 @@ async function lostCommits(git: SimpleGit) {
       date: Number(fields[index + 2])
     });
     byRecord.set(id, list);
+  }
+  return byRecord;
+}
+
+/**
+ * The commits that only the Safety Net's backups still reach, by the record that keeps them. A
+ * commit two records keep is listed under one of them, or under both when they are read apart.
+ */
+async function lostCommits(git: SimpleGit, records: SafetyRecord[]) {
+  const reached = await notReachedArgs(git);
+  const byRecord = await readLost(git, BACKUP_NAMESPACE, LOST_LIMIT, reached);
+  const read = [...byRecord.values()].reduce((sum, commits) => sum + commits.length, 0);
+  if (read >= LOST_LIMIT) {
+    // One record that lost hundreds of commits can use up the limit, so those with fewer than
+    // the list has room for are read one by one.
+    await Promise.all(
+      records
+        .filter(({ id }) => (byRecord.get(id)?.length ?? 0) <= LOST_PER_RECORD)
+        .map(async ({ id }) => {
+          const own = await readLost(
+            git,
+            `${BACKUP_NAMESPACE}${id}/`,
+            LOST_PER_RECORD + 1,
+            reached
+          );
+          byRecord.set(id, own.get(id) ?? []);
+        })
+    );
   }
   return byRecord;
 }
@@ -240,7 +268,8 @@ export async function foreignDetachedRecords(git: SimpleGit, records: SafetyReco
 
 /** The recorded actions, newest first, with the commits each one left unreachable. */
 export async function loadSafetyNet(git: SimpleGit): Promise<SafetyNetEntry[]> {
-  const [records, lost] = await Promise.all([readSafetyJournal(git), lostCommits(git)]);
+  const records = await readSafetyJournal(git);
+  const lost = await lostCommits(git, records);
   const [operations, foreign] = await Promise.all([
     pendingOperations(git, records),
     foreignDetachedRecords(git, records)

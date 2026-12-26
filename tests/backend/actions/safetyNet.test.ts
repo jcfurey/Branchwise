@@ -119,6 +119,18 @@ function snapshot() {
   };
 }
 
+/** Add a new repository, which holds `f` with "x", as the submodule `at`. */
+function addSubmodule(at: string) {
+  const source = makeRepo();
+  dirs.push(source);
+  read(["-c", "protocol.file.allow=always", "submodule", "add", "-q", source, at]);
+  read(["commit", "-q", "-m", `add the submodule ${at}`]);
+  const child = path.join(repo, at);
+  read(["config", "user.name", "T"], child);
+  read(["config", "user.email", "t@t.com"], child);
+  return child;
+}
+
 /** Run `action`, check it recorded something and changed the repository, undo it, compare. */
 async function roundTrip(action: () => Promise<{ record: SafetyRecord | null }>) {
   const before = snapshot();
@@ -163,6 +175,90 @@ describe("recording and undoing each destructive action", () => {
       expect(record.saved === null).toBe(resetMode === "soft");
       read(["reset", "-q", "--hard"]);
     }
+  });
+
+  it.each(["a sparse checkout", "files hidden from status"])(
+    "keeps the index's marks when it undoes a mixed reset in %s",
+    async (setup) => {
+      for (const folder of ["in", "out"]) {
+        fs.mkdirSync(path.join(repo, folder));
+        commit(`${folder}/1`, "one");
+      }
+      commit("hidden", "as committed");
+      commit("assumed", "as committed");
+      commit("settings", "as committed");
+      commit("out/2", "added by the commit the reset leaves behind");
+      if (setup === "a sparse checkout") {
+        read(["sparse-checkout", "set", "--cone", "in"]);
+      } else {
+        // One of them was staged before it was hidden, and then edited further.
+        write("settings", "staged settings");
+        read(["add", "--", "settings"]);
+        read(["update-index", "--skip-worktree", "hidden", "settings"]);
+        read(["update-index", "--assume-unchanged", "assumed"]);
+        write("hidden", "my own settings");
+        write("assumed", "my own settings");
+        write("settings", "my own settings");
+      }
+      write("in/1", "staged");
+      read(["add", "--", "in/1"]);
+      const marks = read(["ls-files", "-v"]);
+      expect(marks).toMatch(/^S /m);
+      await roundTrip(() =>
+        act({ command: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "mixed" })
+      );
+      expect(read(["ls-files", "-v"])).toBe(marks);
+    }
+  );
+
+  it("undoes a mixed reset with a staged submodule that is left out of diffs", async () => {
+    const child = addSubmodule("sub");
+    commit("g", "one");
+    read(["config", "submodule.sub.ignore", "all"]);
+    read(["commit", "-q", "--allow-empty", "-m", "later"], child);
+    read(["add", "--", "sub"]);
+    const status = () => read(["status", "--porcelain", "--ignore-submodules=none"]);
+    expect(status()).toBe("M  sub");
+    await act({ command: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "mixed" });
+    await undo();
+    expect(status()).toBe("M  sub");
+  });
+
+  it.each(["fix", "error"])(
+    "brings staged text back byte for byte with apply.whitespace=%s",
+    async (setting) => {
+      commit("notes.md", "one\n");
+      read(["config", "apply.whitespace", setting]);
+      write("notes.md", "one\na line break  \n");
+      read(["add", "--", "notes.md"]);
+      const staged = read(["ls-files", "--stage"]);
+      await roundTrip(() =>
+        act({ command: "resetToCommit", commitHash: hash("HEAD"), resetMode: "hard" })
+      );
+      expect(read(["ls-files", "--stage"])).toBe(staged);
+    }
+  );
+
+  it("undoes a hard reset while a submodule holds a build artefact", async () => {
+    const child = addSubmodule("sub");
+    commit("g", "one");
+    fs.writeFileSync(path.join(child, "build.log"), "built");
+    write("f", "my work");
+    await roundTrip(() =>
+      act({ command: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" })
+    );
+    expect(fs.readFileSync(path.join(child, "build.log"), "utf8")).toBe("built");
+  });
+
+  it("undoes a hard reset past the commit that moved a submodule", async () => {
+    const child = addSubmodule("sub");
+    read(["commit", "-q", "--allow-empty", "-m", "later"], child);
+    read(["add", "--", "sub"]);
+    read(["commit", "-q", "-m", "move the submodule"]);
+    write("f", "my work");
+    await roundTrip(() =>
+      act({ command: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" })
+    );
   });
 
   it("undoes a reset of a detached HEAD", async () => {
@@ -467,6 +563,96 @@ describe("Undo's safeguards", () => {
     expect(snapshot()).toEqual(before);
   });
 
+  it("refuses with advice that leaves Undo possible", async () => {
+    commit("a", "one");
+    const tip = commit("b", "two");
+    await act({ command: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" });
+    const reason = () =>
+      undo().then(
+        () => "",
+        (error: Error) => error.message
+      );
+    write("f", "new work");
+    read(["add", "--", "f"]);
+    // Committing would move the branch, and Undo refuses once it has moved.
+    expect(await reason()).toMatch(/unstage/);
+    expect(await reason()).not.toMatch(/commit/i);
+    read(["reset", "-q"]);
+    write("b", "in the way of the file Undo brings back");
+    expect(await reason()).toMatch(/\bb\b/);
+    expect(await reason()).not.toMatch(/commit or/i);
+    read(["stash", "push", "-q", "--include-untracked"]);
+    await undo();
+    expect(hash("HEAD")).toBe(tip);
+  });
+
+  it("refuses over uncommitted changes, whether or not the reset discarded any", async () => {
+    commit("a", "one");
+    const tip = commit("f", "two");
+    for (const edited of [false, true]) {
+      write("a", edited ? "discarded" : "one");
+      // eslint-disable-next-line no-await-in-loop
+      await act({ command: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" });
+      write("f", "new work");
+      // eslint-disable-next-line no-await-in-loop
+      await expect(undo()).rejects.toThrow(/Stash (?:them|your changes) first/);
+      read(["stash", "push", "-q"]);
+      // eslint-disable-next-line no-await-in-loop
+      await undo();
+      expect(hash("HEAD")).toBe(tip);
+      expect(fs.readFileSync(path.join(repo, "a"), "utf8")).toBe(edited ? "discarded" : "one");
+      read(["reset", "-q", "--hard"]);
+    }
+  });
+
+  it.each(["amend", "absorb"])(
+    "undoes an %s only on its own branch, where the changes stay staged",
+    async (kind) => {
+      commit("a", "one\n");
+      read(["branch", "topic"]);
+      write("a", "folded in\n");
+      read(["add", "--", "a"]);
+      const before = snapshot();
+      await repositoryAction(
+        kind === "amend"
+          ? { kind: "amendCommit", plan: await loadAmendPlan(git(), "HEAD") }
+          : { kind: "absorb", plan: await loadAbsorbPlan(git()) }
+      );
+      read(["checkout", "-q", "topic"]);
+      const elsewhere = snapshot();
+      await expect(undo()).rejects.toThrow(/Check out main first/);
+      expect(snapshot()).toEqual(elsewhere);
+      read(["checkout", "-q", "main"]);
+      await undo();
+      expect(snapshot()).toEqual(before);
+    }
+  );
+
+  it("undoes a message edit from another branch, where no change is at stake", async () => {
+    const tip = commit("a", "one");
+    read(["branch", "topic"]);
+    await repositoryAction({
+      kind: "reword",
+      plan: await loadRewordPlan(git(), "HEAD"),
+      message: "one, reworded"
+    });
+    read(["checkout", "-q", "topic"]);
+    await undo();
+    expect(hash("main")).toBe(tip);
+  });
+
+  it("refuses over a submodule staged since the reset", async () => {
+    const child = addSubmodule("sub");
+    commit("g", "one");
+    write("f", "my work");
+    await act({ command: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" });
+    read(["commit", "-q", "--allow-empty", "-m", "later"], child);
+    read(["add", "--", "sub"]);
+    const before = snapshot();
+    await expect(undo()).rejects.toThrow(/unstage/);
+    expect(snapshot()).toEqual(before);
+  });
+
   it("refuses to undo a mixed reset over staged changes", async () => {
     commit("a", "one");
     await act({ command: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "mixed" });
@@ -614,6 +800,32 @@ describe("the backups", () => {
     const [entry] = await loadSafetyNet(git());
     expect(entry).toMatchObject({ title: "Hard Reset of main", restorable: true });
     expect(entry!.lost.map((item) => item.subject)).toEqual(["lost two", "lost one"]);
+  });
+
+  it("list the lost commits of an older record beside one that lost hundreds", async () => {
+    const base = hash("HEAD");
+    commit("a", "lost one");
+    commit("a", "lost two");
+    await act({ command: "resetToCommit", commitHash: base, resetMode: "hard" });
+    const time = Math.floor(Date.now() / 1000) + 10;
+    const commits = Array.from({ length: 600 }, (_, index) =>
+      [
+        "commit refs/heads/long",
+        `committer T <t@t.com> ${time + index} +0000`,
+        "data 5",
+        "later",
+        ...(index === 0 ? [`from ${base}`] : []),
+        ""
+      ].join("\n")
+    );
+    execFileSync("git", ["fast-import", "--quiet"], { cwd: repo, input: commits.join("\n") });
+    await act({ command: "deleteBranch", branchName: "long", forceDelete: true });
+
+    const [deletion, reset] = await loadSafetyNet(git());
+    expect(deletion).toMatchObject({ kind: "deleteBranch", moreLost: true });
+    expect(deletion!.lost).toHaveLength(10);
+    expect(reset).toMatchObject({ kind: "hardReset", moreLost: false });
+    expect(reset!.lost.map((item) => item.subject)).toEqual(["lost two", "lost one"]);
   });
 
   it("are listed without changing anything on disk", async () => {
@@ -791,6 +1003,43 @@ describe("records of actions that stop part way", () => {
     expect(snapshot()).toEqual(before);
   });
 
+  it.each(["abort", "continue"] as const)(
+    "completes an amend of an older commit that stopped, after %s",
+    async (resolution) => {
+      const target = commit("a", "one\n");
+      commit("a", "two\n");
+      write("a", "three\n");
+      read(["add", "--", "a"]);
+      const before = snapshot();
+      const plan = await loadAmendPlan(git(), target);
+      await expect(repositoryAction({ kind: "amendCommit", plan })).rejects.toThrow();
+      // The amend first commits the staged changes, so the rebase began at that commit.
+      for (let stops = 0; ; stops++) {
+        // eslint-disable-next-line no-await-in-loop
+        const { operation } = await loadRepositoryState(git());
+        if (operation === null) {
+          break;
+        }
+        expect(stops).toBeLessThan(5);
+        if (resolution === "continue") {
+          write("a", `resolved ${stops}\n`);
+          read(["add", "--", "a"]);
+        }
+        // Continuing may stop again, at the next commit.
+        // eslint-disable-next-line no-await-in-loop
+        await repositoryAction({ kind: "recover", operation, resolution }).catch(() => {});
+      }
+      expect(hash("HEAD")).not.toBe(before.head.split(" ")[1]);
+      expect((await readSafetyJournal(git())).at(-1)).toMatchObject({
+        kind: "amend",
+        state: "done"
+      });
+      await undo();
+      expect(snapshot()).toMatchObject({ head: before.head, status: "M  a", unstaged: "" });
+      expect(read(["show", ":a"])).toBe(resolution === "abort" ? "three" : "resolved 1");
+    }
+  );
+
   it("completes a pick of several commits that stopped after the first", async () => {
     read(["checkout", "-q", "-b", "source"]);
     const clean = commit("a", "applies cleanly");
@@ -926,6 +1175,149 @@ describe("what a reset would destroy", () => {
     // The file comes back as an unstaged change: nothing with conflict markers is staged.
     expect(read(["diff", "--cached", "--name-only"])).toBe("");
     expect(read(["status", "--porcelain"])).toBe("M f");
+  });
+
+  it.each([false, true])(
+    "keeps edits to assume-unchanged files, which status hides (beside other changes: %s)",
+    async (others) => {
+      commit("config.json", "as committed");
+      const tip = commit("later", "one");
+      read(["update-index", "--assume-unchanged", "config.json"]);
+      write("config.json", "my own settings");
+      if (others) {
+        write("f", "unstaged");
+        write("g", "staged");
+        read(["add", "--", "g"]);
+      }
+      expect(read(["status", "--porcelain"])).toBe(others ? "M f\nA  g" : "");
+      const target = hash("HEAD~1");
+      await act({ command: "resetToCommit", commitHash: target, resetMode: "hard" });
+      expect(fs.readFileSync(path.join(repo, "config.json"), "utf8")).toBe("as committed");
+
+      await undo();
+      expect(hash("HEAD")).toBe(tip);
+      expect(fs.readFileSync(path.join(repo, "config.json"), "utf8")).toBe("my own settings");
+      expect(fs.readFileSync(path.join(repo, "f"), "utf8")).toBe(others ? "unstaged" : "x");
+      expect(read(["diff", "--cached", "--name-only"])).toBe(others ? "g" : "");
+      // Still hidden, so that the next commit of every change does not take the settings along.
+      expect(read(["ls-files", "-v", "config.json"])).toBe("h config.json");
+    }
+  );
+
+  it("keeps edits to an assume-unchanged file while the index holds conflicts", async () => {
+    commit("config.json", "as committed");
+    write("f", "stashed edit");
+    read(["stash", "push", "-q"]);
+    commit("f", "committed since");
+    read(["update-index", "--assume-unchanged", "config.json"]);
+    write("config.json", "my own settings");
+    expect(() => read(["stash", "pop"])).toThrow();
+    const conflicted = fs.readFileSync(path.join(repo, "f"), "utf8");
+    await act({ command: "resetToCommit", commitHash: hash("HEAD"), resetMode: "hard" });
+    expect(fs.readFileSync(path.join(repo, "config.json"), "utf8")).toBe("as committed");
+    await undo();
+    expect(fs.readFileSync(path.join(repo, "config.json"), "utf8")).toBe("my own settings");
+    expect(fs.readFileSync(path.join(repo, "f"), "utf8")).toBe(conflicted);
+  });
+
+  it("resets hard over a file added with intent to add, and Undo brings its text back", async () => {
+    write("new.txt", "a draft");
+    write("gone.txt", "deleted since");
+    read(["add", "--intent-to-add", "new.txt", "gone.txt"]);
+    fs.rmSync(path.join(repo, "gone.txt"));
+    write("f", "edited");
+    await act({ command: "resetToCommit", commitHash: hash("HEAD"), resetMode: "hard" });
+    expect(fs.readFileSync(path.join(repo, "f"), "utf8")).toBe("x");
+    expect(fs.existsSync(path.join(repo, "new.txt"))).toBe(false);
+    await undo();
+    expect(fs.readFileSync(path.join(repo, "f"), "utf8")).toBe("edited");
+    expect(fs.readFileSync(path.join(repo, "new.txt"), "utf8")).toBe("a draft");
+    expect(read(["status", "--porcelain"])).toBe("M f\nA  new.txt");
+  });
+
+  it.each([
+    ["a file inside a submodule", "lib/f", "lib"],
+    ["a file where a submodule stands", "lib", "lib"],
+    ["a file where a folder with a submodule stands", "lib", "lib/sub"]
+  ])("refuses a hard reset that would write %s", async (_, file, at) => {
+    fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+    commit(file, "from before the submodule");
+    read(["rm", "-rq", "--", file]);
+    const child = addSubmodule(at);
+    fs.writeFileSync(path.join(child, "f"), "never committed");
+    const before = snapshot();
+    await expect(
+      act({ command: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" })
+    ).rejects.toThrow(new RegExp(`repository.*: ${at}/\\.`));
+    expect(fs.readFileSync(path.join(child, "f"), "utf8")).toBe("never committed");
+    expect(snapshot()).toEqual(before);
+    expect(await readSafetyJournal(git())).toEqual([]);
+  });
+
+  it("allows a hard reset that only adds a file beside those of a submodule", async () => {
+    fs.mkdirSync(path.join(repo, "lib"));
+    const target = commit("lib/new", "from before the submodule");
+    read(["rm", "-rq", "--", "lib"]);
+    const child = addSubmodule("lib");
+    fs.writeFileSync(path.join(child, "f"), "never committed");
+    await act({ command: "resetToCommit", commitHash: target, resetMode: "hard" });
+    expect(hash("HEAD")).toBe(target);
+    expect(fs.readFileSync(path.join(child, "f"), "utf8")).toBe("never committed");
+  });
+
+  it("refuses a hard reset that submodule.recurse would carry into a submodule's changes", async () => {
+    const child = addSubmodule("sub");
+    const older = hash("HEAD:sub");
+    fs.writeFileSync(path.join(child, "notes"), "tracked in the submodule for a while");
+    read(["add", "--", "notes"], child);
+    read(["commit", "-q", "-m", "notes"], child);
+    read(["add", "--", "sub"]);
+    read(["commit", "-q", "-m", "submodule with notes"]);
+    read(["rm", "-q", "--", "notes"], child);
+    read(["commit", "-q", "-m", "no notes"], child);
+    read(["add", "--", "sub"]);
+    read(["commit", "-q", "-m", "submodule without notes"]);
+    const tip = hash("HEAD");
+    read(["config", "submodule.recurse", "true"]);
+    const reset = (target: string) =>
+      act({ command: "resetToCommit", commitHash: hash(target), resetMode: "hard" });
+
+    fs.writeFileSync(path.join(child, "f"), "uncommitted work");
+    await expect(reset("HEAD")).rejects.toThrow(/submodules?.*: sub\b/);
+    expect(fs.readFileSync(path.join(child, "f"), "utf8")).toBe("uncommitted work");
+    read(["checkout", "-q", "--", "f"], child);
+
+    // A file the submodule does not track is in the way of the commit it would move to.
+    fs.writeFileSync(path.join(child, "notes"), "never committed");
+    await expect(reset("HEAD~1")).rejects.toThrow(/sub\/notes/);
+    expect(fs.readFileSync(path.join(child, "notes"), "utf8")).toBe("never committed");
+    expect(hash("HEAD")).toBe(tip);
+    expect(await readSafetyJournal(git())).toEqual([]);
+
+    // With nothing to lose, the submodule moves along.
+    await reset("HEAD~2");
+    expect(read(["rev-parse", "HEAD"], child)).toBe(older);
+    expect(fs.readFileSync(path.join(child, "notes"), "utf8")).toBe("never committed");
+  });
+
+  it("refuses a hard reset during a stopped merge, which Undo could not bring back", async () => {
+    read(["checkout", "-q", "-b", "topic"]);
+    commit("f", "topic side");
+    read(["checkout", "-q", "main"]);
+    commit("f", "main side");
+    await expect(
+      act({ command: "mergeBranch", branchName: "topic", createNewCommit: false })
+    ).rejects.toThrow(/conflicts/);
+    write("f", "resolved by hand");
+    read(["add", "--", "f"]);
+    const journal = await readSafetyJournal(git());
+    await expect(
+      act({ command: "resetToCommit", commitHash: hash("HEAD"), resetMode: "hard" })
+    ).rejects.toThrow(/Finish or abort/);
+    expect(await readSafetyJournal(git())).toEqual(journal);
+    expect(fs.readFileSync(path.join(repo, "f"), "utf8")).toBe("resolved by hand");
+    read(["commit", "-q", "-m", "merged"]);
+    expect(read(["log", "-1", "--format=%P"]).split(" ")).toEqual([hash("HEAD^1"), hash("topic")]);
   });
 
   it("refuses to undo a hard reset, a merge or a rebase over staged changes it would unstage", async () => {
@@ -1088,6 +1480,50 @@ describe("which action a Safety Net record belongs to", () => {
     expect(entry).toMatchObject({ state: "unfinished", restorable: false });
     expect(await loadSafetyUndo(client)).toBeNull();
     expect(hash(`refs/branchwise/backup/${entry!.id}/old-0`)).toBe(old);
+  });
+
+  it("forgets a hard reset Git refused, so that the action before it can still be undone", async () => {
+    commit("settings", "older");
+    commit("settings", "newer");
+    read(["branch", "topic"]);
+    await act({ command: "deleteBranch", branchName: "topic", forceDelete: true });
+    read(["update-index", "--skip-worktree", "settings"]);
+    write("settings", "my own settings");
+    write("f", "unstaged");
+    write("g", "staged");
+    read(["add", "--", "g"]);
+    const before = snapshot();
+    await expect(
+      act({ command: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" })
+    ).rejects.toThrow(/settings/);
+    expect(snapshot()).toEqual(before);
+    expect((await loadSafetyUndo(git()))?.title).toBe("Deletion of Branch topic");
+    const records = await readSafetyJournal(git());
+    expect(records.map((record) => record.kind)).toEqual(["deleteBranch"]);
+    expect(
+      read(["for-each-ref", "--format=%(refname)", "refs/branchwise/"]).split("\n")
+    ).toHaveLength(1);
+  });
+
+  it("keeps the backup of a failed hard reset that already changed files", async () => {
+    write("f", "unstaged");
+    write("g", "staged");
+    read(["add", "--", "g"]);
+    const request = {
+      command: "resetToCommit",
+      repo,
+      commitHash: hash("HEAD"),
+      resetMode: "hard"
+    } as const;
+    await expect(
+      recordedAction(git(), request, () => {
+        write("f", "x");
+        throw new Error("stopped part way");
+      })
+    ).rejects.toThrow("stopped part way");
+    const [record] = await readSafetyJournal(git());
+    expect(record).toMatchObject({ kind: "hardReset", state: "unfinished" });
+    expect(read(["show", `${record!.saved}:f`])).toBe("unstaged");
   });
 
   it("keeps a branch movement out of Undo when Git rejects a deletion", async () => {

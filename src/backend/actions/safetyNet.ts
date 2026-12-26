@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -37,7 +37,7 @@ import type {
   SafetyRefChange
 } from "@/backend/types";
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
-import { readGitWithInput, runGit } from "@/backend/utils/runGit";
+import { readGitWithInput, runGit, runGitWithInput } from "@/backend/utils/runGit";
 import { protectUntrackedFiles } from "@/backend/utils/untracked";
 import { requireRemoteBranchLease, resolveCommit } from "@/backend/utils/validation";
 
@@ -159,77 +159,152 @@ async function branchConfig(git: SimpleGit, names: ReadonlySet<string>) {
  * Run a Git command that writes a commit object. Without a configured identity Git refuses, so
  * the backup is then signed with a placeholder rather than refusing the user's action.
  */
-async function writeCommit(git: SimpleGit, args: string[]) {
+async function writeCommit(git: SimpleGit, args: string[], env?: NodeJS.ProcessEnv) {
   try {
-    return (await runGit(git, args)).trim();
+    return (await runGit(git, args, undefined, env)).trim();
   } catch {
     const identity = ["-c", "user.name=Branchwise", "-c", "user.email=branchwise@localhost"];
-    return (await runGit(git, [...identity, ...args])).trim();
+    return (await runGit(git, [...identity, ...args], undefined, env)).trim();
   }
 }
 
-/**
- * Keep the tracked files as they are while the index holds conflicts, which `git stash create`
- * refuses to record: after a stash pop that conflicted, say, where nothing is in progress to
- * abort and a hard reset is the way out. The files, conflict markers and all, are staged into a
- * copy of the index and committed in the shape of a stash, with nothing counted as staged, so
- * that Undo brings them back as unstaged changes. `null` when the files are as HEAD has them.
- */
-async function saveConflicted(git: SimpleGit) {
+/** The tracked files marked assume-unchanged, whose edits Git does not look for. */
+async function assumedUnchanged(git: SimpleGit) {
+  // `-v` gives such a file's letter in lower case.
+  return (await runGit(git, ["ls-files", "-v", "-z"]))
+    .split("\0")
+    .filter((entry) => /^[a-z] /.test(entry))
+    .map((entry) => entry.slice(2));
+}
+
+/** Run `git update-index` with `options` for `files`, in the index `env` names. */
+async function markFiles(
+  git: SimpleGit,
+  options: string[],
+  files: string[],
+  env: NodeJS.ProcessEnv = gitEnvironment()
+) {
+  if (files.length > 0) {
+    const input = Buffer.from(files.join("\0") + "\0");
+    await runGitWithInput(git, ["update-index", "-z", ...options, "--stdin"], input, env);
+  }
+}
+
+/** Mark the files `assumed` as assume-unchanged again, which `git stash apply` undoes for those it writes. */
+async function markAgain(git: SimpleGit, assumed: string[]) {
+  if (assumed.length === 0) {
+    return;
+  }
+  const tracked = new Set((await runGit(git, ["ls-files", "-z"])).split("\0"));
+  const files = assumed.filter((file) => tracked.has(file));
+  // The changes are back in any case; without its mark, a file shows as changed.
+  await markFiles(git, ["--assume-unchanged"], files).catch(() => {});
+}
+
+/** Run `work` with a copy of the index in which the files `assumed` count like any others. */
+async function withIndexCopy<T>(
+  git: SimpleGit,
+  assumed: string[],
+  work: (env: NodeJS.ProcessEnv) => Promise<T>
+) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "branchwise-index-"));
   try {
+    const original = path.join(await gitDirectory(git), "index");
     const index = path.join(directory, "index");
-    await copyFile(path.join(await gitDirectory(git), "index"), index);
+    await copyFile(original, index);
+    // Git compares the contents of files that changed no earlier than their index was written.
+    // The copy must not look newer, or a file edited just after the index was written, to the
+    // same length, would pass for unchanged.
+    const written = Math.floor((await stat(original)).mtimeMs / 1000);
+    await utimes(index, written, written);
     const env = { ...gitEnvironment(), GIT_INDEX_FILE: index };
-    await runGit(git, ["add", "--update"], undefined, env);
-    const tree = (await runGit(git, ["write-tree"], undefined, env)).trim();
-    const head = (await git.raw(["rev-parse", "--verify", "HEAD^{tree}"])).trim();
-    if (tree === head) {
-      return null;
-    }
-    const staged = await writeCommit(git, [
-      "commit-tree",
-      "-p",
-      "HEAD",
-      "-m",
-      "Branchwise: nothing staged before a hard reset",
-      head
-    ]);
-    return await writeCommit(git, [
-      "commit-tree",
-      "-p",
-      "HEAD",
-      "-p",
-      staged,
-      "-m",
-      "Branchwise: conflicted files before a hard reset",
-      tree
-    ]);
+    await markFiles(git, ["--no-assume-unchanged"], assumed, env);
+    return await work(env);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 }
 
 /**
+ * Keep the tracked files as they are while the index holds conflicts, which `git stash create`
+ * refuses to record: after a stash pop that conflicted, say, where nothing is in progress to
+ * abort and a hard reset is the way out. The files, conflict markers and all, are staged into the
+ * copy of the index that `env` names and committed in the shape of a stash, with nothing counted
+ * as staged, so that Undo brings them back as unstaged changes. `null` when the files are as HEAD
+ * has them.
+ */
+async function saveConflicted(git: SimpleGit, env: NodeJS.ProcessEnv) {
+  await runGit(git, ["add", "--update"], undefined, env);
+  const tree = (await runGit(git, ["write-tree"], undefined, env)).trim();
+  const head = (await git.raw(["rev-parse", "--verify", "HEAD^{tree}"])).trim();
+  if (tree === head) {
+    return null;
+  }
+  const staged = await writeCommit(git, [
+    "commit-tree",
+    "-p",
+    "HEAD",
+    "-m",
+    "Branchwise: nothing staged before a hard reset",
+    head
+  ]);
+  return writeCommit(git, [
+    "commit-tree",
+    "-p",
+    "HEAD",
+    "-p",
+    staged,
+    "-m",
+    "Branchwise: conflicted files before a hard reset",
+    tree
+  ]);
+}
+
+/**
+ * Keep the staged and unstaged changes to tracked files, which a hard reset discards, as
+ * `git stash create` records them, or `null` when there are none. A hard reset compares the
+ * contents of files marked assume-unchanged, whose edits a stash passes over, so those are
+ * looked for in a copy of the index without the marks.
+ */
+async function saveWorktree(git: SimpleGit) {
+  const assumed = await assumedUnchanged(git);
+  const create = async (env?: NodeJS.ProcessEnv) =>
+    (await writeCommit(git, ["stash", "create"], env)) || null;
+  try {
+    return await (assumed.length === 0 ? create() : withIndexCopy(git, assumed, create));
+  } catch (error) {
+    if ((await git.raw(["ls-files", "--unmerged", "-z"]).catch(() => "")) !== "") {
+      return withIndexCopy(git, assumed, (env) => saveConflicted(git, env));
+    }
+    // A stash cannot hold a file that is only announced, with `git add --intent-to-add`. It is
+    // kept as an added file instead, which Undo brings back staged.
+    const announced = (await git.raw(["diff", "--name-only", "--diff-filter=A", "-z"]))
+      .split("\0")
+      .filter(Boolean);
+    if (announced.length === 0) {
+      throw error;
+    }
+    return withIndexCopy(git, assumed, async (env) => {
+      await markFiles(git, ["--add", "--remove"], announced, env);
+      return create(env);
+    });
+  }
+}
+
+/**
  * Keep what a reset is about to discard, as a commit nothing else needs: for a hard reset the
- * staged and unstaged changes to tracked files, as `git stash create` records them, or as
- * `saveConflicted` does while the index holds conflicts; for a mixed reset the staged files, as
- * a commit of the index's tree. `null` when there is nothing to keep, or a mixed reset finds
- * conflicts in the index, which cannot be written as a tree.
+ * staged and unstaged changes to tracked files; for a mixed reset the staged files, as a commit
+ * of the index's tree. `null` when there is nothing to keep, or a mixed reset finds conflicts in
+ * the index, which cannot be written as a tree.
  */
 async function saveChanges(git: SimpleGit, what: "worktree" | "index") {
   if (what === "worktree") {
-    try {
-      return (await writeCommit(git, ["stash", "create"])) || null;
-    } catch (error) {
-      const unmerged = await git.raw(["ls-files", "--unmerged", "-z"]).catch(() => "");
-      if (unmerged === "") {
-        throw error;
-      }
-      return saveConflicted(git);
-    }
+    return saveWorktree(git);
   }
-  const staged = await git.raw(["diff", "--cached", "--name-only", "-z"]).catch(() => "");
+  // Submodules that the settings leave out of diffs are staged all the same.
+  const staged = await git
+    .raw(["diff", "--cached", "--name-only", "--ignore-submodules=none", "-z"])
+    .catch(() => "");
   if (staged === "") {
     return null;
   }
@@ -264,7 +339,14 @@ function safetyPlan(request: ActionRequest): SafetyPlan | null {
         return {
           ...onHead("hardReset"),
           saveChanges: "worktree",
-          guard: (git) => requireNothingInTheWay(git, request.commitHash)
+          guard: async (git) => {
+            // The reset would end a stopped merge too, and Undo brings back only the files: the
+            // next commit would hold the other branch's changes without its history.
+            if ((await loadOperation(git))?.kind === "merge") {
+              throw new Error(l10n.t("Finish or abort the operation already in progress first."));
+            }
+            await requireNothingInTheWay(git, request.commitHash);
+          }
         };
       }
       return mode === "soft"
@@ -656,7 +738,10 @@ async function closeRecord(
   if (!succeeded && !busy && plan.operation !== undefined) {
     const operation = await loadOperation(git);
     if (operation?.kind === plan.operation) {
-      return settleRecord(git, record, record.changes, operation.kind);
+      // An amend of an older commit first commits the staged changes, so its rebase does not
+      // begin at the recorded tip.
+      const start = await operationStart(git, operation.kind);
+      return settleRecord(git, { ...record, start }, record.changes, operation.kind);
     }
   }
   if (plan.push !== undefined) {
@@ -680,11 +765,31 @@ async function closeRecord(
   const changes = await currentValues(git, record.changes);
   if (
     !succeeded &&
+    plan.saveChanges === "worktree" &&
+    changes.every((change) => change.old === change.new) &&
+    (await stillThere(git, record.saved))
+  ) {
+    // Git refused the reset before it changed anything, so there is nothing to undo.
+    return settleRecord(git, { ...record, saved: null }, changes, null);
+  }
+  if (
+    !succeeded &&
     (record.saved !== null || changes.some((change) => change.old !== change.new))
   ) {
     return settleRecord(git, record, record.changes, "unfinished");
   }
   return settleRecord(git, record, changes, null);
+}
+
+/** Whether the staged and unstaged changes a hard reset was to discard are all still in place. */
+async function stillThere(git: SimpleGit, saved: string | null) {
+  const trees = async (commit: string | null) =>
+    commit === null ? "" : git.raw(["rev-parse", `${commit}^{tree}`, `${commit}^2^{tree}`]);
+  try {
+    return (await trees(await saveWorktree(git))) === (await trees(saved));
+  } catch {
+    return false;
+  }
 }
 
 /** `changes` with each ref's value now as its new value. */
@@ -726,7 +831,7 @@ async function operationStart(git: SimpleGit, kind: OperationKind) {
 /**
  * Once a stopped operation is continued to its end or aborted, complete the pending record of
  * the action that started it, even if an unrelated tag or branch was deleted meanwhile.
- * A record whose branch stood elsewhere at `start` waited for another operation, one that
+ * A record whose operation began elsewhere than at `start` waited for another operation, one that
  * ended outside Branchwise: it is left unfinished, since completing it with this operation's
  * result would offer an Undo that rewinds the branch past everything done in between.
  */
@@ -755,7 +860,7 @@ async function settlePending(git: SimpleGit, kind: OperationKind, start: string 
     return;
   }
   const moved = last.changes.find((change) => change.ref === (last.head ?? "HEAD"));
-  if (start === null || moved?.old !== start) {
+  if (start === null || (last.start ?? moved?.old) !== start) {
     last.state = "unfinished";
     await writeJournal(git, records);
     return;
@@ -832,7 +937,7 @@ async function moveHead(git: SimpleGit, mode: SafetyRecord["mode"], target: stri
   } catch (error) {
     throw new Error(
       l10n.t(
-        "Undo would overwrite uncommitted changes, so nothing was changed. Commit or stash them first. {0}",
+        "Undo would overwrite uncommitted changes, so nothing was changed. Stash them first. {0}",
         errorText(error)
       ),
       { cause: error }
@@ -840,13 +945,17 @@ async function moveHead(git: SimpleGit, mode: SafetyRecord["mode"], target: stri
   }
 }
 
-/** Whether the index or the tracked files differ from HEAD; `staged` asks about the index only. */
+/**
+ * Whether the index or the tracked files differ from HEAD; `staged` asks about the index only.
+ * A submodule counts when it is staged, but not for its files or the commit checked out in it: a
+ * hard reset and its Undo leave those alone.
+ */
 async function hasChanges(git: SimpleGit, staged: boolean) {
   const output = await git.raw([
     "status",
     "--porcelain",
     "--untracked-files=no",
-    "--ignore-submodules=none"
+    `--ignore-submodules=${staged ? "none" : "all"}`
   ]);
   return output
     .split("\n")
@@ -912,6 +1021,15 @@ async function restoreRefs(git: SimpleGit, record: SafetyRecord, title: string) 
       )
     );
   }
+  if ((record.kind === "amend" || record.kind === "absorb") && checkedOut === undefined) {
+    // Only the index of the branch's own checkout still holds what was folded in.
+    throw new Error(
+      l10n.t(
+        "Check out {0} first: Undo leaves the changes that went into the commits staged there.",
+        headName(record.head)
+      )
+    );
+  }
   if (checkedOut !== undefined) {
     if (checkedOut.old === null || checkedOut.new === null) {
       throw new Error(
@@ -922,14 +1040,12 @@ async function restoreRefs(git: SimpleGit, record: SafetyRecord, title: string) 
     // would come out of it unstaged, or mixed into the files Undo brings back.
     if (record.mode !== "soft" && (await hasChanges(git, true))) {
       throw new Error(
-        l10n.t("Undo would unstage your staged changes. Commit or unstage them first.")
+        l10n.t("Undo would unstage your staged changes. Stash or unstage them first.")
       );
     }
     if (record.saved !== null && record.mode === "keep" && (await hasChanges(git, false))) {
       throw new Error(
-        l10n.t(
-          "Commit or stash your changes first: Undo brings back the changes the reset discarded."
-        )
+        l10n.t("Stash your changes first: Undo brings back the changes the reset discarded.")
       );
     }
     if (record.mode === "keep") {
@@ -1065,11 +1181,24 @@ async function undoRecordedChanges(git: SimpleGit, id: string) {
   if (record.saved !== null) {
     try {
       if (record.mode === "mixed") {
-        // The files are as the reset left them; only the staged versions come back.
-        await runGit(git, ["read-tree", `${record.saved}^{tree}`]);
+        // The files are as the reset left them; only the staged versions come back. Unlike
+        // read-tree, a reset of every path keeps the index's marks, so that files outside a
+        // sparse checkout, or hidden from status, do not show up as deleted or changed.
+        await runGit(git, ["reset", "--quiet", record.saved, "--", ":/"]);
         await runGit(git, ["update-index", "-q", "--refresh"]).catch(() => {});
       } else {
-        await runGit(git, ["stash", "apply", "--index", record.saved]);
+        const assumed = await assumedUnchanged(git);
+        // Git restores the index with `git apply`, which would otherwise fix or refuse trailing
+        // blanks as the user's settings say.
+        await runGit(git, [
+          "-c",
+          "apply.whitespace=nowarn",
+          "stash",
+          "apply",
+          "--index",
+          record.saved
+        ]);
+        await markAgain(git, assumed);
       }
     } catch (error) {
       throw new Error(
