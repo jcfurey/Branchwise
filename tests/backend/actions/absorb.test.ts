@@ -412,7 +412,7 @@ describe("absorbing", () => {
     signing("echo no key >&2; exit 1");
     stageFixes();
     const before = snapshot();
-    await expect(absorb()).rejects.toThrow(/no key|sign/);
+    await expect(absorb()).rejects.toThrow(/gpg/);
     expect(snapshot()).toEqual(before);
   });
 

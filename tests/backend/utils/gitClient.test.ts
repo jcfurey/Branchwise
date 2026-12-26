@@ -399,8 +399,7 @@ describe("reading a command's output", () => {
 
   it("still fails with what a command says on standard error alone", async () => {
     const client = createGit(repo, "git");
-    await expect(client.raw(["rev-parse", "--verify", "no-such"])).rejects.toThrow(
-      /Needed a single revision/
-    );
+    // Git says the rest in the user's language.
+    await expect(client.raw(["cat-file", "-e", "no-such"])).rejects.toThrow(/no-such/);
   });
 });

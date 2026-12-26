@@ -503,7 +503,7 @@ describe("a combined message", () => {
         { ...a!, squashMessage: "carefully written" },
         { ...b!, action: "squash" }
       ])
-    ).rejects.toThrow(/failed to sign/);
+    ).rejects.toThrow(/gpg/);
     expect((await loadOperation(git()))?.kind).toBe("rebase");
     await recover("continue");
     expect(await loadOperation(git())).toBeNull();
