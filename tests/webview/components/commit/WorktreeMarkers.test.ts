@@ -287,6 +287,63 @@ describe("worktree actions", () => {
     expect(titles(entries).slice(at, at + 2)).toEqual(["openWorktreeWindow", title]);
   });
 
+  const ELSEWHERE = [
+    ["the worktree's marks shown", true],
+    ["them turned off", false]
+  ] as const;
+
+  it.each(ELSEWHERE)(
+    "offers no checkout or deletion that Git refuses for its branch, with %s",
+    (_name, showWorktrees) => {
+      const restore = reconfigure({ showWorktrees });
+      try {
+        load(state());
+        const held = titles(refMenu({ type: "head", name: "feature", hash: TIP }, false));
+        const free = titles(refMenu({ type: "head", name: "topic", hash: TIP }, false));
+        expect(free.filter((title) => !held.includes(title))).toEqual([
+          "checkoutBranch",
+          "deleteBranch…"
+        ]);
+        expect(held).toContain("renameBranch…");
+      } finally {
+        restore();
+      }
+    }
+  );
+
+  it.each(ELSEWHERE)(
+    "checks a branch out on a double click unless a worktree has it, with %s",
+    (_name, showWorktrees) => {
+      const restore = reconfigure({ showWorktrees });
+      const doubleClick = () => {
+        vscodeApi.postMessage.mockClear();
+        act(() => {
+          body
+            .querySelector("[data-ref]")!
+            .dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+        });
+        return outbox();
+      };
+      try {
+        load(state());
+        draw(commit(TIP, [{ type: "head", name: "feature", hash: TIP }]));
+        expect(doubleClick()).toEqual([]);
+
+        draw(commit(TIP, [{ type: "head", name: "topic", hash: TIP }]));
+        expect(doubleClick()).toMatchObject([{ command: "checkoutBranch", branchName: "topic" }]);
+      } finally {
+        restore();
+      }
+    }
+  );
+
+  it("still offers a checkout of the branch this worktree has just left", () => {
+    // The graph already shows the new branch, and the worktrees are read a moment later.
+    load(state());
+    const entries = titles(refMenu({ type: "head", name: "main", hash: OLD }, false));
+    expect(entries).toEqual(expect.arrayContaining(["checkoutBranch", "deleteBranch…"]));
+  });
+
   it("opens a worktree from its own label's menu", () => {
     load(state(), []);
     draw(commit(OLD, []));

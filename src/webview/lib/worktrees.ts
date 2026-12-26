@@ -125,6 +125,20 @@ export function branchWorktree(branch: string): WorktreeMarker | undefined {
 }
 
 /**
+ * Whether another worktree has the local branch `branch` checked out, marked in the graph or not.
+ * Git then refuses to check it out here and to delete it.
+ */
+export function checkedOutElsewhere(branch: string): boolean {
+  const state = repositoryState.peek();
+  const repo = selectedRepo.peek();
+  return (
+    state !== null &&
+    repo !== undefined &&
+    otherWorktrees(state, repo).some((worktree) => worktree.branch === branch)
+  );
+}
+
+/**
  * The tooltip of a marker, one fact a line: the folder, the branch or a detached HEAD, whether
  * Git has it locked or finds it missing, and whether it has uncommitted changes.
  */
