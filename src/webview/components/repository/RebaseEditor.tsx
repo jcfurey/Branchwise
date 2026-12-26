@@ -14,6 +14,7 @@ import {
 import { Button } from "@/webview/components/ui/Button";
 import { Select } from "@/webview/components/ui/Select";
 import { openContentDialog, openErrorDialog } from "@/webview/lib/actions";
+import { keepDraft, takeDraft } from "@/webview/lib/editor-draft";
 import {
   confirmRepositoryAction,
   requestRepositoryQuery,
@@ -25,11 +26,14 @@ import { moveButton, useListMove } from "@/webview/lib/use-list-move";
 import { format } from "@/webview/utils/format";
 
 export function RebaseEditor({ plan, repo }: { plan: RebasePlan; repo: string }) {
-  const [entries, setEntries] = useState(plan.entries);
-  // Edited combined messages by the hash of their group's first commit. A group shows Git's own
-  // combination until its message is edited, and only an edited message is sent, so leaving it
-  // alone lets Git combine the messages exactly as it would without the editor.
-  const [edited, setEdited] = useState<Record<string, string>>({});
+  const [draft] = useState(() =>
+    takeDraft<{ entries: RebaseEntry[]; edited: Record<string, string> }>(repo, plan)
+  );
+  const [entries, setEntries] = useState(draft?.entries ?? plan.entries);
+  // Edited combined messages by the hash of their group's first commit. A group shows the
+  // messages Git would combine until its message is edited, and only an edited message is sent:
+  // without one, the rebase combines the entries' messages the same way.
+  const [edited, setEdited] = useState<Record<string, string>>(draft?.edited ?? {});
   // Whatever the plan arrived with, such as commits already marked to squash, is not the
   // user's work; a change to an action, a message or the order is.
   useUnsavedWork(
@@ -100,7 +104,12 @@ export function RebaseEditor({ plan, repo }: { plan: RebasePlan; repo: string })
         if (!invalid && !emptyCombined) {
           sendRepositoryAction(
             { kind: "interactiveRebase", plan: { ...plan, entries: submitted() } },
-            repo
+            repo,
+            (error) => {
+              if (error !== null) {
+                keepDraft(repo, plan, { entries, edited });
+              }
+            }
           );
         }
       }}

@@ -12,6 +12,7 @@ import {
   splitSummary
 } from "@/webview/components/repository/SplitCommit";
 import { Dialog } from "@/webview/components/ui/Dialog";
+import { handleActionResult } from "@/webview/lib/handler/action-result";
 import { commitMenu } from "@/webview/lib/menus";
 import { handleRepositoryQuery } from "@/webview/lib/repository-actions";
 import { commitHead, commitList, dialog, headBranch, selectedRepo } from "@/webview/lib/stores";
@@ -342,6 +343,39 @@ describe("the Split Commit dialog", () => {
     expect(lastPosted()).toMatchObject({
       action: { kind: "splitCommit", assignment: [0, [0, 1, 0], 0, 0] }
     });
+  });
+
+  it.each<[string, string | null, SplitPlan]>([
+    ["is there again after a refusal", "Another Git process is running.", PLAN],
+    ["is gone once the commit was split", null, PLAN],
+    ["is not offered for another state", "refused", { ...PLAN, later: 2 }]
+  ])("keeps a split that was refused: it %s", (_, status, next) => {
+    open();
+    choose("Part for obsolete", 2);
+    type(1, "First");
+    type(2, "Remove the obsolete file");
+    act(() => submit().click());
+    const sent = lastPosted();
+    act(() => handleActionResult({ ...sent, status }));
+
+    const reopen = (plan: SplitPlan) => {
+      act(() => openSplitCommit(B));
+      respond({ kind: "splitPlan", plan });
+      return [
+        labelled<HTMLTextAreaElement>("Message of Part 1").value,
+        labelled<HTMLTextAreaElement>("Message of Part 2").value,
+        preview()
+      ];
+    };
+    const kept = [
+      "First",
+      "Remove the obsolete file",
+      "2 commits: Part 1 (3 files), Part 2 (1 file)"
+    ];
+    const fresh = [PLAN.message, "", "2 commits: Part 1 (4 files), Part 2 (0 files)"];
+    expect(reopen(next)).toEqual(status !== null && next === PLAN ? kept : fresh);
+    // It is handed back once, and only to the state it was made for.
+    expect(reopen(PLAN)).toEqual(next === PLAN ? fresh : kept);
   });
 
   it("puts a whole file back in one part, and moves a removed part's changes to the one before", () => {

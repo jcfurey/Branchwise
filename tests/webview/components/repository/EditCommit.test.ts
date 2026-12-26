@@ -17,6 +17,7 @@ import {
   openEditMessage
 } from "@/webview/components/repository/EditCommit";
 import { Dialog } from "@/webview/components/ui/Dialog";
+import { handleActionResult } from "@/webview/lib/handler/action-result";
 import { commitMenu } from "@/webview/lib/menus";
 import { handleRepositoryQuery, repositoryState } from "@/webview/lib/repository-actions";
 import { commitHead, commitList, dialog, headBranch, selectedRepo } from "@/webview/lib/stores";
@@ -203,6 +204,34 @@ describe("the Edit Message dialog", () => {
       repo: REPO,
       action: { kind: "reword", plan: PLAN, message: "New subject" }
     });
+  });
+
+  it.each<[string, string | null, EditPlan, string]>([
+    ["is there again after a refusal", "use type: subject", PLAN, "New subject"],
+    ["is gone once it was saved", null, PLAN, PLAN.message],
+    ["is not offered for another state", "refused", { ...PLAN, head: X }, PLAN.message]
+  ])("keeps a message that was refused: it %s", (_, status, next, expected) => {
+    openEditMessage(B);
+    respond({ kind: "editPlan", plan: PLAN });
+    act(() => render(h(Dialog, {}), container));
+    type("New subject");
+    act(() => button("saveMessage")!.click());
+    const sent = lastPosted();
+    act(() => handleActionResult({ ...sent, status }));
+    expect(container.querySelector("textarea")).toBeNull();
+
+    const reopen = (plan: EditPlan) => {
+      act(() => openEditMessage(B));
+      respond({ kind: "editPlan", plan });
+      return container.querySelector("textarea")!.value;
+    };
+    expect(reopen(next)).toBe(expected);
+    // It is handed back once: closing the dialog gives it up. Nothing else is left behind.
+    if (next === PLAN) {
+      expect(reopen(PLAN)).toBe(PLAN.message);
+    } else {
+      expect(reopen(PLAN)).toBe("New subject");
+    }
   });
 
   it("warns that a pushed commit needs a force push", () => {

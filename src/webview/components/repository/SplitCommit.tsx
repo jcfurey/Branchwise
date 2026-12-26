@@ -6,6 +6,7 @@ import { Consequences, Target } from "@/webview/components/repository/EditCommit
 import { Button } from "@/webview/components/ui/Button";
 import { Select } from "@/webview/components/ui/Select";
 import { openContentDialog } from "@/webview/lib/actions";
+import { keepDraft, takeDraft } from "@/webview/lib/editor-draft";
 import { requestRepositoryQuery, sendRepositoryAction } from "@/webview/lib/repository-actions";
 import { selectedRepo } from "@/webview/lib/stores";
 import { useUnsavedWork } from "@/webview/lib/unsaved-work";
@@ -146,9 +147,14 @@ function FileChoice({
 
 export function SplitEditor({ plan, repo }: { plan: SplitPlan; repo: string }) {
   const l10n = window.l10n;
+  const [draft] = useState(() =>
+    takeDraft<{ messages: string[]; assignment: SplitAssignment }>(repo, plan)
+  );
   // Part 1 keeps the original message; every part after it needs its own.
-  const [messages, setMessages] = useState(() => [plan.message, ""]);
-  const [assignment, setAssignment] = useState<SplitAssignment>(() => plan.files.map(() => 0));
+  const [messages, setMessages] = useState(draft?.messages ?? [plan.message, ""]);
+  const [assignment, setAssignment] = useState<SplitAssignment>(
+    () => draft?.assignment ?? plan.files.map(() => 0)
+  );
   // A change moved to another part, a part added or a message written is work to ask about.
   useUnsavedWork(
     messages.length !== 2 ||
@@ -178,7 +184,15 @@ export function SplitEditor({ plan, repo }: { plan: SplitPlan; repo: string }) {
       onSubmit={(event) => {
         event.preventDefault();
         if (problem === null) {
-          sendRepositoryAction({ kind: "splitCommit", plan, messages, assignment }, repo);
+          sendRepositoryAction(
+            { kind: "splitCommit", plan, messages, assignment },
+            repo,
+            (error) => {
+              if (error !== null) {
+                keepDraft(repo, plan, { messages, assignment });
+              }
+            }
+          );
         }
       }}
     >
