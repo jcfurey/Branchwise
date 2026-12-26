@@ -140,8 +140,8 @@ describe("repository watcher", () => {
       }
     };
     report(path.join(common, "objects", "ab", "cdef"));
-    report(path.join(common, "worktrees", "other", "HEAD"));
-    report(path.join(common, "HEAD"));
+    report(path.join(common, "worktrees", "other", "index"));
+    report(path.join(common, "MERGE_HEAD"));
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(mocks.notify).not.toHaveBeenCalled();
     report(path.join(gitDir, "MERGE_HEAD"));

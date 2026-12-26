@@ -26,6 +26,7 @@ const probe = vi.hoisted(() => ({
 }));
 vi.mock("vscode", () => ({
   workspace: {
+    getConfiguration: () => ({ get: () => undefined }),
     createFileSystemWatcher: (pattern: { base: string; glob: string }, ...rest: unknown[]) => {
       const record: (typeof probe.watchers)[number] = {
         base: pattern.base,
@@ -327,7 +328,23 @@ describe("which files count", () => {
         "rebase-merge",
         "rebase-merge/done",
         "rebase-apply/0001",
-        "sequencer/todo"
+        "sequencer/todo",
+        // Refs kept as reftables: each change replaces the list of tables.
+        "reftable/tables.list",
+        // The other worktrees, whose commits and branches the graph marks. Git deletes the whole
+        // folder with the last of them, which is then the only thing reported.
+        "worktrees",
+        "worktrees/x",
+        "worktrees/x/HEAD",
+        "worktrees/x/gitdir",
+        "worktrees/x/locked",
+        "worktrees/x/reftable/tables.list",
+        // What a submodule has checked out, which the Workspace pane compares.
+        "modules/x/HEAD",
+        "modules/x/packed-refs",
+        "modules/x/refs/heads/main",
+        "modules/x/modules/y/HEAD",
+        "modules/x/reftable/tables.list"
       ],
       [
         "",
@@ -354,8 +371,18 @@ describe("which files count", () => {
         "BISECT_",
         "BISECT_log",
         "sequencerx",
-        "modules/x/HEAD",
-        "worktrees/x/HEAD",
+        "reftable",
+        "reftable/tables.list.lock",
+        "reftable/0x000000000001-0x000000000002-5f3f7a1c.ref",
+        "worktrees/x/HEAD.lock",
+        "worktrees/x/index",
+        "worktrees/x/logs/HEAD",
+        "worktrees/x/ORIG_HEAD",
+        "worktrees/x/rebase-merge/done",
+        "modules",
+        "modules/x/index",
+        "modules/x/objects/ab/cd",
+        "modules/x/refs/heads/main.lock",
         "hooks/pre-commit",
         "info/exclude",
         "description",
@@ -380,7 +407,11 @@ describe("which files count", () => {
         "rebase-merge/done",
         "refs/bisect/bad",
         "refs/worktree/x",
-        "config.worktree"
+        "config.worktree",
+        "reftable/tables.list",
+        // Git keeps a linked worktree's submodules here, not in the common directory.
+        "modules/x/HEAD",
+        "modules/x/refs/heads/main"
       ],
       // Git keeps `shallow`, `config` and `packed-refs` in the common directory only.
       [
@@ -391,19 +422,33 @@ describe("which files count", () => {
         "ORIG_HEAD",
         "refs/bisect/bad.lock",
         "config.worktree.lock",
+        "reftable/tables.list.lock",
         ".."
       ]
     );
-    // The common directory's own HEAD, index and settings belong to the main worktree.
+    // The common directory's own index, settings and operations belong to the main worktree, and
+    // so do its submodules. Its HEAD is what the graph marks that worktree at.
     expectCounted(
       commonDir,
-      ["refs/heads/x", "packed-refs", "config", "shallow"],
       [
+        "refs/heads/x",
+        "packed-refs",
+        "config",
+        "shallow",
+        "reftable/tables.list",
         "HEAD",
+        "worktrees",
+        "worktrees/linked/HEAD",
+        "worktrees/other/HEAD",
+        "worktrees/other/locked"
+      ],
+      [
         "index",
         "MERGE_HEAD",
         "config.worktree",
-        "worktrees/linked/HEAD",
+        "HEAD.lock",
+        "worktrees/other/index",
+        "modules/x/HEAD",
         "objects/aa/bb",
         "refs/heads/x.lock"
       ]

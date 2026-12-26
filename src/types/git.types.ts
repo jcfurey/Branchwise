@@ -6,4 +6,8 @@
 export type GitRepo = { name: string; path: string };
 
 /** Files of the watched repository changed. `path` is that repository's root, as in `GitRepo`. */
-export type RepoUpdate = { path: string };
+export type RepoUpdate = {
+  path: string;
+  /** Set when only files in the work tree changed, so nothing that refs, branches or history decide needs reading again. */
+  workTree?: true;
+};

@@ -1,4 +1,4 @@
-import { realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 
 import * as vscode from "vscode";
@@ -24,8 +24,10 @@ const REFRESH_HOLD_MS = 20_000;
  * many changes at once are rarely all build output, and the question would cost as much.
  */
 const IGNORE_CHECK_LIMIT = 100;
-/** How long an action's trailing file events stay ignored after the action ends. */
+/** How long file events are held back after an action ends, until its own have arrived. */
 const QUIET_PERIOD_MS = 1500;
+/** How many of the files reported in a quiet period are looked at together. */
+const LOOKUPS_AT_ONCE = 32;
 
 /** Decides whether a file, given relative to a watched directory with `/` separators, counts. */
 type Rule = (relative: string) => boolean;
@@ -44,10 +46,30 @@ const workTreeRule: Rule = (relative) => !below(relative, ".git");
  */
 const WORKTREE_STATE =
   /^(?:HEAD|index|config\.worktree|MERGE_HEAD|CHERRY_PICK_HEAD|REVERT_HEAD|BISECT_[A-Z_]+)$|^(?:rebase-merge|rebase-apply|sequencer)(?:\/|$)/;
-/** What all worktrees share: branches and tags, remote and upstream settings, shallow history. */
-const SHARED_STATE = /^(?:config|packed-refs|shallow)$|^refs(?:\/|$)/;
+/**
+ * What all worktrees share: branches and tags, remote and upstream settings, shallow history.
+ * Where refs are kept as reftables, `reftable/tables.list` is replaced each time one changes.
+ */
+const SHARED_STATE = /^(?:config|packed-refs|shallow|reftable\/tables\.list)$|^refs(?:\/|$)/;
 /** Refs a linked worktree keeps in its own directory, such as `refs/bisect/…`. */
-const WORKTREE_REFS = /^refs(?:\/|$)/;
+const WORKTREE_REFS = /^refs(?:\/|$)|^reftable\/tables\.list$/;
+/**
+ * What the graph shows of the other worktrees: which there are, what each has checked out, and
+ * whether it is locked. A folder that is deleted is reported without its contents, and Git
+ * deletes `worktrees` itself with the last of them.
+ */
+const OTHER_WORKTREES =
+  /^worktrees(?:\/[^/]+(?:\/(?:HEAD|gitdir|locked|reftable\/tables\.list))?)?$/;
+/** What the main worktree has checked out, in the directory a linked worktree shares with it. */
+const MAIN_WORKTREE = /^HEAD$/;
+/** What a submodule has checked out, which the Workspace pane compares with what is recorded. */
+const SUBMODULES = /^modules\/.+\/(?:HEAD|packed-refs|refs\/heads\/.+|reftable\/tables\.list)$/;
+
+/**
+ * Files of the work tree by which Git reads history: merge drivers for the conflict forecast,
+ * names for the statistics, and the usual name of settings shared through `include.path`.
+ */
+const HISTORY_FILES = /(?:^|\/)\.(?:gitattributes|mailmap|gitconfig)$/i;
 
 /**
  * Git writes `<name>.lock` and renames it over `<name>`, so in a Git directory only the rename
@@ -61,9 +83,9 @@ const gitDirRule =
   (relative) =>
     !isGitLock(relative) && patterns.some((pattern) => pattern.test(relative));
 
-const ownGitDirRule = gitDirRule(WORKTREE_STATE, SHARED_STATE);
-const linkedGitDirRule = gitDirRule(WORKTREE_STATE, WORKTREE_REFS);
-const commonDirRule = gitDirRule(SHARED_STATE);
+const ownGitDirRule = gitDirRule(WORKTREE_STATE, SHARED_STATE, OTHER_WORKTREES, SUBMODULES);
+const linkedGitDirRule = gitDirRule(WORKTREE_STATE, WORKTREE_REFS, SUBMODULES);
+const commonDirRule = gitDirRule(SHARED_STATE, OTHER_WORKTREES, MAIN_WORKTREE);
 
 /** `file` relative to `base` with `/` separators, or undefined when it is not inside `base`. */
 function relativePath(base: string, file: string): string | undefined {
@@ -101,9 +123,14 @@ export function setGraphVisible(visible: boolean): void {
  * Whether Git ignores every one of `files`, given from the top of `repo`'s work tree. A change
  * to an ignored file changes nothing the graph shows: not the uncommitted changes, not a ref. A
  * file that matches an ignore pattern but is tracked is not ignored, and Git does not list it.
- * `null` when Git cannot be asked at all, as for a folder that is gone.
+ * `undefined` when Git does not say, as for a file inside a submodule, and `null` when it cannot
+ * be asked at all, as for a folder that is gone.
  */
-function onlyIgnored(repo: string, gitPath: string, files: string[]): Promise<boolean> | null {
+function onlyIgnored(
+  repo: string,
+  gitPath: string,
+  files: string[]
+): Promise<boolean | undefined> | null {
   let git;
   try {
     git = createGit(repo, gitPath);
@@ -120,27 +147,62 @@ function onlyIgnored(repo: string, gitPath: string, files: string[]): Promise<bo
       const ignored = new Set(output.split("\0"));
       return files.every((file) => ignored.has(file));
     },
-    // Unanswered, the refresh goes out: one too many costs less than one too few.
-    () => false
+    () => undefined
+  );
+}
+
+/**
+ * Whether the user's settings keep changes in a Git directory from being reported. VS Code leaves
+ * out what `files.watcherExclude` names, by default only the objects there, which no rule counts.
+ */
+function gitDirExcluded(): boolean {
+  const excluded = vscode.workspace
+    .getConfiguration("files")
+    .get<Record<string, unknown>>("watcherExclude");
+  return Object.entries(excluded ?? {}).some(
+    ([pattern, on]) =>
+      on === true && /\.git(?![\w.-]|[\\/](?:objects|subtree-cache|lfs)\b)/.test(pattern)
   );
 }
 
 /** Git actions the extension is running, by the repository path each was muted with. */
 const runningActions = new Map<string, number>();
-/** When the quiet period after each repository's last action ends, on `performance.now()`. */
-const quietUntil = new Map<string, number>();
+/** When an action ended: by the clock that file times go by, and when its quiet period is over. */
+type ActionEnd = { at: number; quietUntil: number };
+/** The end of the last action in each repository. `quietUntil` is on `performance.now()`. */
+const lastEnds = new Map<string, ActionEnd>();
 
-/** Whether an action runs, or has just ended, in `repo`, a repository inside it or around it. */
-function isMuted(repo: string): boolean {
-  const now = performance.now();
-  for (const [other, end] of quietUntil) {
-    if (end <= now) {
-      quietUntil.delete(other);
+/** Whether one of two repositories is, or is inside, the other. */
+const overlap = (repo: string, other: string) =>
+  isRepoWithinPath(repo, other) || isRepoWithinPath(other, repo);
+
+/** Whether an action runs in `repo`, a repository inside it or around it. */
+const actionRuns = (repo: string) =>
+  [...runningActions.keys()].some((other) => overlap(repo, other));
+
+/** The newest end of an action in `repo`, a repository inside it or around it. */
+function lastEnd(repo: string): ActionEnd | undefined {
+  let last: ActionEnd | undefined;
+  for (const [other, end] of lastEnds) {
+    if (overlap(repo, other) && (last === undefined || end.quietUntil > last.quietUntil)) {
+      last = end;
     }
   }
-  const overlaps = (other: string) =>
-    isRepoWithinPath(repo, other) || isRepoWithinPath(other, repo);
-  return [...runningActions.keys(), ...quietUntil.keys()].some(overlaps);
+  return last;
+}
+
+/**
+ * When `file` last changed, in whole milliseconds of the clock. That is when it was last written
+ * or put in its place, whatever date it carries. For a file that is gone it is the change of the
+ * nearest folder still there, which its deletion was.
+ */
+async function changedAt(file: string): Promise<number> {
+  try {
+    return Math.floor((await lstat(file)).ctimeMs);
+  } catch {
+    const folder = path.dirname(file);
+    return folder === file ? 0 : changedAt(folder);
+  }
 }
 
 /**
@@ -152,8 +214,9 @@ export function muteGitRepoWatcher(repo: string): void {
 }
 
 /**
- * End one action muted with the same `repo` string. After the last one, events stay ignored for
- * a quiet period, because the file system reports the action's writes a little later.
+ * End one action muted with the same `repo` string. After the last one, events are held back for
+ * a quiet period, because the file system reports the action's writes a little later. Files that
+ * changed after the action count once it is over.
  */
 export function unmuteGitRepoWatcher(repo: string): void {
   const running = runningActions.get(repo);
@@ -165,7 +228,7 @@ export function unmuteGitRepoWatcher(repo: string): void {
     return;
   }
   runningActions.delete(repo);
-  quietUntil.set(repo, performance.now() + QUIET_PERIOD_MS);
+  lastEnds.set(repo, { at: Date.now(), quietUntil: performance.now() + QUIET_PERIOD_MS });
 }
 
 /**
@@ -203,6 +266,16 @@ function watchRepo(repo: string, gitPath: string): RepoWatch {
    * files to ask Git about.
    */
   let changed: Set<string> | null = new Set();
+  /**
+   * Whether the Git directories are watched as well, so that work tree files reported alone mean
+   * that nothing else changed.
+   */
+  let gitDirsWatched = false;
+  /** Whether that held for every change since the last refresh. */
+  let certain = true;
+  /** Counts the files reported in a quiet period, by their path, should they prove newer. */
+  const late = new Map<string, () => void>();
+  let lateCheck: ReturnType<typeof setTimeout> | undefined;
 
   const sendRefresh = () => {
     // A refresh makes the page read the repository again, cancelling what it was reading.
@@ -216,10 +289,12 @@ function watchRepo(repo: string, gitPath: string): RepoWatch {
     refresh = undefined;
     firstUnreported = undefined;
     const files = changed;
+    const alone = certain;
     changed = new Set();
-    const notify = () => {
+    certain = true;
+    const notify = (workTree = false) => {
       logger.debug(`Sending repo.updated notification: ${repo}`);
-      void rpcNotify.notify("repo.updated", { path: repo });
+      void rpcNotify.notify("repo.updated", workTree ? { path: repo, workTree } : { path: repo });
     };
     // A build that writes its output, or a server its log, would otherwise refresh the graph
     // for as long as it runs, a round of Git processes each time, for nothing it shows.
@@ -236,7 +311,10 @@ function watchRepo(repo: string, gitPath: string): RepoWatch {
       if (all) {
         logger.debug(`Only ignored files changed, so no refresh: ${repo}`);
       } else {
-        notify();
+        // Unanswered, the refresh goes out: one too many costs less than one too few. It leaves
+        // nothing out unless it is certain that nothing else changed.
+        const historyFile = [...files!].some((file) => HISTORY_FILES.test(file));
+        notify(all === false && alone && !historyFile && !gitDirExcluded());
       }
     });
   };
@@ -245,8 +323,53 @@ function watchRepo(repo: string, gitPath: string): RepoWatch {
     refresh = undefined;
     firstUnreported = undefined;
     changed = new Set();
+    certain = true;
+    clearTimeout(lateCheck);
+    lateCheck = undefined;
+    late.clear();
   };
   waiting.add(dropRefresh);
+
+  /** Schedule the refresh for `file` of the work tree, or for one of Git's when it has no name. */
+  const count = (file: string | undefined) => {
+    certain &&= gitDirsWatched;
+    if (file === undefined || changed === null || changed.size >= IGNORE_CHECK_LIMIT) {
+      changed = null;
+    } else {
+      changed.add(file);
+    }
+    const now = performance.now();
+    firstUnreported ??= now;
+    const deadline = firstUnreported + REFRESH_MAX_WAIT_MS;
+    clearTimeout(refresh);
+    refresh = setTimeout(sendRefresh, Math.max(0, Math.min(REFRESH_DELAY_MS, deadline - now)));
+  };
+
+  /**
+   * Count the files reported in a quiet period that changed after the action ended. The page read
+   * the repository as soon as it had, so it has not seen those, and the action's own writes it has.
+   */
+  const checkLate = async () => {
+    lateCheck = undefined;
+    const files = [...late];
+    late.clear();
+    while (files.length > 0) {
+      const some = files.splice(0, LOOKUPS_AT_ONCE);
+      // A checkout can leave thousands of files to look at, so a few at a time.
+      // eslint-disable-next-line no-await-in-loop
+      const times = await Promise.all(some.map(([file]) => changedAt(file)));
+      // An action that began meanwhile ends with the page reading everything again.
+      if (closed || !graphVisible || actionRuns(repo)) {
+        return;
+      }
+      const end = lastEnd(repo);
+      for (const [index, [, countIt]] of some.entries()) {
+        if (end === undefined || times[index]! > end.at) {
+          countIt();
+        }
+      }
+    }
+  };
 
   /** Watch `base`. `workTree` says that its files are the user's, which Git may ignore. */
   const watch = (base: string, rule: Rule, workTree = false) => {
@@ -254,22 +377,21 @@ function watchRepo(repo: string, gitPath: string): RepoWatch {
       new vscode.RelativePattern(base, "**/*")
     );
     const listener = (kind: string) => (uri: vscode.Uri) => {
-      if (closed || !graphVisible || !counts(rule, base, uri.fsPath) || isMuted(repo)) {
+      if (closed || !graphVisible || !counts(rule, base, uri.fsPath) || actionRuns(repo)) {
         return;
       }
-      logger.debug(`Repository file ${kind}: ${uri.fsPath}`);
-      // In a bare repository every file is Git's own, and there is no work tree to ask about.
-      const file = workTree && !isGitDir ? relativePath(base, uri.fsPath) : undefined;
-      if (file === undefined || changed === null || changed.size >= IGNORE_CHECK_LIMIT) {
-        changed = null;
-      } else {
-        changed.add(file);
+      const countIt = () => {
+        logger.debug(`Repository file ${kind}: ${uri.fsPath}`);
+        // In a bare repository every file is Git's own, and there is no work tree to ask about.
+        count(workTree && !isGitDir ? relativePath(base, uri.fsPath) : undefined);
+      };
+      const quiet = (lastEnd(repo)?.quietUntil ?? 0) - performance.now();
+      if (quiet <= 0) {
+        countIt();
+        return;
       }
-      const now = performance.now();
-      firstUnreported ??= now;
-      const deadline = firstUnreported + REFRESH_MAX_WAIT_MS;
-      clearTimeout(refresh);
-      refresh = setTimeout(sendRefresh, Math.max(0, Math.min(REFRESH_DELAY_MS, deadline - now)));
+      late.set(uri.fsPath, countIt);
+      lateCheck ??= setTimeout(() => void checkLate(), quiet);
     };
     watcher.onDidCreate(listener("created"));
     watcher.onDidChange(listener("changed"));
@@ -301,6 +423,7 @@ function watchRepo(repo: string, gitPath: string): RepoWatch {
           watch(dir, rule);
         }
       }
+      gitDirsWatched = !isGitDir;
     },
     (error: unknown) => logger.warn(`Unable to find the Git directory of ${repo}`, error)
   );
@@ -309,7 +432,7 @@ function watchRepo(repo: string, gitPath: string): RepoWatch {
     repo,
     dispose() {
       closed = true;
-      clearTimeout(refresh);
+      dropRefresh();
       waiting.delete(dropRefresh);
       for (const watcher of watchers.splice(0)) {
         watcher.dispose();
@@ -337,7 +460,7 @@ export function watchGitRepo(): vscode.Disposable {
       }
       disposed = true;
       receiver = undefined;
-      quietUntil.clear();
+      lastEnds.clear();
       lifetime.watch?.dispose();
       lifetime.watch = undefined;
     }
