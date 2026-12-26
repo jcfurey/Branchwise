@@ -71,7 +71,8 @@ async function submodulesAt(git: SimpleGit, cwd: string, id: string, paths: stri
   if (specs.length === 0) {
     return new Map<string, string | undefined>();
   }
-  const args = ["ls-tree", "-z", "--full-tree", "--long", id, "--", ...specs];
+  // Without sizes, which a partial clone would download the files to tell.
+  const args = ["ls-tree", "-z", "--full-tree", id, "--", ...specs];
   const { records } = await readGitRecords(git, args, specs.length, { cwd });
   const entries = records.flatMap((record) => parseTreeRecord(record)?.entry ?? []);
   return new Map(entries.map(({ path, commit }) => [path, commit]));

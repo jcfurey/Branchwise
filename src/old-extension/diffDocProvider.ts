@@ -256,14 +256,24 @@ export class DiffDocProvider implements vscode.TextDocumentContentProvider {
 
   /** Read what is waiting in `queue`, and what joins it meanwhile. Nothing here rejects. */
   private async drain(repo: string, { git, waiting }: { git: SimpleGit; waiting: Waiting[] }) {
-    // One process would download the files a partial clone lacks one after another.
-    const oneByOne = await lacksFileContents(git).catch(() => false);
+    if (await lacksFileContents(git).catch(() => false)) {
+      // Each of these can be a download, which takes long and may never end. So each is answered
+      // by itself, and what is asked for from now on does not wait for them.
+      this.queues.delete(repo);
+      for (const { revision, resolve } of waiting) {
+        void readRevisions(git, repo, [revision], true).then(
+          ([contents = null]) => resolve(contents),
+          () => resolve(null)
+        );
+      }
+      return;
+    }
     while (waiting.length > 0) {
       const batch = waiting.splice(0, BATCH_LIMIT);
       const revisions = batch.map(({ revision }) => revision);
       // The next batch waits for this one, so that they never add up.
       // eslint-disable-next-line no-await-in-loop
-      const contents = await readRevisions(git, repo, revisions, oneByOne).catch(() => []);
+      const contents = await readRevisions(git, repo, revisions).catch(() => []);
       for (const [index, { resolve }] of batch.entries()) {
         resolve(contents[index] ?? null);
       }

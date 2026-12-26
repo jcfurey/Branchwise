@@ -389,6 +389,56 @@ describe("many documents at once", () => {
       expect(commands()).toEqual(["config", "show", "show", "show"]);
     }
   );
+
+  test.skipIf(process.platform === "win32")(
+    "do not wait in a partial clone for one whose download hangs, which is tried once",
+    async () => {
+      const origin = makeRepo();
+      const clone = `${origin}-partial`;
+      temporary.push(origin, clone);
+      commitEntries(origin, "earlier", { "a.txt": "earlier" });
+      fs.writeFileSync(path.join(origin, "a.txt"), "now");
+      run(origin, ["add", "a.txt"]);
+      run(origin, ["commit", "-q", "-m", "now"]);
+      run(origin, ["config", "uploadpack.allowFilter", "true"]);
+      run(origin, ["clone", "-q", "--filter=blob:none", `file://${origin}`, clone]);
+      const head = run(clone, ["rev-parse", "HEAD"]);
+      // The server cannot be reached any more, and only says so once `down` is there.
+      const attempts = path.join(clone, "attempts");
+      const down = path.join(clone, "down");
+      const ssh = path.join(clone, "ssh");
+      fs.writeFileSync(
+        ssh,
+        `#!/bin/sh\necho x >> '${attempts}'\nuntil [ -e '${down}' ]; do sleep 0.05; done\nexit 1\n`,
+        { mode: 0o755 }
+      );
+      run(clone, ["config", "core.sshCommand", ssh]);
+      run(clone, ["config", "ssh.variant", "simple"]);
+      run(clone, ["config", "remote.origin.url", "ssh://host.invalid/repository"]);
+      const tried = () => fs.readFileSync(attempts, "utf8").length / 2;
+
+      const { provider } = realGit();
+      const lacking = provider.provideTextDocumentContent(
+        encodeDiffDocUri(clone, "a.txt", `${head}^`)
+      );
+      try {
+        await vi.waitFor(() => expect(tried()).toBe(1), { timeout: 10_000 });
+        // The checkout brought this version, so nothing has to be downloaded for it.
+        const here = provider.provideTextDocumentContent(encodeDiffDocUri(clone, "a.txt", head));
+        const late = new Promise((resolve) => setTimeout(resolve, 5000, "still waiting"));
+        expect(await Promise.race([here, late])).toBe("now");
+      } finally {
+        fs.writeFileSync(down, "");
+      }
+      expect(await lacking).toBe("");
+
+      // Git may try more than once to read one file. Telling whether a submodule is there
+      // instead must not try again.
+      const times = tried();
+      expect(() => run(clone, ["show", `${head}^:a.txt`])).toThrow("Could not read");
+      expect(tried()).toBe(2 * times);
+    }
+  );
 });
 
 describe("where Git runs", () => {
