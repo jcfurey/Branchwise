@@ -1204,6 +1204,28 @@ describe("what a reset would destroy", () => {
     }
   );
 
+  // Only Linux lets a file have such a name.
+  it.runIf(process.platform === "linux")(
+    "keeps edits to an assume-unchanged file whose name is not UTF-8",
+    async () => {
+      const file = Buffer.concat([Buffer.from(repo + "/caf"), Buffer.from([0xe9])]);
+      fs.writeFileSync(file, "as committed");
+      read(["add", "--all"]);
+      read(["commit", "-q", "-m", "latin"]);
+      execFileSync("git", ["update-index", "--assume-unchanged", "-z", "--stdin"], {
+        cwd: repo,
+        input: execFileSync("git", ["ls-files", "-z", "caf*"], { cwd: repo })
+      });
+      const marks = read(["ls-files", "-v"]);
+      fs.writeFileSync(file, "my own settings");
+      await act({ command: "resetToCommit", commitHash: hash("HEAD"), resetMode: "hard" });
+      expect(fs.readFileSync(file, "utf8")).toBe("as committed");
+      await undo();
+      expect(fs.readFileSync(file, "utf8")).toBe("my own settings");
+      expect(read(["ls-files", "-v"])).toBe(marks);
+    }
+  );
+
   it("keeps an edit made within the second the index was written", async () => {
     // Only the time is left to tell the edit by, and it is the one the index was written at.
     read(["config", "core.trustctime", "false"]);

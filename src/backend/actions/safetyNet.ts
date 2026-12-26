@@ -37,7 +37,7 @@ import type {
   SafetyRefChange
 } from "@/backend/types";
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
-import { readGitWithInput, runGit, runGitWithInput } from "@/backend/utils/runGit";
+import { readGitBytes, readGitWithInput, runGit, runGitWithInput } from "@/backend/utils/runGit";
 import { protectUntrackedFiles } from "@/backend/utils/untracked";
 import { requireRemoteBranchLease, resolveCommit } from "@/backend/utils/validation";
 
@@ -168,16 +168,29 @@ async function writeCommit(git: SimpleGit, args: string[], env?: NodeJS.ProcessE
   }
 }
 
-/** The tracked files marked assume-unchanged, whose edits Git does not look for. */
+/**
+ * The paths a command prints with `-z`, one character for each byte, so that a name that is not
+ * UTF-8 can be given back to Git.
+ */
+async function readPaths(git: SimpleGit, args: string[]) {
+  return (await readGitBytes(git, args)).toString("latin1").split("\0");
+}
+
+/** A path from `readPaths` as text. */
+const pathText = (file: string) => Buffer.from(file, "latin1").toString();
+
+/**
+ * The tracked files marked assume-unchanged, whose edits Git does not look for, as `readPaths`
+ * gives them.
+ */
 async function assumedUnchanged(git: SimpleGit) {
   // `-v` gives such a file's letter in lower case.
-  return (await runGit(git, ["ls-files", "-v", "-z"]))
-    .split("\0")
+  return (await readPaths(git, ["ls-files", "-v", "-z"]))
     .filter((entry) => /^[a-z] /.test(entry))
     .map((entry) => entry.slice(2));
 }
 
-/** Run `git update-index` with `options` for `files`, in the index `env` names. */
+/** Run `git update-index` with `options` for `files` from `readPaths`, in the index `env` names. */
 async function markFiles(
   git: SimpleGit,
   options: string[],
@@ -185,7 +198,7 @@ async function markFiles(
   env: NodeJS.ProcessEnv = gitEnvironment()
 ) {
   if (files.length > 0) {
-    const input = Buffer.from(files.join("\0") + "\0");
+    const input = Buffer.from(files.join("\0") + "\0", "latin1");
     await runGitWithInput(git, ["update-index", "-z", ...options, "--stdin"], input, env);
   }
 }
@@ -195,7 +208,7 @@ async function markAgain(git: SimpleGit, assumed: string[]) {
   if (assumed.length === 0) {
     return;
   }
-  const tracked = new Set((await runGit(git, ["ls-files", "-z"])).split("\0"));
+  const tracked = new Set(await readPaths(git, ["ls-files", "-z"]));
   const files = assumed.filter((file) => tracked.has(file));
   // The changes are back in any case; without its mark, a file shows as changed.
   await markFiles(git, ["--assume-unchanged"], files).catch(() => {});
@@ -279,10 +292,8 @@ async function saveWorktree(git: SimpleGit) {
     // A stash cannot hold a file that is only announced, with `git add --intent-to-add`. It is
     // kept as an added file instead, which Undo brings back staged.
     const announced = (
-      await git.raw(["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z"])
-    )
-      .split("\0")
-      .filter(Boolean);
+      await readPaths(git, ["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z"])
+    ).filter(Boolean);
     if (announced.length === 0) {
       throw error;
     }
@@ -977,7 +988,7 @@ async function requireNoHiddenChanges(git: SimpleGit, base: string, saved: strin
   }
   const names = ["--name-only", "--no-renames", "-z"];
   const restored = new Set((await git.raw(["diff", ...names, base, saved, "--"])).split("\0"));
-  const files = assumed.filter((file) => restored.has(file));
+  const files = assumed.filter((file) => restored.has(pathText(file)));
   if (files.length === 0) {
     return;
   }
@@ -986,7 +997,7 @@ async function requireNoHiddenChanges(git: SimpleGit, base: string, saved: strin
       await withIndexCopy(git, files, (env) => runGit(git, ["diff", ...names], undefined, env))
     ).split("\0")
   );
-  const inTheWay = files.filter((file) => edited.has(file));
+  const inTheWay = files.map(pathText).filter((file) => edited.has(file));
   if (inTheWay.length > 0) {
     throw new Error(
       l10n.t(
