@@ -1,7 +1,7 @@
 import path from "node:path";
 
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
+import type { SimpleGit, StatusResult } from "simple-git";
 
 import { gitClientFactory } from "@/backend/gitClient";
 import { compareCommits, loadComparison, loadHistory } from "@/backend/queries/history";
@@ -184,6 +184,16 @@ export async function loadUpstreamPlan(git: SimpleGit) {
 }
 
 /**
+ * Whether anything but untracked files has uncommitted changes, which stops a fast-forward. Git
+ * itself keeps one from replacing an untracked file, and the others have nothing to do with it.
+ * The untracked files are left out here rather than by `git status --untracked-files=no`, since
+ * that also hides those inside a submodule, which a file taking its place would delete.
+ */
+export function hasTrackedChanges(status: StatusResult) {
+  return status.files.some((file) => file.index !== "?");
+}
+
+/**
  * What a pull or push across the workspace would do here, and what it leaves alone and why.
  * Nothing is forced and nothing merges: a pull only fast-forwards the checked-out branch, on a
  * clean work tree, to the upstream already fetched; a push only sends the branches whose
@@ -245,7 +255,7 @@ export async function loadBulkSyncPlan(
     return plan;
   }
   if (status !== null) {
-    if (!status.isClean()) {
+    if (hasTrackedChanges(status)) {
       return skip(current, "uncommitted");
     }
     if (current === "") {
@@ -335,8 +345,9 @@ export async function loadCleanupPlan(git: SimpleGit): Promise<CleanupPlan> {
 /**
  * The local branches whose upstream has commits they lack, split into those that can move
  * forward to their upstream and those that cannot: a branch with commits of its own has
- * diverged, a branch checked out in another worktree would leave that worktree behind its
- * branch, and the branch checked out here moves only with a clean work tree.
+ * diverged, a branch that another worktree has checked out, or returns to after a rebase or
+ * bisect, would change under that worktree, and the branch checked out here moves only without
+ * uncommitted changes to tracked files.
  */
 export async function loadFastForwardPlan(git: SimpleGit): Promise<FastForwardPlan> {
   const [branches, refs, worktrees, held, status] = await Promise.all([
@@ -381,7 +392,7 @@ export async function loadFastForwardPlan(git: SimpleGit): Promise<FastForwardPl
       plan.skipped.push({ name, upstream, reason: "diverged" });
     } else if (elsewhere.has(name)) {
       plan.skipped.push({ name, upstream, reason: "worktree" });
-    } else if (name === here && !status.isClean()) {
+    } else if (name === here && hasTrackedChanges(status)) {
       plan.skipped.push({ name, upstream, reason: "uncommitted" });
     } else {
       plan.branches.push({ name, upstream, from, to, behind, current: name === here });

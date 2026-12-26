@@ -190,6 +190,47 @@ describe("synchronization previews", () => {
     expect(read(["config", "branch.topic.remote"])).toBe("origin");
     expect(read(["config", "branch.topic.merge"])).toBe("refs/heads/published");
   });
+  it("pulls with untracked files about, but not over one of them", async () => {
+    const dest = await remote();
+    fs.writeFileSync(path.join(dest, "added"), "theirs");
+    read(["add", "added"], dest);
+    const incoming = commit("adds a file", dest);
+    await run({ kind: "fetch", remote: null });
+    const plan = await loadUpstreamPlan(git());
+    const pull = () =>
+      run({ kind: "sync", operation: "pull", plan, force: false, setUpstream: false });
+
+    fs.writeFileSync(path.join(repo, "added"), "mine");
+    await expect(pull()).rejects.toThrow("added");
+    expect(read(["rev-parse", "HEAD"])).toBe(plan.local);
+    expect(fs.readFileSync(path.join(repo, "added"), "utf8")).toBe("mine");
+
+    fs.renameSync(path.join(repo, "added"), path.join(repo, "notes"));
+    await pull();
+    expect(read(["rev-parse", "HEAD"])).toBe(incoming);
+    expect(fs.readFileSync(path.join(repo, "notes"), "utf8")).toBe("mine");
+  });
+  it("does not pull while a submodule holds untracked files, which a pull may delete", async () => {
+    const child = anotherRepo();
+    const dest = await remote();
+    read(["-c", "protocol.file.allow=always", "submodule", "add", child, "module"], dest);
+    commit("adds a submodule", dest);
+    await run({ kind: "fetch", remote: null });
+    read(["merge", "--ff-only", "origin/main"]);
+    read(["-c", "protocol.file.allow=always", "submodule", "update", "--init"]);
+    read(["rm", "-rf", "module"], dest);
+    fs.writeFileSync(path.join(dest, "module"), "a file of the submodule's name");
+    read(["add", "module"], dest);
+    commit("replaces the submodule", dest);
+    await run({ kind: "fetch", remote: null });
+    const untracked = path.join(repo, "module", "notes");
+    fs.writeFileSync(untracked, "mine");
+    const plan = await loadUpstreamPlan(git());
+    await expect(
+      run({ kind: "sync", operation: "pull", plan, force: false, setUpstream: false })
+    ).rejects.toThrow("stash");
+    expect(fs.readFileSync(untracked, "utf8")).toBe("mine");
+  });
   it("keeps force-with-lease protection against an unobserved remote change", async () => {
     const dest = await remote();
     read(["config", "receive.denyCurrentBranch", "ignore"], dest);
@@ -335,6 +376,17 @@ describe("fast-forwarding branches", () => {
     expect((await loadFastForwardPlan(git())).skipped).toEqual([
       { name: "main", upstream: "origin/main", reason: "uncommitted" }
     ]);
+  });
+
+  it("moves the checked-out branch whatever untracked files there are", async () => {
+    const ahead = fetched(hash("HEAD"), "upstream");
+    track("main", ahead);
+    fs.writeFileSync(path.join(repo, "notes"), "mine");
+    const plan = await loadFastForwardPlan(git());
+    expect(plan.skipped).toEqual([]);
+    await run({ kind: "fastForward", branches: plan.branches });
+    expect(hash("main")).toBe(ahead);
+    expect(read(["status", "--porcelain", "--untracked-files=all"])).toBe("?? notes");
   });
 
   it("does not list a symbolic branch, which would move the branch it points to", async () => {

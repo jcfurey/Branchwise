@@ -153,6 +153,25 @@ describe("pulling across the workspace", () => {
     expect([stopped, detached, unpublished].map(snapshot)).toStrictEqual(before);
   });
 
+  it("pulls with an untracked file about, but keeps one that is in the way", async () => {
+    const clear = clone("clear");
+    const blocked = clone("blocked");
+    const incoming = publish();
+    for (const dir of [clear, blocked]) {
+      git(["fetch", "-q", "origin"], dir);
+    }
+    fs.writeFileSync(path.join(clear, "notes"), "mine");
+    fs.writeFileSync(path.join(blocked, "incoming"), "mine");
+    await apply(clear, await plan(clear, "pull"));
+    expect(gitOutput(["rev-parse", "HEAD"], clear)).toBe(incoming);
+    expect(gitOutput(["status", "--porcelain", "--untracked-files=all"], clear)).toBe("?? notes");
+
+    const before = snapshot(blocked);
+    await expect(apply(blocked, await plan(blocked, "pull"))).rejects.toThrow("incoming");
+    expect(snapshot(blocked)).toStrictEqual(before);
+    expect(fs.readFileSync(path.join(blocked, "incoming"), "utf8")).toBe("mine");
+  });
+
   it("refuses a reviewed pull once the work tree has changed, and moves nothing", async () => {
     const behind = clone("behind");
     publish();

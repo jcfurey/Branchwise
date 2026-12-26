@@ -8,6 +8,7 @@ import { gitEnvironment, writeLocalConfig } from "@/backend/gitClient";
 import { loadBisect } from "@/backend/queries/bisect";
 import { loadOperation } from "@/backend/queries/repository";
 import {
+  hasTrackedChanges,
   loadCleanupPlan,
   loadFastForwardPlan,
   loadSubmodulePlan,
@@ -45,8 +46,10 @@ function matchesPlan<T extends { name: string }>(
   );
 }
 
-async function requireClean(git: SimpleGit) {
-  if (!(await git.status()).isClean()) {
+/** Refuse while there are uncommitted changes, to `tracked` files alone or to `all` files. */
+async function requireClean(git: SimpleGit, files: "all" | "tracked" = "all") {
+  const status = await git.status();
+  if (files === "tracked" ? hasTrackedChanges(status) : !status.isClean()) {
     throw new Error(l10n.t("Commit or stash your changes before changing revisions."));
   }
 }
@@ -90,7 +93,7 @@ export async function runWorkflowAction(
       if (action.operation === "pull") {
         await requireIdle(git);
         await requireCurrentBranch(git, plan.branch, plan.local);
-        await requireClean(git);
+        await requireClean(git, "tracked");
         if (
           !current.remoteHead ||
           (
@@ -195,11 +198,11 @@ export async function runWorkflowAction(
           l10n.t("The branches or their upstreams changed. Review the fast-forwards again.")
         );
       }
-      // The checked-out branch moves by merging, which needs it unchanged and a clean work tree.
+      // The checked-out branch moves by merging, which needs it and the tracked files unchanged.
       const checkedOut = reviewed.find((branch) => branch.current);
       if (checkedOut !== undefined) {
         await requireCurrentBranch(git, checkedOut.name, checkedOut.from);
-        await requireClean(git);
+        await requireClean(git, "tracked");
       }
       let moved = 0;
       try {
