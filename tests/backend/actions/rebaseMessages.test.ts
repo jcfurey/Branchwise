@@ -323,6 +323,31 @@ describe("continuing after a conflict", () => {
     expect(messages(`${base}..`)).toEqual(["#4 four\n\n# heading\nbody", "#3 three", first]);
   });
 
+  it.each([
+    ["fixup", "#12 one"],
+    ["squash", "#12 one\n\n#13 three"]
+  ] as const)(
+    "can finish a %s into a message in which every line starts like a comment",
+    async (action, expected) => {
+      const base = head();
+      commit("f", "one", "#12 one");
+      commit("f", "two", "two");
+      commit("f", "three", "#13 three");
+      commit("g", "four");
+      await expect(
+        interactive(base, ([one, two, three, four]) => [
+          one!,
+          { ...three!, action },
+          { ...two!, action: "drop" },
+          { ...four!, action: "fixup" }
+        ])
+      ).rejects.toThrow();
+      await recover("continue", { contents: "three" });
+      expect(await loadOperation(git())).toBeNull();
+      expect(messages(`${base}..`)).toEqual([expected]);
+    }
+  );
+
   describe("a rebase started in a terminal that still has a squash to do", () => {
     /** Rebase the four commits of `topic` onto a conflicting `main`, as `todo` arranges them. */
     function start(todo: (commits: string[]) => string[]) {

@@ -417,6 +417,9 @@ async function leaveOutStopped(git: SimpleGit, state: string, skipped: boolean) 
 /** A command that has Git write a message of several commits, with notes of its own in it. */
 const SQUASHES = /^\s*(?:s|squash|(?:f|fixup)\s+-[cC])\s/m;
 
+/** What is left to do where the group Git stopped in ends with a line that sets its message. */
+const SETS_MESSAGE = new RegExp(`^(?:(?:f|fixup|d|drop) .*\\n)*(?:x|exec) .*${HELPERS}.* amend `);
+
 /**
  * The list of conflicted files Git writes below a message in comment lines, under a line to cut
  * the message at when `commit.cleanup` is `scissors`.
@@ -550,7 +553,10 @@ export async function recoverOperation(
   const todo = path.join(state, "git-rebase-todo");
   const rest = await readFile(todo, "latin1").catch(() => null);
   restore = await leaveOutStopped(git, state, resolution === "skip");
-  if (resolution === "skip" || squash !== null || rest === null) {
+  // Git's own notes do no harm in a message that is still to be set. Taking them out would leave
+  // nothing to commit of messages in which every line starts like a comment.
+  const cleans = squash !== null && !SETS_MESSAGE.test(rest ?? "");
+  if (resolution === "skip" || cleans || rest === null) {
     return go(await withoutNotes(git, squash));
   }
   // Recent Git, 2.47 for one, lists the conflicted files here too.
