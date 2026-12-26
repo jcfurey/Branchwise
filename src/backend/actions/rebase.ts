@@ -185,28 +185,32 @@ function foldedRuns(entries: RebaseEntry[]) {
  *   it holds letters that could not be read, as in a commit that names no encoding for its
  *   Latin-1 text, which only Git still has;
  * - a reworded message, or the `original` one of a Pick that Fixups fold into, when Git's way
- *   `loses` some of it. The Pick's is `null`, for the commit's own.
+ *   `loses` some of it. The Pick's is `null`, for the commit's own. Fixups whose Pick or Reword
+ *   is skipped fold into the commit before it, whose message then must not lose anything either:
+ *   that is an earlier one of the plan, or `base`.
  */
 function amendedMessages(
   entries: RebaseEntry[],
   original: RebaseEntry[],
+  base: RebaseEntry,
   loses: (entry: RebaseEntry) => boolean
 ) {
   const messages = new Map<string, string | null>();
   const picked = new Map(original.map((entry) => [entry.hash, entry]));
+  let losesEarlier = loses(base);
   for (const run of foldedRuns(entries)) {
     const first = run[0]!;
+    const reworded = first.action === "reword";
+    const kept = reworded ? first : picked.get(first.hash)!;
     if (run.some((entry) => entry.action === "squash")) {
       const offered = combinedMessage(run);
       if (first.squashMessage !== undefined || !offered.includes("\uFFFD")) {
         messages.set(first.hash, first.squashMessage ?? offered);
       }
-    } else if (first.action === "reword" || run.length > 1) {
-      const kept = first.action === "reword" ? first : picked.get(first.hash)!;
-      if (loses(kept)) {
-        messages.set(first.hash, first.action === "reword" ? first.message : null);
-      }
+    } else if (run.length > 1 ? losesEarlier || loses(kept) : reworded && loses(kept)) {
+      messages.set(first.hash, reworded ? first.message : null);
     }
+    losesEarlier ||= loses({ ...kept, message: messages.get(first.hash) ?? kept.message });
   }
   return messages;
 }
@@ -672,6 +676,11 @@ export async function interactiveRebase(
   const amended = amendedMessages(
     plan.entries,
     original.entries,
+    {
+      hash: plan.base,
+      action: "pick",
+      message: await git.raw(["log", "-1", "--format=%B", plan.base, "--"])
+    },
     messageOnly ? (entry) => entry.action === "reword" : await losesMessage(git, plan.entries)
   );
   // Git combines the messages of the other groups, and writes notes of its own in them.

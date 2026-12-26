@@ -687,6 +687,45 @@ describe.each([
     expect(read(["show", "HEAD:h"])).toBe("three");
   });
 
+  it.each([
+    ["continue", "pushed", "#12 pushed"],
+    ["continue", "earlier", "#12 earlier\n\n# heading\nbody"],
+    ["skip", "pushed", "#12 pushed\n\n# heading\nbody"],
+    ["skip", "earlier", "#12 earlier"]
+  ] as const)(
+    "keeps every line of the message its Fixups fold into (%s, %s)",
+    async (last, kind, text) => {
+      const pushed = commit("g", "pushed", kind === "pushed" ? text : "already pushed");
+      if (kind === "earlier") {
+        commit("k", "k", text);
+      }
+      commit("f", "one");
+      commit("f", "two");
+      commit("h", "three");
+      commit("f", "four");
+      commit("i", "five");
+      await expect(
+        interactive(pushed, (entries) => {
+          const [one, two, three, four, five] = entries.slice(-5);
+          return [
+            ...entries.slice(0, -5),
+            { ...one!, action: "drop" },
+            two!,
+            { ...three!, action: "fixup" },
+            { ...four!, action: "fixup" },
+            five!
+          ];
+        })
+      ).rejects.toThrow();
+      await expect(leave()).rejects.toThrow();
+      await recover(last, last === "skip" ? undefined : { contents: "resolved" });
+      expect(await loadOperation(git())).toBeNull();
+      expect(message()).toBe("five");
+      expect(message("HEAD^")).toBe(text);
+      expect(read(["show", "HEAD^:h"])).toBe("three");
+    }
+  );
+
   it("leaves the pushed commit before it alone when the rest is skipped in a terminal", async () => {
     const base = commit("g", "pushed", "already pushed");
     commit("f", "one");
