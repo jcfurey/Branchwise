@@ -368,16 +368,15 @@ async function leaveOutStopped(git: SimpleGit, state: string, skipped: boolean) 
   ) {
     return undefined;
   }
-  if (!skipped) {
-    // `amend` holds the commit to fold into. HEAD is another one when that was done by hand.
-    const target = (await readOptional(path.join(state, "amend")))?.trim();
-    const [head, staged] = await Promise.all([
-      git.raw(["rev-parse", "HEAD"]),
-      git.raw(["diff-index", "--cached", "--name-only", "HEAD", "--"])
-    ]);
-    if (staged !== "" || head.trim() !== target) {
-      return undefined;
-    }
+  // The commit that HEAD was at when Git stopped. It is another one when the stopped commit was
+  // committed by hand. Git notes none when a hook or the signing program refused a Squash.
+  const start = await readOptional(path.join(state, "amend"));
+  const [head, staged] = await Promise.all([
+    git.raw(["rev-parse", "HEAD"]),
+    git.raw(["diff-index", "--cached", "--name-only", "HEAD", "--"])
+  ]);
+  if (start === null ? !skipped : head.trim() !== start.trim() || (!skipped && staged !== "")) {
+    return undefined;
   }
   plan.amend[first.hash] = combinedMessage(run!.filter((commit) => commit !== entry));
   entry.action = "drop";

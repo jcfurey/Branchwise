@@ -647,6 +647,25 @@ describe.each([
   });
 });
 
+it("keeps the message of a Squash that was folded by hand before the stop is skipped", async () => {
+  const base = head();
+  commit("f", "first");
+  commit("f", "unwanted");
+  commit("f", "conflicts");
+  await expect(
+    interactive(base, ([first, unwanted, conflicts]) => [
+      first!,
+      { ...unwanted!, action: "drop" },
+      { ...conflicts!, action: "squash" }
+    ])
+  ).rejects.toThrow();
+  write("f", "resolved");
+  read(["commit", "-a", "--amend", "--no-edit"]);
+  await recover("skip");
+  expect(messages(`${base}..`)).toEqual(["first\n\nconflicts"]);
+  expect(read(["show", "HEAD:f"])).toBe("resolved");
+});
+
 describe("the message of a Pick", () => {
   const raw = (revision: string) =>
     execFileSync("git", ["cat-file", "commit", revision], { cwd: repo() })
