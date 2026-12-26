@@ -190,6 +190,23 @@ async function replayList(
 }
 
 /**
+ * `commits` of a branch, which come oldest first, in the order Git replays them: the commits that
+ * a merge brings in come before the line it is on, up to a commit that was there already.
+ */
+function inReplayOrder(commits: Commit[]) {
+  const left = new Map(commits.map((commit) => [commit.hash, commit]));
+  const tips = commits.flatMap((commit) => commit.parents.slice(1));
+  return [...tips, commits.at(-1)?.hash ?? ""].flatMap((tip) => {
+    const line: Commit[] = [];
+    for (let commit = left.get(tip); commit; commit = left.get(commit.parents[0] ?? "")) {
+      left.delete(commit.hash);
+      line.push(commit);
+    }
+    return line.toReversed();
+  });
+}
+
+/**
  * Replay a branch onto `onto` as `git rebase --rebase-merges onto` does, which is how Branchwise
  * rebases. What forks from `base`, the merge base with HEAD, starts at `onto` instead; what forks
  * from another commit outside the range, as after a merge of `onto`, keeps its fork point. Each
@@ -230,7 +247,7 @@ async function replayBranch(
     return { commit: current };
   };
   let replayed = 0;
-  for (const commit of commits) {
+  for (const commit of inReplayOrder(commits)) {
     if (commit.upstream) {
       replayedAs.set(commit.hash, placed(commit, 0));
       continue;

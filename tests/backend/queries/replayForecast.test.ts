@@ -212,6 +212,27 @@ describe("a rebase", () => {
     git(["rebase", "--abort"], repo);
   });
 
+  it("replays a merged branch before the line it was merged into", async () => {
+    git(["checkout", "-q", "-b", "topic"], repo);
+    commitFiles("on topic", { f: "topic\n" });
+    git(["checkout", "-q", "-b", "side", "main"], repo);
+    const side = commitFiles("on side", { s: "side\n" });
+    git(["checkout", "-q", "topic"], repo);
+    git(["merge", "-q", "-m", "merge side", "side"], repo);
+    git(["checkout", "-q", "main"], repo);
+    commitFiles("on main", { f: "main\n", s: "main\n" });
+    git(["checkout", "-q", "topic"], repo);
+
+    // Both lines conflict with main, and Git stops in the merged one.
+    expect(await rebaseOnto("main")).toEqual({
+      stop: { hash: side, subject: "on side", files: ["s"] },
+      replayed: 0
+    });
+    expect(() => git(["rebase", "--rebase-merges", "main"], repo)).toThrow();
+    expect(realStop().files).toEqual(["s"]);
+    git(["rebase", "--abort"], repo);
+  });
+
   it("keeps commits that share no history with the target, and merges them again", async () => {
     git(["checkout", "-q", "--orphan", "other"], repo);
     const other = commitFiles("other", { f: "other\n" });
