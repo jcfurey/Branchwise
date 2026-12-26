@@ -179,6 +179,15 @@ describe("continuing after a conflict", () => {
     expect(message()).toBe("Größe");
   });
 
+  it("knows Git's own notes by a comment string that ends in a space", async () => {
+    const picked = diverge(text);
+    // Git before 2.45 has no such setting and writes `#`.
+    read(["config", "core.commentString", "// "]);
+    expect(() => read(["cherry-pick", picked])).toThrow();
+    await recover("continue", { contents: "picked" });
+    expect(message()).toBe(text);
+  });
+
   it("goes on with a sequence of cherry-picks, and leaves Git's own notes to Git", async () => {
     read(["checkout", "-q", "-b", "topic"]);
     const picks = [

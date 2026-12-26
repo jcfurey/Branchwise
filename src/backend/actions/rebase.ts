@@ -333,7 +333,7 @@ const SQUASHES = /^\s*(?:s|squash|(?:f|fixup)\s+-[cC])\s/m;
  * the message at when `commit.cleanup` is `scissors`.
  */
 const CONFLICT_NOTES =
-  /\n(\S+) (?:-{24} >8 -{24}\n(?:\1.*\n)*\1 )?Conflicts:\n\1\t.*\n(?:\1.*\n)*$/;
+  /\n(.+?) (?:-{24} >8 -{24}\n(?:\1.*\n)*\1 )?Conflicts:\n\1\t.*\n(?:\1.*\n)*$/;
 
 /**
  * Take the list of conflicted files out of the message in `file`, and the blank lines at its end:
