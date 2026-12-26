@@ -7,6 +7,7 @@ import { lineFileState, lineOrigin, type LineSpan } from "@/backend/queries/line
 import { workTreeRoot } from "@/backend/utils/git";
 import { resolveCommit } from "@/backend/utils/validation";
 import { extConfig } from "@/extension/config";
+import { previewKind } from "@/extension/file-preview";
 import type { ViewCommand } from "@/extension/view-command";
 import {
   decodeDiffDocUri,
@@ -125,12 +126,15 @@ async function showUncommittedChanges(
   head: string | null
 ) {
   const name = basename(file.path);
+  // The lines are those of a text editor. A preview, which VS Code picks for an SVG for one, would
+  // show no lines and cannot read the version at HEAD either.
+  const asText = previewKind(file.path) === null ? {} : { override: false };
   await vscode.commands.executeCommand(
     "vscode.diff",
     encodeDiffDocUri(file.repo, file.path, head ?? EMPTY_SIDE),
     document.uri,
     `${name} (${vscode.l10n.t("Uncommitted changes")})`,
-    { preview: true }
+    { preview: true, ...asText }
   );
 }
 
