@@ -59,7 +59,11 @@ function hunkName(hunk: SplitHunk) {
 
 type Options = Array<{ label: string; value: string }>;
 
-/** A file of the commit with the part it goes to and, for a text file, a part for each hunk. */
+/**
+ * A file of the commit with the part it goes to and, for a text file, a part for each hunk. The
+ * hunks are drawn only while they are open: a wide commit has thousands, which every key typed in
+ * a message would draw again.
+ */
 function FileChoice({
   file,
   choice,
@@ -72,6 +76,7 @@ function FileChoice({
   onChoose: (choice: number | number[]) => void;
 }) {
   const l10n = window.l10n;
+  const [open, setOpen] = useState(false);
   const partOf = (at: number) => (Array.isArray(choice) ? choice[at]! : choice);
   const mixed = Array.isArray(choice) && choice.some((part) => part !== choice[0]);
   const name = file.status === "R" ? `${file.from} → ${file.path}` : file.path;
@@ -93,11 +98,15 @@ function FileChoice({
         </span>
       </div>
       {file.hunks !== null && (
-        <details class="mt-1 ml-5">
+        <details
+          class="mt-1 ml-5"
+          open={open}
+          onToggle={(event) => setOpen(event.currentTarget.open)}
+        >
           <summary class="cursor-pointer text-xs text-muted">
             {text(l10n.splitHunks, String(file.hunks.length))}
           </summary>
-          {file.hunks.map((hunk, at) => (
+          {(open ? file.hunks : []).map((hunk, at) => (
             <div key={at} class="mt-1 rounded border border-line-soft">
               <div class="flex items-center gap-2 px-1 pt-1">
                 <code class="min-w-0 flex-1 text-xs text-muted">{hunkName(hunk)}</code>

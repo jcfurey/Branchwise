@@ -3,9 +3,8 @@ import type { SimpleGit } from "simple-git";
 
 import { loadEditPlan } from "@/backend/queries/editCommit";
 import type { SplitFile, SplitHunk, SplitPlan } from "@/backend/types";
-import { literalPath } from "@/backend/utils/history";
-import { evalPromises } from "@/backend/utils/promise";
-import { readGitBytes, readGitWithInput } from "@/backend/utils/runGit";
+import { loadFilePatches } from "@/backend/utils/filePatches";
+import { readGitWithInput } from "@/backend/utils/runGit";
 import { resolveCommit } from "@/backend/utils/validation";
 
 /** The most lines of a hunk that a split plan carries for the dialog to show. */
@@ -89,26 +88,8 @@ async function loadEntries(git: SimpleGit, base: string, target: string) {
   return entries;
 }
 
-/**
- * The file's patch without context, so that changes on neighbouring lines stay separate hunks,
- * or null for a binary file. The options keep the user's diff settings out of its form.
- */
-async function loadPatch(git: SimpleGit, base: string, target: string, path: string) {
-  const patch = await readGitBytes(git, [
-    "diff-tree",
-    "-p",
-    "-U0",
-    "--inter-hunk-context=0",
-    "--no-renames",
-    "--no-ext-diff",
-    "--no-textconv",
-    "--src-prefix=a/",
-    "--dst-prefix=b/",
-    base,
-    target,
-    "--",
-    literalPath(path)
-  ]);
+/** The header and the hunks of a file's patch, or null for a binary file. */
+function parsePatch(patch: Buffer) {
   const header: Buffer[] = [];
   const hunks: SplitSourceHunk[] = [];
   for (const line of splitLines(patch)) {
@@ -173,14 +154,15 @@ export async function analyzeSplit(git: SimpleGit, target: string): Promise<Spli
     git.raw(["rev-parse", "--verify", `${plan.target}^{tree}`]),
     loadEntries(git, base, plan.target)
   ]);
-  const sources = await evalPromises(entries, 4, async (entry): Promise<SplitSource> => {
+  const patches = await loadFilePatches(git, entries, ["diff-tree"], [base, plan.target]);
+  const sources = entries.map((entry): SplitSource => {
     const inPlace =
       entry.status === "M" && entry.srcMode === entry.dstMode && REGULAR_FILE.has(entry.dstMode);
-    const patch = inPlace ? await loadPatch(git, base, plan.target, entry.path) : null;
+    const patch = inPlace ? parsePatch(patches.get(entry)!) : null;
     // A single hunk goes whole: there is nothing to choose between.
     return patch === null || patch.hunks.length < 2
       ? { entry, header: null, hunks: null }
-      : { entry, ...patch };
+      : { entry, header: patch.header, hunks: patch.hunks };
   });
   const changes = sources.reduce((sum, source) => sum + (source.hunks?.length ?? 1), 0);
   if (changes < 2) {

@@ -4,9 +4,9 @@ import * as l10n from "@vscode/l10n";
 import type { SimpleGit } from "simple-git";
 
 import type { AbsorbHunk, AbsorbPlan, AbsorbReason } from "@/backend/types";
-import { literalPath } from "@/backend/utils/history";
+import { loadFilePatches } from "@/backend/utils/filePatches";
 import { headBranchName } from "@/backend/utils/refs";
-import { readBlob, readGitBytes } from "@/backend/utils/runGit";
+import { readBlob } from "@/backend/utils/runGit";
 import { resolveCommit } from "@/backend/utils/validation";
 
 /** The most commits of the branch that staged changes are absorbed into. */
@@ -168,27 +168,8 @@ function splitLines(bytes: Buffer): Buffer[] {
   return lines;
 }
 
-/**
- * The file's staged patch without context, so that changes on neighbouring lines stay separate
- * hunks, or null for a binary one. The options keep the user's diff settings out of its form.
- */
-async function loadPatch(git: SimpleGit, path: string) {
-  const patch = await readGitBytes(git, [
-    "diff",
-    "--cached",
-    "--patch",
-    "-U0",
-    "--inter-hunk-context=0",
-    "--no-renames",
-    "--no-ext-diff",
-    "--no-textconv",
-    "--no-color",
-    "--no-relative",
-    "--src-prefix=a/",
-    "--dst-prefix=b/",
-    "--",
-    literalPath(path)
-  ]);
+/** The header and the hunks of the staged patch of the file at `path`, or null for a binary one. */
+function parsePatch(patch: Buffer, path: string): StagedFile | null {
   const header: Buffer[] = [];
   const hunks: StagedHunk[] = [];
   for (const line of splitLines(patch)) {
@@ -206,12 +187,12 @@ async function loadPatch(git: SimpleGit, path: string) {
     } else if (hunks.length > 0) {
       hunks.at(-1)!.body.push(line);
     } else if (/^(Binary files |GIT binary patch)/.test(line.toString("latin1"))) {
-      return { patch, file: null };
+      return null;
     } else {
       header.push(line);
     }
   }
-  return { patch, file: { path, header, hunks } };
+  return { path, header, hunks };
 }
 
 /** The lines of HEAD's version that tell whose a hunk is: its own, or for added lines, those around it. */
@@ -314,22 +295,22 @@ export async function analyzeAbsorb(git: SimpleGit): Promise<AbsorbAnalysis> {
   const whole: StagedEntry[] = [];
   const left: AbsorbPlan["left"] = [];
   const hunks: StagedHunk[] = [];
+  const patches = await loadFilePatches(git, entries, ["diff", "--cached", "--no-relative"]);
   for (const entry of entries) {
     const reason = wholeReason(entry);
-    // One file at a time: a large staging area would otherwise start a process per file at once.
-    // eslint-disable-next-line no-await-in-loop
-    const loaded = reason === null ? await loadPatch(git, entry.path) : null;
-    if (loaded !== null) {
-      digest.update(loaded.patch);
+    const patch = reason === null ? patches.get(entry)! : null;
+    if (patch !== null) {
+      digest.update(patch);
     }
-    if (loaded === null || loaded.file === null) {
+    const file = patch === null ? null : parsePatch(patch, entry.path);
+    if (file === null) {
       whole.push(entry);
       left.push({ path: entry.path, hunk: null, reason: reason ?? "binary" });
       continue;
     }
-    const file = loaded.file;
     files.push(file);
     const needsLength = file.hunks.some((hunk) => hunk.oldLines === 0);
+    // One file at a time: a large staging area would otherwise start a process per file at once.
     // eslint-disable-next-line no-await-in-loop
     const lineCount = needsLength ? countLines(await readBlob(git, entry.srcBlob)) : 0;
     const wanted = new Map(file.hunks.map((hunk) => [hunk, blamedLines(hunk, lineCount)]));

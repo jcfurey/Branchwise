@@ -7,6 +7,7 @@ import type { SimpleGit } from "simple-git";
 
 import { requireIdle } from "@/backend/actions/rebase";
 import { gitEnvironment } from "@/backend/gitClient";
+import { parseBatch } from "@/backend/queries/signatures";
 import {
   analyzeSplit,
   type SplitSource,
@@ -14,7 +15,7 @@ import {
 } from "@/backend/queries/splitCommit";
 import type { SplitAssignment, SplitPlan } from "@/backend/types";
 import { gitVersionAtLeast } from "@/backend/utils/gitVersion";
-import { readGitBytes, readGitCode, runGit, runGitWithInput } from "@/backend/utils/runGit";
+import { readBytesWithInput, readGitCode, runGit, runGitWithInput } from "@/backend/utils/runGit";
 import { requireCurrentBranch } from "@/backend/utils/validation";
 
 const NEWLINE = Buffer.from("\n");
@@ -48,9 +49,19 @@ function intent(plan: SplitPlan) {
   return JSON.stringify([branch, head, target, files]);
 }
 
-/** Read a commit object byte for byte, so that its message and author survive any encoding. */
-async function readCommit(git: SimpleGit, hash: string): Promise<CommitObject> {
-  const raw = await readGitBytes(git, ["cat-file", "commit", hash]);
+/**
+ * Read commit objects byte for byte, so that their messages and authors survive any encoding.
+ * One process reads them all: a branch can have hundreds of commits after the one that is split.
+ */
+async function readCommits(git: SimpleGit, hashes: string[]): Promise<CommitObject[]> {
+  const input = hashes.join("\n") + "\n";
+  const objects = parseBatch(
+    await readBytesWithInput(git, ["cat-file", "--batch", "--buffer"], input)
+  );
+  return hashes.map((hash) => parseCommit(hash, objects.get(hash)?.content));
+}
+
+function parseCommit(hash: string, raw: Buffer = Buffer.alloc(0)): CommitObject {
   const end = raw.indexOf("\n\n");
   // One character for each byte: a name may be in any encoding, or in none that is declared.
   const header = (end === -1 ? raw : raw.subarray(0, end)).toString("latin1").split("\n");
@@ -259,10 +270,10 @@ export async function splitCommit(
     return output.trim();
   };
 
-  const target = await readCommit(git, plan.target);
-  const later = (await git.raw(["rev-list", "--reverse", plan.head, `^${plan.target}`, "--"]))
+  const after = (await git.raw(["rev-list", "--reverse", plan.head, `^${plan.target}`, "--"]))
     .split("\n")
     .filter(Boolean);
+  const [target, ...later] = await readCommits(git, [plan.target, ...after]);
   const directory = await mkdtemp(path.join(os.tmpdir(), "branchwise-split-"));
   const env = { ...gitEnvironment(), GIT_INDEX_FILE: path.join(directory, "index") };
   try {
@@ -320,17 +331,15 @@ export async function splitCommit(
       // eslint-disable-next-line no-await-in-loop
       built = (await runGit(git, ["write-tree"], binary, env)).trim();
       // eslint-disable-next-line no-await-in-loop
-      tip = await commit(built, tip, target, cleaned[part]!, "UTF-8");
+      tip = await commit(built, tip, target!, cleaned[part]!, "UTF-8");
     }
     if (built !== original) {
       throw new Error(
         l10n.t("The parts would not add up to the original commit, so nothing was changed.")
       );
     }
-    for (const hash of later) {
+    for (const source of later) {
       // The later commits keep their trees, so each is made again as it was, on the new tip.
-      // eslint-disable-next-line no-await-in-loop
-      const source = await readCommit(git, hash);
       // eslint-disable-next-line no-await-in-loop
       tip = await commit(source.tree, tip, source, source.message);
     }

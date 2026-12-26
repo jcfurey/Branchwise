@@ -77,7 +77,7 @@ function signatureFormat(header: string): SignatureFormat | null {
  * type and its size in bytes, and is followed by a newline. A name Git cannot find gets a line
  * of its own, `<name> missing`, and no object.
  */
-function parseBatch(output: Buffer) {
+export function parseBatch(output: Buffer) {
   const objects = new Map<string, { type: string; content: Buffer }>();
   let at = 0;
   while (at < output.length) {
