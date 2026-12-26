@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
 import * as l10n from "@vscode/l10n";
@@ -50,10 +50,27 @@ import { autosquashPlan } from "@/backend/utils/autosquash";
 import { gitVersionAtLeast } from "@/backend/utils/gitVersion";
 import { headBranchName } from "@/backend/utils/refs";
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
+import { readGitCode } from "@/backend/utils/runGit";
+import { listTags } from "@/backend/utils/tags";
 import { remoteBranchLease, resolveCommit } from "@/backend/utils/validation";
 
-export async function gitDirectory(git: SimpleGit) {
-  return (await git.raw(["rev-parse", "--absolute-git-dir"])).replace(/\n$/, "");
+const gitDirectories = new WeakMap<SimpleGit, Promise<string>>();
+
+/**
+ * The Git directory of the client's worktree. A client is made for one request in one folder, so
+ * it asks Git once and remembers the answer; a failure, as from a cancelled request, is not
+ * remembered.
+ */
+export function gitDirectory(git: SimpleGit): Promise<string> {
+  let answer = gitDirectories.get(git);
+  if (answer === undefined) {
+    answer = git
+      .raw(["rev-parse", "--absolute-git-dir"])
+      .then((output) => output.replace(/\n$/, ""));
+    gitDirectories.set(git, answer);
+    answer.catch(() => gitDirectories.delete(git));
+  }
+  return answer;
 }
 
 export async function readOptional(filename: string) {
@@ -67,8 +84,46 @@ export async function readOptional(filename: string) {
   }
 }
 
-/** The operation markers belong to one worktree, including in a shared repository. */
-export async function readOperationMarkers(directory: string) {
+/**
+ * What a repository that keeps its refs in a reftable writes to the file `HEAD`, for tools that
+ * look for one there. Its checked-out branch is in the reftable.
+ */
+const REFTABLE_HEAD = "ref: refs/heads/.invalid";
+
+/** The commit that `name`, such as `CHERRY_PICK_HEAD`, holds in the Git directory `cwd`, or null. */
+async function pseudoRef(git: SimpleGit, cwd: string, name: string) {
+  const { stdout, code } = await readGitCode(
+    git,
+    ["--git-dir=.", "show-ref", "--verify", "--hash", name],
+    // Git says that there is no such ref with 1 or 128, depending on its version.
+    [0, 1, 128],
+    { cwd }
+  );
+  return code === 0 ? stdout : null;
+}
+
+/** The operation that the contents of its marker files, in the order below, say is stopped. */
+function operationIn(contents: (string | null)[]): OperationKind | undefined {
+  if (contents[0] !== null || contents[1] !== null) {
+    return "rebase";
+  }
+  if (contents[2] !== null) {
+    return "merge";
+  }
+  if (contents[3] !== null || contents[5]?.startsWith("pick ")) {
+    return "cherry-pick";
+  }
+  if (contents[4] !== null || contents[5]?.startsWith("revert ")) {
+    return "revert";
+  }
+  return undefined;
+}
+
+/**
+ * The operation markers belong to one worktree, including in a shared repository. `directory` is
+ * the Git directory of the worktree asked about.
+ */
+export async function readOperationMarkers(git: SimpleGit, directory: string) {
   const files = [
     "rebase-merge/head-name",
     "rebase-apply/head-name",
@@ -78,15 +133,17 @@ export async function readOperationMarkers(directory: string) {
     "sequencer/todo"
   ];
   const contents = await Promise.all(files.map((file) => readOptional(path.join(directory, file))));
-  let kind: OperationKind | undefined;
-  if (contents[0] !== null || contents[1] !== null) {
-    kind = "rebase";
-  } else if (contents[2] !== null) {
-    kind = "merge";
-  } else if (contents[3] !== null || contents[5]?.startsWith("pick ")) {
-    kind = "cherry-pick";
-  } else if (contents[4] !== null || contents[5]?.startsWith("revert ")) {
-    kind = "revert";
+  let kind = operationIn(contents);
+  if (
+    kind === undefined &&
+    (await readOptional(path.join(directory, "HEAD")))?.trim() === REFTABLE_HEAD
+  ) {
+    // There, the marks of a stopped cherry-pick or revert are kept with the refs, and one of a
+    // single commit leaves no file at all.
+    [contents[3] = null, contents[4] = null] = await Promise.all(
+      ["CHERRY_PICK_HEAD", "REVERT_HEAD"].map((name) => pseudoRef(git, directory, name))
+    );
+    kind = operationIn(contents);
   }
   return kind === undefined ? null : { kind, contents };
 }
@@ -96,12 +153,13 @@ export async function loadOperation(
   git: SimpleGit,
   directory?: string
 ): Promise<OperationState | null> {
-  const markers = await readOperationMarkers(directory ?? (await gitDirectory(git)));
+  const markers = await readOperationMarkers(git, directory ?? (await gitDirectory(git)));
   if (markers === null) {
     return null;
   }
   const { kind, contents } = markers;
-  const head = await resolveCommit(git, "HEAD");
+  // A cherry-pick can stop on a branch that has no commit yet.
+  const head = await resolveCommit(git, "HEAD").catch(() => "");
   return {
     kind,
     id: createHash("sha256")
@@ -127,6 +185,36 @@ export async function loadOperationKind(
 }
 
 /**
+ * The folder of the main worktree that Git lists as `listed`. Git goes by where the repository's
+ * Git directory is, so for a submodule, whose Git directory lies inside the superproject's, it
+ * names that directory instead of the folder. A Git directory that does not say where its work
+ * tree is, as one made with `--separate-git-dir`, stays as listed unless the client works there.
+ */
+async function mainWorktree(git: SimpleGit, listed: string) {
+  const hasGitEntry = await stat(path.join(listed, ".git")).then(
+    () => true,
+    () => false
+  );
+  if (hasGitEntry) {
+    return listed;
+  }
+  try {
+    const root =
+      normalizeRepoPath(await gitDirectory(git)) === listed
+        ? await git.raw(["rev-parse", "--show-toplevel"])
+        : // Run there, Git answers with that folder itself when it knows of no other.
+          (
+            await readGitCode(git, ["--git-dir=.", "rev-parse", "--show-toplevel"], [0], {
+              cwd: listed
+            })
+          ).stdout;
+    return normalizeRepoPath(root.replace(/\n$/, "")) || listed;
+  } catch {
+    return listed;
+  }
+}
+
+/**
  * The repository's worktrees, the main one first. Git 2.36 and later end each field with NUL, so
  * that a folder may have any name. Older Git has only lines, which serve every folder but one
  * with a line break in its name; without them the repository's state could not be read at all.
@@ -135,7 +223,7 @@ export async function loadWorktrees(git: SimpleGit): Promise<WorktreeDetails[]> 
   const nul = await gitVersionAtLeast(git, 2, 36);
   const text = await git.raw(["worktree", "list", "--porcelain", ...(nul ? ["-z"] : [])]);
   const end = nul ? "\0" : "\n";
-  return text
+  const worktrees = text
     .split(end + end)
     .filter((record) => record.trim() !== "")
     .map((record) => {
@@ -154,24 +242,24 @@ export async function loadWorktrees(git: SimpleGit): Promise<WorktreeDetails[]> 
         prunable: fields.has("prunable")
       };
     });
+  const [main] = worktrees;
+  if (main !== undefined && !main.bare) {
+    main.path = await mainWorktree(git, main.path);
+  }
+  return worktrees;
 }
 
 /**
- * Parses `name NUL hash NUL extra` lines. For remote refs, `extra` names the
- * target of a symbolic ref such as origin/HEAD, which is skipped. For tags it
- * is the commit an annotated tag points to, which replaces the tag object's hash.
+ * The remote branches in `name NUL hash NUL symref` lines. A symbolic ref such as `origin/HEAD`
+ * names its target last, and is skipped.
  */
-function parseRefs(text: string, extra: "symref" | "peeled"): RefDetails[] {
+function parseRemoteBranches(text: string): RefDetails[] {
   return text
-    .trimEnd()
     .split("\n")
     .filter(Boolean)
     .flatMap((line) => {
-      const [name = "", hash = "", third = ""] = line.split("\0");
-      if (extra === "symref" && third !== "") {
-        return [];
-      }
-      return [{ name, hash: extra === "peeled" && third !== "" ? third : hash }];
+      const [name = "", hash = "", target = ""] = line.split("\0");
+      return target === "" ? [{ name, hash }] : [];
     });
 }
 
@@ -238,6 +326,23 @@ async function remoteSettings(git: SimpleGit) {
   return settings;
 }
 
+/**
+ * The remotes in `git remote -v` output, each with the first address Git fetches from, or an
+ * empty one. Git has applied the `url.<base>.insteadOf` settings to it, which let a remote be
+ * written as `gh:owner/repo`.
+ */
+function parseRemotes(text: string): Map<string, string> {
+  const remotes = new Map<string, string>();
+  for (const line of text.split("\n").filter(Boolean)) {
+    const tab = line.indexOf("\t");
+    const name = line.slice(0, tab);
+    // A partial clone's filter follows, as in `(fetch) [blob:none]`.
+    const url = / \(fetch\)(?: \[[^\]]*\])?$/.exec(line);
+    remotes.set(name, remotes.get(name) || (url ? line.slice(tab + 1, url.index) : ""));
+  }
+  return remotes;
+}
+
 export async function loadRepositoryState(git: SimpleGit): Promise<RepositoryState> {
   const [
     remotes,
@@ -245,13 +350,13 @@ export async function loadRepositoryState(git: SimpleGit): Promise<RepositorySta
     branches,
     mergedBranches,
     remoteRefs,
-    tagRefs,
+    tags,
     worktrees,
     status,
     operation,
     undo
   ] = await Promise.all([
-    git.getRemotes(),
+    git.raw(["remote", "-v"]),
     remoteSettings(git),
     git.raw([
       "for-each-ref",
@@ -267,27 +372,28 @@ export async function loadRepositoryState(git: SimpleGit): Promise<RepositorySta
       "--format=%(refname:lstrip=2)%00%(objectname)%00%(symref)",
       "refs/remotes/"
     ]),
-    git.raw([
-      "for-each-ref",
-      "--format=%(refname:lstrip=2)%00%(objectname)%00%(*objectname)",
-      "refs/tags/"
-    ]),
+    listTags(git),
     loadWorktrees(git),
     // Only the branch, the conflicts and the staged paths are read from it. Untracked files
-    // are none of them, and listing them all is what takes long in a large work tree.
-    git.status(["--untracked-files=no"]),
+    // are none of them, and listing them all is what takes long in a large work tree. Nor are
+    // changes inside a submodule, for which Git runs another status in each one, and how far the
+    // branch is from its upstream, for which it walks the history between them.
+    git.status(["--untracked-files=no", "--ignore-submodules=dirty", "--no-ahead-behind"]),
     loadOperation(git),
     // The header's Undo entry is a convenience; an unreadable journal only hides it.
     loadSafetyUndo(git).catch(() => null)
   ]);
   const defaultBranches = parseDefaultBranches(remoteRefs);
   return {
-    remotes: remotes.map(({ name }) => {
+    remotes: [...parseRemotes(remotes)].map(([name, address]) => {
       const remote: RemoteDetails = {
         name,
         fetchUrls: settings.get(`remote.${name}.url`) ?? [],
         pushUrls: settings.get(`remote.${name}.pushurl`) ?? []
       };
+      if (address !== "" && address !== remote.fetchUrls[0]) {
+        remote.resolvedUrl = address;
+      }
       const defaultBranch = defaultBranches.get(name);
       if (defaultBranch !== undefined) {
         remote.defaultBranch = defaultBranch;
@@ -297,8 +403,8 @@ export async function loadRepositoryState(git: SimpleGit): Promise<RepositorySta
     // The last value read is the one Git goes by.
     pushDefault: settings.get("remote.pushdefault")?.at(-1) ?? null,
     branches: parseBranches(branches, new Set(mergedBranches.split("\n").filter(Boolean))),
-    remoteBranches: parseRefs(remoteRefs, "symref"),
-    tags: parseRefs(tagRefs, "peeled"),
+    remoteBranches: parseRemoteBranches(remoteRefs),
+    tags,
     worktrees,
     head: status.detached ? "" : (status.current ?? ""),
     operation,

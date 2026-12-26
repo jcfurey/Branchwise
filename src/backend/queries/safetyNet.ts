@@ -165,7 +165,7 @@ async function pendingOperations(git: SimpleGit, records: SafetyRecord[]) {
     [...owners].map(async (owner) => {
       const admin = directories.get(owner);
       if (admin !== undefined) {
-        const markers = await readOperationMarkers(admin);
+        const markers = await readOperationMarkers(git, admin);
         if (markers !== null) {
           active.set(owner, markers.kind);
         }

@@ -1,12 +1,15 @@
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { createGit } from "@/backend/gitClient";
 import { loadRefTargets } from "@/backend/queries/refTargets";
+import * as runGit from "@/backend/utils/runGit";
 
-import { gitOutput, makeRepo } from "@tests/backend/helpers";
+import { git, gitOutput, makeRepo } from "@tests/backend/helpers";
+
+vi.mock(import("@/backend/utils/runGit"), { spy: true });
 
 let repo: string;
 let first: string;
@@ -54,4 +57,57 @@ it("lists branches, remote branches and tags, newest first, with their commits' 
     { type: "tag", name: "release/1.0", hash: second, subject: "Second change" },
     { type: "tag", name: "light", hash: first, subject: "init" }
   ]);
+});
+
+it("shows subjects stored in another encoding as the graph shows them", async () => {
+  const own = makeRepo();
+  try {
+    /** A branch at a commit whose `encoding` header names `encoding`, with `subject` as its bytes. */
+    const branch = (name: string, encoding: string, subject: Buffer) => {
+      const tree = gitOutput(["rev-parse", "HEAD^{tree}"], own);
+      const object = Buffer.concat([
+        Buffer.from(
+          `tree ${tree}\nauthor T <t@t.com> 1 +0000\ncommitter T <t@t.com> 1 +0000\n` +
+            `encoding ${encoding}\n\n`
+        ),
+        subject,
+        Buffer.from("\n")
+      ]);
+      const hash = execFileSync("git", ["hash-object", "-t", "commit", "-w", "--stdin"], {
+        cwd: own,
+        input: object,
+        stdio: "pipe"
+      })
+        .toString()
+        .trim();
+      git(["update-ref", `refs/heads/${name}`, hash], own);
+      return hash;
+    };
+    const latin = branch("latin", "ISO-8859-1", Buffer.from("caf\xe9 subject", "latin1"));
+    git(["tag", "-a", "latin-tag", "-m", "note", latin], own);
+    // ISO-2022-JP writes 日本 with escape sequences and ASCII letters alone.
+    branch("japanese", "ISO-2022-JP", Buffer.from("\x1b$BF|K\\\x1b(B", "latin1"));
+
+    const client = createGit(own, "git");
+    const targets = new Map(
+      (await loadRefTargets(client)).map((target) => [target.name, target.subject])
+    );
+    expect(Object.fromEntries(targets)).toEqual({
+      main: "init",
+      latin: "café subject",
+      "latin-tag": "café subject",
+      japanese: "日本"
+    });
+  } finally {
+    fs.rmSync(own, { recursive: true, force: true });
+  }
+});
+
+it("reads the subjects again only where one may be in another encoding", async () => {
+  const read = vi.mocked(runGit.readGitWithInput).mockClear();
+  const client = createGit(repo, "git");
+  const raw = vi.spyOn(client, "raw");
+  await loadRefTargets(client);
+  expect(raw).toHaveBeenCalledTimes(1);
+  expect(read).not.toHaveBeenCalled();
 });

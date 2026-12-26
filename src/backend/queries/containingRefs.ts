@@ -4,6 +4,7 @@ import type { SimpleGit } from "simple-git";
 import { gitProcessOf } from "@/backend/gitClient";
 import type { ContainingRefs, RefDetails } from "@/backend/types";
 import { remoteVisibility, type RemoteVisibility } from "@/backend/utils/remoteVisibility";
+import { listTags } from "@/backend/utils/tags";
 
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
@@ -52,22 +53,8 @@ async function containingBranches(git: SimpleGit, hash: string, visibility: Remo
  * The tags that contain `hash`. `creatordate` is the tagger's date for an annotated tag and the
  * commit's date for a lightweight one, so the first is the earliest release with the commit.
  */
-async function containingTags(git: SimpleGit, hash: string): Promise<RefDetails[]> {
-  const listed = await git.raw([
-    "for-each-ref",
-    `--contains=${hash}`,
-    "--sort=creatordate",
-    "--format=%(refname:lstrip=2)%00%(objectname)%00%(*objectname)",
-    "refs/tags/"
-  ]);
-  return listed
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .map((line) => {
-      const [name = "", object = "", peeled = ""] = line.split("\0");
-      // An annotated tag names its commit through `*objectname`; a lightweight one is the commit.
-      return { name, hash: peeled || object };
-    });
+function containingTags(git: SimpleGit, hash: string): Promise<RefDetails[]> {
+  return listTags(git, `--contains=${hash}`, "--sort=creatordate");
 }
 
 /**

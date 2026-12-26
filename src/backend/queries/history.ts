@@ -34,6 +34,7 @@ import {
 import { headBranchName } from "@/backend/utils/refs";
 import { remoteVisibility, type RemoteVisibility } from "@/backend/utils/remoteVisibility";
 import { readGit, readGitWithInput } from "@/backend/utils/runGit";
+import { nestedTagCommits } from "@/backend/utils/tags";
 import { resolveCommit } from "@/backend/utils/validation";
 
 const logArgs = (offset: number, count = HISTORY_PAGE_SIZE + 1, dateType?: DateType) => [
@@ -67,12 +68,16 @@ async function refTips(git: SimpleGit, visibility: RemoteVisibility): Promise<Re
     remoteVisibility(git, visibility)
   ]);
   const tips: RefTip[] = [];
-  for (const line of output.split("\n")) {
-    const [ref, type, object, peeledType, peeled] = line.split("\0");
+  const lines = output.split("\n").map((line) => line.split("\0"));
+  const nested = await nestedTagCommits(
+    git,
+    lines.filter(([, , , peeledType]) => peeledType === "tag").map(([ref]) => ref!)
+  );
+  for (const [ref, type, object, peeledType, peeled] of lines) {
     if (!ref) {
       continue;
     }
-    const commit = type === "commit" ? object : peeledType === "commit" ? peeled : undefined;
+    const commit = type === "commit" ? object : peeledType === "commit" ? peeled : nested.get(ref);
     if (commit === undefined) {
       continue;
     }

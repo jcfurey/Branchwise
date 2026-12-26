@@ -1,7 +1,13 @@
 export type RemoteDetails = {
   name: string;
+  /** The addresses as the configuration has them, which is what editing a remote writes back. */
   fetchUrls: string[];
   pushUrls: string[];
+  /**
+   * The address Git makes of the first fetch address through `url.<base>.insteadOf`, such as
+   * `git@github.com:owner/repo` for `gh:owner/repo`. Left out when Git takes it as it is.
+   */
+  resolvedUrl?: string;
   /**
    * The remote's default branch, as `refs/remotes/<name>/HEAD` names it, such as `main`. Left
    * out when that ref is missing, as it is until a clone or `git remote set-head` records it.

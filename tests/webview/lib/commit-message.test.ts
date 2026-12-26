@@ -84,6 +84,18 @@ describe("repositoryTracker", () => {
     expect(repositoryTracker(state({}))).toBeNull();
     expect(repositoryTracker(null)).toBeNull();
   });
+
+  it.each([
+    // A shorthand that Git resolves, also one whose name looks like a host.
+    ["gh:owner/repo", "git@github.com:owner/repo", "https://github.com/owner/repo"],
+    ["gitlab:team/repo", "https://gitlab.example/team/repo", "https://gitlab.example/team/repo"],
+    // A mirror that Git downloads from in place of the known host.
+    ["https://github.com/o/r", "https://mirror.example/github/o/r", "https://github.com/o/r"],
+    ["https://github.com/o/r", undefined, "https://github.com/o/r"]
+  ])("follows %s, which Git resolves to %s, to %s", (written, resolvedUrl, base) => {
+    const origin = { ...remote("origin", written), ...(resolvedUrl && { resolvedUrl }) };
+    expect(repositoryTracker(state({ remotes: [origin] }))?.base).toBe(base);
+  });
 });
 
 describe("CommitMessage", () => {
