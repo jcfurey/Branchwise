@@ -412,7 +412,7 @@ export function BatchEditor({
               <code>{entry.hash.slice(0, 8)}</code>
               <span class="break-words">{entry.message}</span>
             </div>
-            {stop?.hash === entry.hash && <ForecastStopMark files={stop.files} />}
+            {stop?.hash === entry.hash && <ForecastStopMark stop={stop} />}
             {entry.parentHashes.length > 1 && (
               <p class="break-all text-xs text-muted">
                 {entry.parentHashes.map((hash, i) => `${i + 1}: ${hash.slice(0, 12)}`).join(" · ")}

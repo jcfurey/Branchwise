@@ -24,6 +24,10 @@ const ENGLISH: Record<string, string> = {
   forecastCherryPickStop: "Cherry-pick would stop at {0}: conflicts in {1}",
   forecastRevertStop: "Revert would stop at {0}: conflicts in {1}",
   forecastStopsHere: "Would stop here: conflicts in {0}",
+  forecastRebaseEmpty: "Rebase would stop at {0}: it would change nothing",
+  forecastCherryPickEmpty: "Cherry-pick would stop at {0}: it would change nothing",
+  forecastRevertEmpty: "Revert would stop at {0}: it would change nothing",
+  forecastStopsHereEmpty: "Would stop here: this commit would change nothing",
   forecastReplaysOne: "Replays 1 commit cleanly",
   forecastReplays: "Replays {0} commits cleanly",
   forecastRevertsOne: "Reverts 1 commit cleanly",
@@ -209,6 +213,40 @@ describe("the interactive rebase editor", () => {
     expect(forecastRequests().at(-1)?.query).toMatchObject({ commits: [C, B, A] });
   });
 
+  it("tells which commits fold into the one before them, and marks a stop for an empty one", () => {
+    vi.useFakeTimers();
+    act(() => render(h(RebaseEditor, { plan, repo: "/repo" }), container));
+    const settle = () => {
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      return forecastRequests().at(-1)!;
+    };
+    expect(settle().query).not.toHaveProperty("folded");
+    for (const [index, action] of [
+      [1, "squash"],
+      [2, "fixup"]
+    ] as const) {
+      const select = container.querySelectorAll("select")[index]!;
+      act(() => {
+        select.value = action;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    }
+    const request = settle();
+    expect(request.query).toMatchObject({ commits: [A, B, C], folded: [B, C] });
+    answer(request, {
+      stop: { hash: A, subject: "commit a", files: [], empty: true },
+      replayed: 0
+    });
+    expect(container.querySelector("[data-forecast-stop]")!.textContent).toBe(
+      "Would stop here: this commit would change nothing"
+    );
+    expect(line().textContent).toBe(
+      `Rebase would stop at ${A.slice(0, 8)} commit a: it would change nothing`
+    );
+  });
+
   it("leaves dropped commits out of the forecast", () => {
     vi.useFakeTimers();
     act(() => render(h(RebaseEditor, { plan, repo: "/repo" }), container));
@@ -259,6 +297,27 @@ describe("the cherry-pick and revert editors", () => {
         ?.closest("[data-entry]")
         ?.getAttribute("data-entry")
     ).toBe(A);
+  });
+
+  it.each([
+    ["cherry-pick" as const, "Cherry-pick"],
+    ["revert" as const, "Revert"]
+  ])("say where a %s would stop because nothing is left to change", (operation, name) => {
+    vi.useFakeTimers();
+    act(() => render(h(BatchEditor, { plan: batch, operation, repo: "/repo" }), container));
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    answer(forecastRequests()[0]!, {
+      stop: { hash: B, subject: "commit b", files: [], empty: true },
+      replayed: 1
+    });
+    expect(line().textContent).toBe(
+      `${name} would stop at ${B.slice(0, 8)} commit b: it would change nothing`
+    );
+    expect(container.querySelector("[data-forecast-stop]")!.textContent).toBe(
+      "Would stop here: this commit would change nothing"
+    );
   });
 
   it("says how many commits a revert undoes cleanly", () => {

@@ -73,7 +73,10 @@ export function RebaseEditor({ plan, repo }: { plan: RebasePlan; repo: string })
   }
   const { root, move, status } = useListMove(entries, setEntries);
   // Squash and fixup leave the same trees as pick, so the order of the kept commits is all the
-  // forecast needs.
+  // forecast needs, apart from which of them fold: Git does not stop at one that changes nothing.
+  const folded = retained
+    .filter(({ action }) => action === "squash" || action === "fixup")
+    .map((entry) => entry.hash);
   const forecast = useReplayForecast(
     retained.length === 0
       ? null
@@ -81,7 +84,8 @@ export function RebaseEditor({ plan, repo }: { plan: RebasePlan; repo: string })
           kind: "replayForecast",
           mode: "pick",
           onto: plan.base,
-          commits: retained.map((entry) => entry.hash)
+          commits: retained.map((entry) => entry.hash),
+          ...(folded.length === 0 ? {} : { folded })
         },
     FORECAST_DELAY,
     repo
@@ -123,7 +127,7 @@ export function RebaseEditor({ plan, repo }: { plan: RebasePlan; repo: string })
               <p class="break-words">
                 <code>{entry.hash.slice(0, 8)}</code> {entry.message.split("\n")[0]}
               </p>
-              {stop?.hash === entry.hash && <ForecastStopMark files={stop.files} />}
+              {stop?.hash === entry.hash && <ForecastStopMark stop={stop} />}
               <div class="flex flex-wrap items-center gap-2">
                 <Select
                   aria-label={`${entry.hash.slice(0, 8)} ${window.l10n.rebasePlanTitle}`}

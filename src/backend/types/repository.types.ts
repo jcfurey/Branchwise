@@ -110,9 +110,10 @@ export type AmendPlan = EditPlan & { staged: StagedPlan };
 export type ReplayForecast = {
   /**
    * The first commit that would stop with conflicts, and its conflicted files, or the folder
-   * where Git names only that.
+   * where Git names only that. With `empty`, the first that would stop because nothing is left of
+   * its change.
    */
-  stop: { hash: string; subject: string; files: string[] } | null;
+  stop: { hash: string; subject: string; files: string[]; empty?: true } | null;
   /** How many commits would apply cleanly: all of them, or those before the stop. */
   replayed: number;
   /** Why nothing was tried: too many commits, or a Git older than 2.40. */
@@ -130,6 +131,8 @@ export type ReplayForecastQuery =
       onto: string;
       commits: string[];
       mainline?: number;
+      /** Those of `commits` that fold into the one before them, where Git accepts an empty one. */
+      folded?: string[];
     };
 /** One hunk of the staged changes: where its lines are in HEAD's version and in the staged one. */
 export type AbsorbHunk = {
