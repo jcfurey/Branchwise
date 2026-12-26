@@ -25,8 +25,10 @@ const read = (args: string[], env: Record<string, string> = {}) =>
 const run = (action: RepositoryAction) => runRepositoryAction(git(), action);
 const head = () => read(["rev-parse", "HEAD"]);
 /** The message as Branchwise shows it: in UTF-8, whatever the commit is stored in. */
-const message = (revision = "HEAD") =>
-  read(["-c", "i18n.logOutputEncoding=UTF-8", "log", "-1", "--format=%B", revision]);
+const message = (revision = "HEAD") => {
+  const utf8 = ["-c", "i18n.logOutputEncoding=UTF-8"];
+  return read([...utf8, "log", "-1", "--no-show-signature", "--format=%B", revision]);
+};
 /** Every message in `range`, the newest commit's first. */
 const messages = (range: string) =>
   read(["log", "--format=%x00%B", range])

@@ -112,6 +112,9 @@ describe("constructing", () => {
 });
 
 describe("asking Git", () => {
+  /** Has Git print a commit in one known way, whatever the settings: a path to one is a submodule. */
+  const asLine = ["--no-patch", "--no-color", "--no-show-signature", "--format=commit %H"];
+
   test("passes the revision between --end-of-options and --, and only the ID for objects", async () => {
     const folder = freshFolder();
     const { provider, show } = setup(undefined, () => true);
@@ -124,7 +127,7 @@ describe("asking Git", () => {
       handMade("object", `commit=${id}&repo=${repo}&blob=1`, "a b/c.txt")
     );
     expect(show.mock.calls).toEqual([
-      [["--end-of-options", `${id}^:a b/c.txt`, "--"]],
+      [[...asLine, "--end-of-options", `${id}^:a b/c.txt`, "--"]],
       [["--end-of-options", id, "--"]]
     ]);
   });
@@ -134,6 +137,7 @@ describe("asking Git", () => {
     const { provider, show } = setup();
     await provider.provideTextDocumentContent(encodeDiffDocUri(folder, "--output=/tmp/x", id));
     expect(show).toHaveBeenCalledExactlyOnceWith([
+      ...asLine,
       "--end-of-options",
       `${id}:--output=/tmp/x`,
       "--"
@@ -179,7 +183,12 @@ describe("asking Git", () => {
     expect(
       await provider.provideTextDocumentContent(encodeDiffDocUri(freshFolder(), "f", long))
     ).toBe("text");
-    expect(show).toHaveBeenCalledExactlyOnceWith(["--end-of-options", `${long}:f`, "--"]);
+    expect(show).toHaveBeenCalledExactlyOnceWith([
+      ...asLine,
+      "--end-of-options",
+      `${long}:f`,
+      "--"
+    ]);
   });
 });
 

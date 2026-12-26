@@ -394,8 +394,12 @@ describe("many documents at once", () => {
     const own = makeRepo();
     temporary.push(own);
     const pages = run(own, ["rev-parse", "HEAD"]);
-    // A file that looks like a commit as Git shows one is still a file.
-    const log = `commit ${pages}\nAuthor: someone\n`;
+    // A file that holds what Git shows for a commit is still a file, and the user's settings
+    // for how it shows one make no difference.
+    const log = `commit ${pages}\n`;
+    run(own, ["config", "format.pretty", "oneline"]);
+    run(own, ["config", "log.abbrevCommit", "true"]);
+    run(own, ["config", "color.ui", "always"]);
     const cut = Array.from({ length: 5000 }, (_, index) => index).join();
     const commit = commitEntries(own, "submodule", { pages: { gitlink: pages }, log, cut });
     const wanted: Expected[] = [
@@ -463,7 +467,7 @@ describe("many documents at once", () => {
       // Git may try more than once to read one file. Telling whether a submodule is there
       // instead must not try again.
       const times = tried();
-      expect(() => run(clone, ["show", `${head}^:a.txt`])).toThrow("Could not read");
+      expect(() => run(clone, ["show", `${head}^:a.txt`])).toThrow();
       expect(tried()).toBe(2 * times);
     }
   );

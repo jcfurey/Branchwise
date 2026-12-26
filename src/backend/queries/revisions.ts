@@ -78,21 +78,32 @@ async function submodulesAt(git: SimpleGit, cwd: string, id: string, paths: stri
   return new Map(entries.map(({ path, commit }) => [path, commit]));
 }
 
-/** What `git show` prints for `revision`. */
+/**
+ * Prints a commit as one line of a known form, whatever the user's settings are. They say nothing
+ * about a file or a folder.
+ */
+const COMMIT_LINE = ["--no-patch", "--no-color", "--no-show-signature", "--format=commit %H"];
+
+/** What `git show` prints for `revision`. A path that leads to a commit is a submodule. */
 async function showRevision(git: SimpleGit, revision: Revision): Promise<Answer> {
   try {
     // `--end-of-options` keeps even a path that looks like an option inside the revision. The
     // final `--` stops Git from taking a revision it cannot resolve as a path to a file that
     // exists, and showing HEAD instead; on Windows `<id>:dir/../f` names the file `f`.
-    return await git.showBuffer(["--end-of-options", nameOf(revision), "--"]);
+    return await git.showBuffer([
+      ...(revision.path === null ? [] : COMMIT_LINE),
+      "--end-of-options",
+      nameOf(revision),
+      "--"
+    ]);
   } catch {
     return "missing";
   }
 }
 
-/** Whether `answer` starts as `git show` prints a commit. */
+/** Whether `answer` is a commit as `COMMIT_LINE` prints one, or a file of that text. */
 const showsCommit = (answer: Answer) =>
-  Buffer.isBuffer(answer) && /^commit [0-9a-f]{40}/.test(answer.toString("latin1", 0, 47));
+  Buffer.isBuffer(answer) && /^commit [0-9a-f]{40,64}\n$/.test(answer.toString("latin1", 0, 100));
 
 /**
  * The contents of every one of `wanted`, in their order, or null for one that does not exist or
@@ -126,7 +137,7 @@ export async function readRevisions(
     unanswered.map(async (revision) => answers.set(revision, await showRevision(git, revision)))
   );
   // Before Git 2.51 a submodule reads as missing, like a file that is not there. Read by itself,
-  // one whose commit this repository holds too reads as that commit, as a file of that text does.
+  // one whose commit this repository holds too reads as a line about it, which a file can hold.
   const shown = new Set(unanswered);
   const unclear = Map.groupBy(
     wanted.filter((revision) => {
