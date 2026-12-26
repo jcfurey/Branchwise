@@ -6,6 +6,7 @@ import { Checkbox } from "@/webview/components/ui/Checkbox";
 import { INPUT_CLASS } from "@/webview/components/ui/Input";
 import { Select } from "@/webview/components/ui/Select";
 import { openFormDialog } from "@/webview/lib/actions";
+import { composing } from "@/webview/lib/composing";
 import {
   deleteHistoryFilter,
   emptyFilter,
@@ -77,7 +78,7 @@ export function SearchBar() {
           onInput={(event) => update({ text: event.currentTarget.value })}
           onKeyDown={(event) => {
             // Down moves into the results the search already shows.
-            if (event.key === "ArrowDown" && historyActive.value) {
+            if (event.key === "ArrowDown" && historyActive.value && !composing(event)) {
               const row = document.querySelector<HTMLElement>("main tr[data-commit-hash]");
               if (row !== null) {
                 event.preventDefault();

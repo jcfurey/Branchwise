@@ -16,6 +16,7 @@ import { COMMIT_DETAILS_HEIGHT, TABLE_HEADER_HEIGHT } from "@/webview/constants"
 import { closeCommitDetails, openAllCommitChanges } from "@/webview/lib/actions";
 import { copyToClipboard } from "@/webview/lib/actions/clipboard";
 import { CommitMessage, repositoryTracker } from "@/webview/lib/commit-message";
+import { composing } from "@/webview/lib/composing";
 import { repositoryState } from "@/webview/lib/repository-actions";
 import { shownColumns } from "@/webview/lib/stores";
 import { getWebviewConfig, rowHeight } from "@/webview/lib/webview-config";
@@ -107,7 +108,7 @@ export function DetailsRow({ children }: { children: ComponentChildren }) {
       style={{ height: `${COMMIT_DETAILS_HEIGHT}px` }}
       onKeyDown={(event) => {
         // Escape belongs to the details, not to whatever listens further up, such as a dialog.
-        if (event.key === "Escape") {
+        if (event.key === "Escape" && !composing(event)) {
           event.preventDefault();
           event.stopPropagation();
           close();

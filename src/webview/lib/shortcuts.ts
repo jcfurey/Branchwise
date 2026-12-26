@@ -1,4 +1,5 @@
 import type { LocalizedStrings } from "@/old-extension/l10n/webviewL10n";
+import { composing } from "@/webview/lib/composing";
 import { pagePlatform } from "@/webview/lib/platform";
 import { contextMenu, dialog } from "@/webview/lib/stores";
 import { getWebviewConfig } from "@/webview/lib/webview-config";
@@ -176,7 +177,7 @@ export function singleKeysOn(): boolean {
  * dialog or a menu, or while an input method is composing a character.
  */
 function typing(event: KeyboardEvent) {
-  if (event.isComposing || event.keyCode === 229 || dialog.value || contextMenu.value) {
+  if (composing(event) || dialog.value || contextMenu.value) {
     return true;
   }
   const target = event.target;

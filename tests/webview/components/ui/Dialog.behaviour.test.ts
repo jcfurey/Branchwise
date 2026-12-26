@@ -211,6 +211,19 @@ describe("closing", () => {
     expect(dialog.value).toMatchObject({ kind: "error" });
   });
 
+  it("leaves an Escape that dismisses an input method's candidates", () => {
+    act(() => openFormDialog({ ...form, inputs: [{ kind: "text", label: "Message", value: "" }] }));
+    const [field] = textFields();
+    type(field!, "a long message ni hao");
+    for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+      expect(press(field!, "Escape", init).defaultPrevented).toBe(false);
+      expect(dialog.value).toMatchObject({ kind: "form" });
+    }
+    expect(field!.value).toBe("a long message ni hao");
+    press(field!, "Escape");
+    expect(dialog.value).toBeNull();
+  });
+
   it("adds one Escape listener per dialog and removes each of them", () => {
     const added = vi.spyOn(document, "addEventListener");
     const removed = vi.spyOn(document, "removeEventListener");

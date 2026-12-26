@@ -6,6 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import type { GitCommitDetails } from "@/backend/types";
 import type { CommitDetailsPosition } from "@/types";
 import { App } from "@/webview/App";
+import { fileListMode } from "@/webview/components/commit/CommitDetails";
 import { PANE_DEFAULT, PANE_MAX, PANE_MIN, paneSizes } from "@/webview/lib/details-pane";
 import { activeTab, pendingReveal, restoreScroll, showTab } from "@/webview/lib/navigation";
 import { graphScroller } from "@/webview/lib/page-scroll";
@@ -27,6 +28,7 @@ beforeEach(() => {
   stores.commitList.value = chain("c", "b", "a");
   stores.commitHead.value = "c";
   stores.commitDetails.value = null;
+  fileListMode.value = "changed";
   paneSizes.value = { bottom: PANE_DEFAULT, right: PANE_DEFAULT };
   // jsdom lays nothing out, so it cannot scroll.
   HTMLElement.prototype.scrollIntoView = vi.fn();
@@ -94,9 +96,9 @@ function open(hash: string) {
   });
 }
 
-function key(target: Element, name: string) {
+function key(target: Element, name: string, init: KeyboardEventInit = {}) {
   act(() => {
-    target.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true }));
+    target.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, ...init }));
   });
 }
 
@@ -260,6 +262,20 @@ describe("the docked pane", () => {
     expect(pane()).toBeNull();
     expect(stores.expandedCommit.value).toBeNull();
     expect(document.activeElement).toBe(row("b"));
+  });
+
+  it("stays open for an Escape that an input method uses in its file filter", () => {
+    showPage("bottom");
+    open("b");
+    act(() => {
+      fileListMode.value = "all";
+    });
+    const filter = pane()!.querySelector("input")!;
+    filter.focus();
+    key(filter, "Escape", { isComposing: true });
+    key(filter, "Escape", { keyCode: 229 });
+    expect(pane()).not.toBeNull();
+    expect(document.activeElement).toBe(filter);
   });
 
   it("closes on Escape from the splitter, and with its close button", () => {

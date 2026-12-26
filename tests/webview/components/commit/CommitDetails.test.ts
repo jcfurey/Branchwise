@@ -182,6 +182,25 @@ describe("the details frame", () => {
     }
   });
 
+  it("stays open for an Escape that an input method uses in its file filter", () => {
+    expandedCommit.value = "owner";
+    drawUnderOwner(h(DetailsRow, null, h("input", { id: "filter" })));
+    const filter = host.querySelector("#filter")!;
+    for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+      const escape = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+        ...init
+      });
+      act(() => {
+        filter.dispatchEvent(escape);
+      });
+      expect(escape.defaultPrevented).toBe(false);
+      expect(expandedCommit.value).toBe("owner");
+    }
+  });
+
   it("still closes when nothing comes before it", () => {
     expandedCommit.value = "gone";
     act(() => render(h("table", null, h("tbody", null, h(DetailsRow, null, "only"))), host));
