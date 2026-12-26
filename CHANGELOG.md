@@ -8,9 +8,82 @@ Branchwise's history up to 0.9.7, including how it replaced the code it inherite
 
 ## [Unreleased]
 
+### Changed
+
+- Refreshing is much faster. The history is read again only when a commit, branch or tag changed, saving a file no longer reads branches, stashes and conflict forecasts, and only the rows that changed are drawn again.
+- The graph, the details and most actions answer sooner. Each Git command that had nothing to report used to be held back for 50 milliseconds, and many reads start fewer Git processes.
+- The graph opens sooner for the first time in a window, above all in a workspace with many folders. The search for repositories starts Git only where there can be one.
+- Moving over rows, selecting, scrolling and resizing columns no longer make the whole table work again in long histories.
+- The details of a commit that moves many files open in about half the time. Commit details list 1,000 changed files and folders at a time, and **Statistics** and **Compare** 200 entries, with a button for the next ones.
+- **Open All Changes** opens large commits much faster and no longer holds up other extensions.
+- Splitting a commit and absorbing staged changes are much faster with many files or many later commits.
+- The conflict forecast is remembered in large repositories too, is worked out once instead of twice while the Branches pane is open, and stops early when it is no longer needed.
+- Branch focus, the preview on a branch label and **Find Equivalent Commit** answer much sooner in very long histories.
+- **Push All** skips a branch whose upstream is a shared branch with another name, such as one started with `git checkout -b feature origin/main`, instead of publishing its commits to `main`.
+- Hard Reset is refused while a merge is stopped, since Undo could not bring the merge back. Choose **Abort** in the status strip instead.
+- The image comparison also opens `.avif` and `.jpe` files.
+
 ### Fixed
 
 - The graph no longer stays blank or unstyled after it was closed while loading for the first time, which left an empty copy of its files in VS Code's cache.
+- Rebase, message edits, amending or squashing older commits, cherry-pick, revert, bisect and applying a stash stop before they overwrite or delete an ignored file, such as a `.env` that was once committed, and name it.
+- Hard Reset, checkout, pull, fast-forward and merge no longer overwrite files inside a submodule or another clone that stands in the way. With `submodule.recurse` set, Hard Reset stops rather than discard work in submodules.
+- Hard Reset also keeps edits to files marked assume-unchanged, and Undo brings them back. It no longer fails when a file was added with intent to add.
+- Undo of a mixed reset leaves sparse checkouts and files hidden from status as they were, instead of showing every file outside the checkout as deleted.
+- Undo of a hard reset works while a submodule has changes or was moved, and restores staged text exactly even when `apply.whitespace` is set.
+- An amend of an older commit that stopped on a conflict can be undone after **Continue** or **Abort**. Undo of an amend or absorb asks for its branch to be checked out first, so the folded-in changes are not lost.
+- When Undo cannot run because of local changes, it advises stashing rather than committing, which would have ruled the Undo out. A hard reset that Git refused no longer hides the Undo of the action before it.
+- **Undo Restore** works after the restored file was staged, and **Safety Net…** lists the lost commits of older actions even after a newer one lost hundreds.
+- **Continue** after a conflict keeps the whole message of the commit, including lines that start with `#`, and never adds Git's own notes to it, whatever `commit.cleanup`, `commit.verbose` and `core.commentChar` say.
+- An interactive rebase gives a combined commit exactly the message its box shows, including text typed before a commit became a Squash, and leaves out `squash! …` subjects as Git does. When setting a message fails, such as at signing, **Continue** tries again.
+- Skipping a reworded or combined commit during a rebase, or resolving it to nothing, no longer writes its message onto the commit before it.
+- **Edit Message…** on an older commit works for a commit that changes nothing and leaves the later commits' messages exactly as they were. When a commit hook refuses the message, the branch stays where it was.
+- A commit message, split or rebase plan is no longer lost when its action is refused. Open the same editor again to go on, as long as the branch has not changed.
+- Messages typed in Branchwise stay readable when `i18n.commitEncoding` names an encoding other than UTF-8.
+- **Arrange Fixup / Squash Commits** finds the commit of a fixup when its subject takes several lines, and of a fixup of a fixup. The fixup commits made by absorbing staged changes are signed when `commit.gpgSign` is set. Fixups and amends include a staged submodule that Git's settings leave out of diffs.
+- The forecast for a rebase, cherry-pick or revert also says when it would stop at a commit that has nothing left to change, such as one the branch already has. For a branch that merged its target before, or shares no history with it, the rebase forecast names the commit where Git really stops.
+- A branch whose merge would stop without leaving a file in conflict, as when a folder was split in two, gets its conflict mark. The forecasts also work in a repository whose path contains a colon, or a semicolon on Windows.
+- The conflict mark on a teammate's branch names the author of a commit made on github.com instead of GitHub.
+- **Find Equivalent Commit** and the **applied** marks no longer confuse changes that differ only in the letters of a file that is not UTF-8. They recognize commits that move a submodule whatever the submodule settings are, and commits without changes are no longer marked.
+- The **applied** marks and the rebase, cherry-pick and revert forecasts are updated after a fetch that fills in shallow history.
+- A file history that follows renames no longer repeats commits on its later pages, and reaches the commits from before a rename.
+- History searches and file histories show commit dates when `branchwise.dateType` says so, as the graph does, and open commit details follow a change of that setting at once.
+- With recent versions of Git, a search for a commit ID, branch or tag together with a path no longer shows commits that did not change that path. The Git settings `log.follow` and `log.showRoot` no longer change file histories, searches and statistics.
+- Typing `path:` during a line history searches the whole of the new file instead of the old line range.
+- Before a branch's first commit, choosing **HEAD** in the reflog shows an empty list, and **Show Line's Commit in Graph** says that the line is not committed yet. Both showed an error from Git.
+- With Git 2.39, the details of a signed commit say why its signature can't be checked instead of showing an internal error from Git.
+- When VS Code was started as Git's editor, as `code --wait` can be, Branchwise no longer uses that commit's index, repository, author and date for everything it does afterwards.
+- **Clean Up Merged Branches** and **Fast-forward Branches** leave alone a branch that a rebase or bisect stopped in another worktree returns to, and a branch that is a symbolic ref to another one.
+- **Fetch All**, **Pull All**, **Push All** and **Workspace Fetch & Update** handle the worktrees of one repository one after another, so that they no longer fail over a locked ref.
+- Untracked files no longer stop a pull, **Pull All** or the fast-forward of the checked-out branch, unless one is in the way of an incoming file.
+- In a shallow or single-branch clone, pushing a new branch with its upstream no longer reports a failure after the push succeeded, and checking out a remote branch no longer stops with the files already switched.
+- A tag's message keeps lines that start with `#`, and a lightweight tag can be made while `tag.gpgSign` is set.
+- Saving a stash says so when there was nothing to stash, instead of reporting success.
+- A branch that another worktree has checked out no longer offers **Check Out Branch** or **Delete Local Branch…**, which Git always refuses.
+- **Stop Git** is offered while a pull fetches and while a submodule is initialized or updated. **Git Activity** offers it for operations whose dialog was hidden and for **Fetch All** and **Push All**, so a server that never answers no longer keeps a repository locked. Cancelling a search, or closing the window, also stops the Git commands still running for it.
+- The graph refreshes when another worktree switches branches or commits, when a commit is made inside a submodule, and in repositories that keep their refs in a reftable. A file saved right after an action is no longer missing from the uncommitted changes.
+- A repository opened while an action was still running in it shows the result when the action ends.
+- A stopped cherry-pick or revert of a single commit is noticed in repositories that keep refs in a reftable, and one stopped on a branch without commits no longer keeps the repository state from loading.
+- A submodule is no longer shown as another worktree of itself that opens its folder inside `.git/modules`.
+- A tag that points to another tag leads to its commit in Go to, the Branches pane, the commit details and the history search. Go to also shows subjects stored in another encoding correctly.
+- Hiding a remote's default branch by pattern hides its commits too, even when the remote's `HEAD` points to it. The **Uncommitted changes** row counts a staged copy once.
+- Links to GitHub and GitLab work for remotes written with a `url.<base>.insteadOf` shorthand, and for those that use a host's SSH-only name, such as `ssh.github.com` or `altssh.gitlab.com`.
+- Images open as pictures from **All Files**, **Uncommitted changes**, **Compare** and the restore preview instead of showing an error, as do videos, sounds and PDF files. **Open Text Diff** shows an SVG's source again. An image kept in Git LFS shows when its file is on this computer; otherwise the comparison says that it has not been downloaded.
+- A changed submodule shows the commits it moved between instead of an empty diff. In **Open All Changes**, a binary file shows its size and Git object instead of unreadable text, and the tab keeps its files when VS Code restores it after a restart.
+- **All Files** no longer downloads every file of the commit, one at a time, in a partial clone.
+- The Graph column is as wide as its lanes need, up to 240 pixels, instead of cutting them off until you resized the columns. In a narrow window, a widened Graph column no longer squeezes the message to nothing or makes the page scroll sideways.
+- With docked details, the overview strip fits the graph again when the status strip, a banner, the search row or the size of the details changes.
+- Resizing a column keeps the widths of the columns left out for lack of room, and turning on the Changes column makes room for it at once.
+- Relative dates, such as "5 minutes ago", stay current while the graph is open.
+- The checked-out, hovered and selected commits are no longer paler than the others in Light+ and several other themes.
+- **Jump to HEAD** and **Show in Graph** go to the commit when they are used from another tab, and the graph keeps its scroll position when you switch repositories on another tab or before the commits have loaded.
+- Moving the graph to another window or reloading it shows the same repository again instead of the first one.
+- Commit details finish loading when the graph's tab is hidden and shown again meanwhile, and the **Statistics** tab finishes reading a long history while files keep changing.
+- Rows in the Workspace pane, Statistics and the review dialogs stay in place while they refresh, so a click no longer lands on the wrong one. **Next**, **Previous** and the buttons that wait for a refresh keep the keyboard focus.
+- A merge with many conflicts no longer pushes the graph off the screen. The conflicted files scroll in a box of their own.
+- Keys that confirm or dismiss an input method's suggestions, as when typing Chinese, no longer pick a branch, close a dialog or the commit details, or leave the search box.
+- Ctrl/Cmd+Shift+F and similar VS Code shortcuts no longer also open the graph's search and switch to the Graph tab.
+- Opening a link no longer reports a failure when VS Code's question about the site is answered after more than 30 seconds.
 
 ## [0.20.2] - 2026-12-14
 
