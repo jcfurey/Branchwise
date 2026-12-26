@@ -662,6 +662,29 @@ describe("structure", () => {
     expect(buttons()).toHaveLength(1 + 9 + 300);
     expect(showMore()).toBeUndefined();
   });
+
+  it("moves the focus to the first new entry when a key shows the last ones", () => {
+    show(Array.from({ length: 2500 }, (_, index) => changed(`file-${1000 + index}`)));
+    const press = (detail: number) => {
+      showMore()!.focus();
+      act(() => void showMore()!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail })));
+    };
+    // The button is still there after the second page, and keeps the focus.
+    press(0);
+    expect(document.activeElement).toBe(showMore());
+    press(0);
+    expect(showMore()).toBeUndefined();
+    expect(document.activeElement).toBe(entry("file-3000"));
+
+    // A pointer leaves the focus alone: nobody follows it there.
+    show(
+      Array.from({ length: 1500 }, (_, index) => changed(`file-${1000 + index}`)),
+      "other"
+    );
+    press(1);
+    expect(showMore()).toBeUndefined();
+    expect(document.activeElement).toBe(document.body);
+  });
 });
 
 describe("inside the commit table", () => {
