@@ -94,9 +94,11 @@ export {computeGraphLayout} from "./src/webview/graph/layout";`,
     follow: false
   };
   const timings = {};
-  async function measure(name, run) {
+  async function measure(name, run, prepare) {
     const samples = [];
     for (let index = 0; index < 3; index++) {
+      // eslint-disable-next-line no-await-in-loop
+      await prepare?.();
       const started = performance.now();
       // Deliberately measure sequential samples to avoid contention between cases.
       // eslint-disable-next-line no-await-in-loop
@@ -127,24 +129,33 @@ export {computeGraphLayout} from "./src/webview/graph/layout";`,
     dateType: "Author Date",
     showUncommittedChanges: false
   };
+  // Only a repository's last page is remembered, so after this one the next load reads the history.
+  const forgetPage = () => loadCommits(client, { ...graphInput, maxCommits: 1 });
   for (const count of [300, 1000, 3000]) {
-    await measure(`graphLoad${count}`, async () => {
+    const load = async () => {
       assert.equal(
         (await loadCommits(client, { ...graphInput, maxCommits: count })).commits.length,
         Math.min(count, topology.commits + 1)
       );
-    });
+    };
+    await measure(`graphLoad${count}`, load, forgetPage);
+    // The same page again, as after a saved file, which changes no commit.
+    await measure(`graphReload${count}`, load);
   }
-  await measure("hideOrigin3000", async () => {
-    const page = await loadCommits(client, {
-      ...graphInput,
-      maxCommits: 3000,
-      hiddenRemotes: ["origin"]
-    });
-    assert.equal(page.commits.length, Math.min(3000, topology.commits + 1 - 80));
-    assert.ok(page.commits.every((commit) => !commit.message.startsWith("origin lane")));
-    assert.ok(page.commits.some((commit) => commit.message.startsWith("upstream lane")));
-  });
+  await measure(
+    "hideOrigin3000",
+    async () => {
+      const page = await loadCommits(client, {
+        ...graphInput,
+        maxCommits: 3000,
+        hiddenRemotes: ["origin"]
+      });
+      assert.equal(page.commits.length, Math.min(3000, topology.commits + 1 - 80));
+      assert.ok(page.commits.every((commit) => !commit.message.startsWith("origin lane")));
+      assert.ok(page.commits.some((commit) => commit.message.startsWith("upstream lane")));
+    },
+    forgetPage
+  );
   const focusHashes = (await loadCommits(client, { ...graphInput, maxCommits: 3000 })).commits.map(
     (commit) => commit.hash
   );

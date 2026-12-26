@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createGit } from "@/backend/gitClient";
 import { loadCommits } from "@/backend/queries/loadCommits";
+import { loadWorkingTree } from "@/backend/queries/workingTree";
 
 import {
   commit,
@@ -13,7 +14,8 @@ import {
   repoA,
   repoB,
   repoI,
-  useTempDirs
+  useTempDirs,
+  watchStatus
 } from "@tests/backend/queries/loadCommits/fixtures";
 
 const tempDir = useTempDirs();
@@ -60,6 +62,35 @@ describe("uncommitted changes row", () => {
     expect(await count()).toBe(6);
   });
 
+  it("counts a staged copy once, as the expanded row lists it", async () => {
+    const { repo } = repoI(tempDir());
+    const text = Array.from({ length: 40 }, (_, line) => `line ${line}\n`).join("");
+    // Read as an entry of its own, this name would look like a status line.
+    fs.writeFileSync(path.join(repo, "my doc.txt"), text);
+    git(repo, ["add", "."]);
+    commit(repo, "add my doc.txt", 1_700_000_100);
+    git(repo, ["config", "diff.renames", "copies"]);
+    git(repo, ["config", "status.renames", "copies"]);
+    fs.writeFileSync(path.join(repo, "copy.txt"), text);
+    fs.writeFileSync(path.join(repo, "my doc.txt"), text + "edited\n");
+    git(repo, ["add", "."]);
+    expect(git(repo, ["status", "--porcelain"])).toContain("C  ");
+    const listed = await loadWorkingTree(createGit(repo, "git"));
+    expect(listed.map((file) => file.path).toSorted()).toEqual(["copy.txt", "my doc.txt"]);
+    const { uncommittedChanges } = await loadCommits(createGit(repo, "git"), defaults);
+    expect(uncommittedChanges).toBe(2);
+  });
+
+  it("counts a submodule that has changes of its own", async () => {
+    const { repo: source } = repoI(tempDir());
+    const { repo } = repoI(tempDir());
+    git(repo, ["-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "mod"]);
+    commit(repo, "add mod", 1_700_000_100);
+    fs.writeFileSync(path.join(repo, "mod", "f"), "changed inside");
+    const { uncommittedChanges } = await loadCommits(createGit(repo, "git"), defaults);
+    expect(uncommittedChanges).toBe(1);
+  });
+
   it("counts a conflicted file once", async () => {
     const { repo } = repoI(tempDir());
     git(repo, ["checkout", "-q", "-b", "other"]);
@@ -90,7 +121,7 @@ describe("uncommitted changes row", () => {
   it("skips the row, and status, when HEAD's commit is below the page", async () => {
     const { repo, M2, F1 } = repoB(tempDir());
     const client = createGit(repo, "git");
-    const status = vi.spyOn(client, "status");
+    const statusRuns = watchStatus(client);
     const result = await loadCommits(client, { ...defaults, maxCommits: 1 });
     expect(result).toEqual({
       commits: [expect.objectContaining({ hash: F1 })],
@@ -99,24 +130,24 @@ describe("uncommitted changes row", () => {
       hard: false,
       uncommittedChanges: 0
     });
-    expect(status).not.toHaveBeenCalled();
+    expect(statusRuns()).toBe(0);
   });
 
   it("skips the row, and status, when the branch filter leaves HEAD out", async () => {
     const { repo, I, M2, F1 } = repoB(tempDir());
     const client = createGit(repo, "git");
-    const status = vi.spyOn(client, "status");
+    const statusRuns = watchStatus(client);
     const result = await loadCommits(client, { ...defaults, branchName: "feature" });
     expect(result.commits.map((entry) => entry.hash)).toEqual([F1, I]);
     expect(result).toMatchObject({ head: M2, uncommittedChanges: 0 });
-    expect(status).not.toHaveBeenCalled();
+    expect(statusRuns()).toBe(0);
   });
 
   it("does not read the working tree when the row is turned off", async () => {
     const { repo, S } = repoA(tempDir());
     fs.writeFileSync(path.join(repo, "untracked"), "");
     const client = createGit(repo, "git");
-    vi.spyOn(client, "status").mockRejectedValue(new Error("index unreadable"));
+    watchStatus(client, new Error("index unreadable"));
     const result = await loadCommits(client, { ...defaults, showUncommittedChanges: false });
     expect(result.commits.map((entry) => entry.hash)[0]).toBe(S);
     expect(result.uncommittedChanges).toBe(0);
@@ -126,7 +157,7 @@ describe("uncommitted changes row", () => {
     const { repo, I } = repoI(tempDir());
     git(repo, ["checkout", "-q", "--orphan", "fresh"]);
     const client = createGit(repo, "git");
-    const status = vi.spyOn(client, "status");
+    const statusRuns = watchStatus(client);
     const result = await loadCommits(client, defaults);
     expect(result).toEqual({
       commits: [
@@ -137,7 +168,7 @@ describe("uncommitted changes row", () => {
       hard: false,
       uncommittedChanges: 0
     });
-    expect(status).not.toHaveBeenCalled();
+    expect(statusRuns()).toBe(0);
   });
 
   it.each([true, false])(
@@ -147,9 +178,9 @@ describe("uncommitted changes row", () => {
       git(repo, ["init", "-q", "-b", "main"]);
       fs.writeFileSync(path.join(repo, "untracked"), "");
       const client = createGit(repo, "git");
-      const status = vi.spyOn(client, "status");
+      const statusRuns = watchStatus(client);
       expect(await loadCommits(client, { ...defaults, showRemoteBranches })).toEqual(EMPTY);
-      expect(status).not.toHaveBeenCalled();
+      expect(statusRuns()).toBe(0);
     }
   );
 
@@ -172,7 +203,7 @@ describe("uncommitted changes row", () => {
     const { repo } = repoI(tempDir());
     const client = createGit(repo, "git");
     const failure = new Error("index unreadable");
-    vi.spyOn(client, "status").mockRejectedValue(failure);
+    watchStatus(client, failure);
     // The failure comes back while the read of signatures may still be running Git in the folder,
     // which Windows then cannot remove. Without the signature marks nothing else is running.
     await expect(loadCommits(client, { ...defaults, showSignatures: false })).rejects.toBe(failure);

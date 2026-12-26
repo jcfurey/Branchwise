@@ -74,8 +74,20 @@ function killTree(child: ChildProcess) {
   }
 }
 
-async function topLevel(git: SimpleGit) {
-  return (await git.raw(["rev-parse", "--show-toplevel"])).replace(/\n$/, "");
+const topLevels = new WeakMap<SimpleGit, Promise<string>>();
+
+/**
+ * The work tree's top level. A client is made for one request in one folder, so it asks Git once
+ * and remembers the answer; a failure, as from a cancelled request, is not remembered.
+ */
+function topLevel(git: SimpleGit): Promise<string> {
+  let answer = topLevels.get(git);
+  if (answer === undefined) {
+    answer = git.raw(["rev-parse", "--show-toplevel"]).then((output) => output.replace(/\n$/, ""));
+    topLevels.set(git, answer);
+    answer.catch(() => topLevels.delete(git));
+  }
+  return answer;
 }
 
 /**
@@ -109,10 +121,11 @@ export async function runGit(
  * `--upload-pack`, even inside a value attached to another option: text to search changes for
  * (`-S--template`), or the file of a line history (`-L1,5:docs/--template.md`). Commands that
  * carry a person's text that way are read here. Cancelling the client's signal stops the process.
+ * `input` goes to the command's standard input, such as revisions for `--stdin`.
  */
-export async function readGit(git: SimpleGit, args: string[]) {
+export async function readGit(git: SimpleGit, args: string[], input?: string) {
   const cwd = gitFolderOf(git) ?? (await readDirectory(git));
-  return runIn(cwd, git, args, gitProcessOf(git)?.gitPath ?? "git", gitEnvironment(), true);
+  return runIn(cwd, git, args, gitProcessOf(git)?.gitPath ?? "git", gitEnvironment(), true, input);
 }
 
 async function runIn(
@@ -121,13 +134,15 @@ async function runIn(
   args: string[],
   binary: string,
   env: NodeJS.ProcessEnv,
-  reads = false
+  reads = false,
+  input?: string
 ) {
   const signal = gitProcessOf(git)?.abort;
   signal?.throwIfAborted();
   const { child, done } = start(binary, args, cwd, env, {
     stoppable: signal !== undefined,
-    reads
+    reads,
+    ...(input === undefined ? {} : { input: Buffer.from(input) })
   });
   const { promise: stopped, reject } = Promise.withResolvers<never>();
   const stop = () => {
@@ -201,7 +216,7 @@ export async function readGitWithInput(
   git: SimpleGit,
   args: string[],
   input: string | Uint8Array,
-  options: { codes?: number[]; cwd?: string; writes?: boolean } = {}
+  options: { codes?: number[]; cwd?: string | undefined; writes?: boolean } = {}
 ) {
   const cwd = options.cwd ?? (await readDirectory(git));
   const settings = {

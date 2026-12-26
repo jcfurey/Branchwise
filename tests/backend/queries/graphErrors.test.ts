@@ -7,8 +7,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createGit } from "@/backend/gitClient";
 import { loadBranches } from "@/backend/queries/loadBranches";
 import { loadCommits } from "@/backend/queries/loadCommits";
+import { readGit } from "@/backend/utils/runGit";
 
 import { git, makeRepo } from "@tests/backend/helpers";
+import { watchStatus } from "@tests/backend/queries/loadCommits/fixtures";
+
+vi.mock(import("@/backend/utils/runGit"), { spy: true });
 
 let repo: string;
 beforeEach(() => {
@@ -49,7 +53,7 @@ it.each(["removed repository", "invalid Git executable"])(
   }
 );
 
-it.each(["show-ref", "log", "remote"])("propagates %s failures", async (command) => {
+it.each(["show-ref", "remote"])("propagates %s failures", async (command) => {
   const client = createGit(repo, "git");
   const original = client.raw.bind(client);
   const pending: PromiseLike<unknown>[] = [];
@@ -71,9 +75,16 @@ it.each(["show-ref", "log", "remote"])("propagates %s failures", async (command)
   }
 });
 
+it("propagates log failures", async () => {
+  vi.mocked(readGit).mockRejectedValueOnce(new Error("Git read denied"));
+  await expect(loadCommits(createGit(repo, "git"), input)).rejects.toThrow("Git read denied");
+  // The failure is not remembered.
+  expect((await loadCommits(createGit(repo, "git"), input)).commits).toHaveLength(1);
+});
+
 it("does not report a clean working tree when status fails", async () => {
   const client = createGit(repo, "git");
-  vi.spyOn(client, "status").mockRejectedValue(new Error("index unreadable"));
+  watchStatus(client, new Error("index unreadable"));
   // Signatures are read beside the status. Left running after it fails, that Git process can keep
   // the folder locked on a busy Windows runner for longer than the clean-up tries.
   await expect(loadCommits(client, { ...input, showSignatures: false })).rejects.toThrow(

@@ -3,7 +3,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { afterEach } from "vitest";
+import type { SimpleGit } from "simple-git";
+import { afterEach, vi } from "vitest";
 
 import { PARSED_OUTPUT_ARGS } from "@/backend/gitClient";
 import type { loadCommits } from "@/backend/queries/loadCommits";
@@ -107,6 +108,25 @@ export function repoC(source: string, dir: string) {
   git(dir, ["clone", "-q", source, "."]);
   identify(dir);
   return { repo: dir, L: commit(dir, "local", 1_700_000_300) };
+}
+
+/**
+ * Counts how often `client` runs `git status`, from the returned function. With `failure`, those
+ * runs fail with it and start no process.
+ */
+export function watchStatus(client: SimpleGit, failure?: Error) {
+  const raw = client.raw.bind(client);
+  let runs = 0;
+  vi.spyOn(client, "raw").mockImplementation((...args) => {
+    if (Array.isArray(args[0]) && args[0][0] === "status") {
+      runs++;
+      if (failure !== undefined) {
+        return Promise.reject(failure) as ReturnType<SimpleGit["raw"]>;
+      }
+    }
+    return raw(...args);
+  });
+  return () => runs;
 }
 
 /**

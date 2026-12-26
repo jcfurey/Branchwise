@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createGit } from "@/backend/gitClient";
 import { loadCommits } from "@/backend/queries/loadCommits";
+import { readGit } from "@/backend/utils/runGit";
 
 import {
   commit,
@@ -17,19 +18,18 @@ import {
   useTempDirs
 } from "@tests/backend/queries/loadCommits/fixtures";
 
+vi.mock(import("@/backend/utils/runGit"), { spy: true });
+
 const tempDir = useTempDirs();
 
 const RESULT_KEYS = ["commits", "hard", "head", "moreCommitsAvailable", "uncommittedChanges"];
 
 /** The graph, and the `--max-count` its log asked Git for. */
 async function page(repo: string, input: GraphInput) {
-  const client = createGit(repo, "git");
-  const raw = vi.spyOn(client, "raw");
-  const result = await loadCommits(client, input);
-  const log = raw.mock.calls
-    .map(([args]) => args as unknown as string[])
-    .find((args) => args[0] === "log");
-  return { result, maxCount: log?.find((arg) => arg.startsWith("--max-count=")) };
+  const log = vi.mocked(readGit).mockClear();
+  const result = await loadCommits(createGit(repo, "git"), input);
+  const args = log.mock.calls[0]?.[1];
+  return { result, maxCount: args?.find((arg) => arg.startsWith("--max-count=")) };
 }
 
 describe("graph order and page", () => {

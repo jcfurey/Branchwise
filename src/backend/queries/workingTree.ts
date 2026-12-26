@@ -2,12 +2,15 @@ import type { SimpleGit } from "simple-git";
 
 import type { WorkingTreeFile } from "@/backend/types";
 
-/** Porcelain's NUL format keeps renamed paths, whitespace and Unicode intact. */
-export async function loadWorkingTree(git: SimpleGit): Promise<WorkingTreeFile[]> {
+/**
+ * Each changed path of the work tree with its two status letters, and the path it was renamed or
+ * copied from. Porcelain's NUL format keeps renamed paths, whitespace and Unicode intact.
+ */
+export async function changedEntries(git: SimpleGit) {
   const fields = (await git.raw(["status", "--porcelain=v1", "-z", "--untracked-files=all"])).split(
     "\0"
   );
-  const files: WorkingTreeFile[] = [];
+  const entries: { status: string; path: string; oldPath: string }[] = [];
   for (let index = 0; index < fields.length; index++) {
     const record = fields[index]!;
     if (!record) {
@@ -15,7 +18,14 @@ export async function loadWorkingTree(git: SimpleGit): Promise<WorkingTreeFile[]
     }
     const status = record.slice(0, 2);
     const path = record.slice(3);
-    const oldPath = /[RC]/.test(status) ? fields[++index]! : path;
+    entries.push({ status, path, oldPath: /[RC]/.test(status) ? fields[++index]! : path });
+  }
+  return entries;
+}
+
+export async function loadWorkingTree(git: SimpleGit): Promise<WorkingTreeFile[]> {
+  const files: WorkingTreeFile[] = [];
+  for (const { status, path, oldPath } of await changedEntries(git)) {
     if (["DD", "AU", "UD", "UA", "DU", "AA", "UU"].includes(status)) {
       files.push({ path, oldPath, status, group: "conflicts" });
     } else if (status === "??") {

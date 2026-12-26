@@ -102,24 +102,35 @@ async function folderOf(git: SimpleGit) {
   return gitFolderOf(git) ?? (await readDirectory(git));
 }
 
-async function readCommits(git: SimpleGit, folder: string, hashes: string[]) {
+async function readCommits(
+  git: SimpleGit,
+  folder: string,
+  hashes: string[],
+  options: string[] = []
+) {
   const input = hashes.join("\n") + "\n";
   return parseBatch(
-    await readBytesWithInput(git, ["cat-file", "--batch", "--buffer"], input, folder)
+    await readBytesWithInput(git, [...options, "cat-file", "--batch", "--buffer"], input, folder)
   );
 }
 
 /**
  * Which of `hashes` carry a signature. This only reads the commit objects, in one Git process
  * for the whole page, and starts no signing program, so the graph can afford it on every load;
- * whether a signature is valid is left to `verifySignature`.
+ * whether a signature is valid is left to `verifySignature`. `options` go before the command,
+ * such as `--no-replace-objects`.
  */
-export async function signedCommits(git: SimpleGit, hashes: string[]): Promise<Set<string>> {
+export async function signedCommits(
+  git: SimpleGit,
+  hashes: string[],
+  options: string[] = []
+): Promise<Set<string>> {
   const signed = new Set<string>();
   if (hashes.length === 0) {
     return signed;
   }
-  for (const [id, { type, content }] of await readCommits(git, await folderOf(git), hashes)) {
+  const objects = await readCommits(git, await folderOf(git), hashes, options);
+  for (const [id, { type, content }] of objects) {
     if (type === "commit" && signatureFormat(commitHeader(content)) !== null) {
       signed.add(id);
     }

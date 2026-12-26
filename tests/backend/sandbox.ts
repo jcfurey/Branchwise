@@ -10,6 +10,14 @@ import { makeRepo } from "@tests/backend/helpers";
 /** Shell-script executables stand in for Git in some tests; Windows cannot run them. */
 export const onWindows = process.platform === "win32";
 
+/** Whether the Git on `PATH` can keep refs in a reftable, as it can from 2.45 on. */
+export const knowsReftable = (() => {
+  const [major = 0, minor = 0] = execFileSync("git", ["--version"], { encoding: "utf8" })
+    .match(/\d+/g)!
+    .map(Number);
+  return major > 2 || (major === 2 && minor >= 45);
+})();
+
 /** Git's output in `cwd` without its final newline. Throws when Git fails. */
 export function run(cwd: string, ...args: string[]) {
   return execFileSync("git", args, { cwd, stdio: "pipe", encoding: "utf8" }).replace(/\n$/, "");
