@@ -104,7 +104,14 @@ describe("repositoryTracker", () => {
     ["gitlab:team/repo", "https://gitlab.example/team/repo", "https://gitlab.example/team/repo"],
     // A mirror that Git downloads from in place of the known host.
     ["https://github.com/o/r", "https://mirror.example/github/o/r", "https://github.com/o/r"],
-    ["https://github.com/o/r", undefined, "https://github.com/o/r"]
+    ["https://github.com/o/r", undefined, "https://github.com/o/r"],
+    // Git uses SSH in place of a web address, which alone says how to reach the pages.
+    [
+      "http://gitlab.example:8080/team/repo.git",
+      "ssh://git@gitlab.example:2222/team/repo.git",
+      "http://gitlab.example:8080/team/repo"
+    ],
+    ["https://github.com/o/r", "https://gitlab.example/mirrors/r", "https://github.com/o/r"]
   ])("follows %s, which Git resolves to %s, to %s", (written, resolvedUrl, base) => {
     const origin = { ...remote("origin", written), ...(resolvedUrl && { resolvedUrl }) };
     expect(repositoryTracker(state({ remotes: [origin] }))?.base).toBe(base);

@@ -80,12 +80,15 @@ export function upstreamRemote(state: RepositoryState, upstream: string): Remote
 }
 
 /**
- * The tracker of `remote`'s first fetch address, or `null` when its host is not known. What Git
- * makes of the address counts first, since a shorthand such as `gitlab:team/repo` can stand for
- * any server. The address as written counts when Git goes through a mirror of the known host.
+ * The tracker of `remote`'s first fetch address, or `null` when its host is not known. An address
+ * written for the web counts first: Git may use SSH or a mirror instead, and neither tells the
+ * protocol and port of the pages. Otherwise what Git makes of the address does, since a shorthand
+ * such as `gitlab:team/repo` can stand for any server.
  */
 export function remoteTracker(remote: RemoteDetails): IssueTracker | null {
-  for (const url of [remote.resolvedUrl, remote.fetchUrls[0]]) {
+  const written = remote.fetchUrls[0];
+  const urls = [remote.resolvedUrl, written];
+  for (const url of /^https?:/i.test(written ?? "") ? urls.toReversed() : urls) {
     const tracker = url === undefined ? null : issueTracker(url);
     if (tracker !== null) {
       return tracker;
