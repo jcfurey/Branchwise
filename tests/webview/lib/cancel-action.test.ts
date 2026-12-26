@@ -157,6 +157,23 @@ describe("Git Activity", () => {
     act(() => render(null, container));
     container.remove();
   });
+  const syncElsewhere = (operation: "pull" | "push") =>
+    backgroundAction("/elsewhere", {
+      kind: "sync",
+      operation,
+      plan: {
+        branch: "main",
+        remote: "origin",
+        remoteBranch: "main",
+        local: "a".repeat(40),
+        remoteHead: "b".repeat(40),
+        ahead: 1,
+        behind: 0,
+        canFastForward: false
+      },
+      setUpstream: false,
+      force: false
+    });
   const stopButtons = () =>
     [...container.querySelectorAll("button")].filter(
       (button) => button.textContent === "cancelOperation"
@@ -176,7 +193,8 @@ describe("Git Activity", () => {
     [
       "a fetch without a dialog, as in Fetch All",
       () => void backgroundAction("/elsewhere", { kind: "fetch", remote: null })
-    ]
+    ],
+    ["a push without a dialog, as in Push All", () => void syncElsewhere("push")]
   ])("stops %s while it runs", (_, start) => {
     act(start);
     const sent = vscodeApi.postMessage.mock.lastCall![0];
@@ -204,6 +222,15 @@ describe("Git Activity", () => {
   it("does not offer to stop a local action", () => {
     act(() => {
       remote.sendRemoteAction({ command: "deleteTag", tagName: "v1", requestId: "tag" }, "/repo");
+      openActivity();
+    });
+    expect(container.textContent).toContain("activityRunning");
+    expect(stopButtons()).toHaveLength(0);
+  });
+
+  it("does not offer to stop the fast-forwards of Pull All, which fetch nothing", () => {
+    act(() => {
+      void syncElsewhere("pull");
       openActivity();
     });
     expect(container.textContent).toContain("activityRunning");
