@@ -37,6 +37,24 @@ function anotherRepo() {
   dirs.push(dir);
   return dir;
 }
+/**
+ * Check out `branch` in a worktree of its own and stop there partway through `operation` on its
+ * last two commits, which leaves that worktree on a detached HEAD until it returns to the branch.
+ */
+function stopElsewhere(branch: string, operation: "bisect" | "rebase") {
+  const worktree = path.join(anotherRepo(), "worktree");
+  read(["worktree", "add", "-q", worktree, branch]);
+  if (operation === "bisect") {
+    read(["bisect", "start", "HEAD", "HEAD~2"], worktree);
+  } else {
+    // The command run after the first commit fails, and the rebase stops there.
+    expect(() =>
+      read(["rebase", "--update-refs", "--exec", "false", "HEAD~2"], worktree)
+    ).toThrow();
+  }
+  expect(read(["worktree", "list", "--porcelain"])).not.toContain(`refs/heads/${branch}`);
+  return worktree;
+}
 beforeEach(() => {
   repo = makeRepo();
   dirs = [repo];
@@ -205,6 +223,47 @@ describe("merged branch cleanup", () => {
     read(["branch", "-f", "merged", "unmerged"]);
     await expect(run({ kind: "cleanup", plan: stale })).rejects.toThrow("changed");
   });
+
+  it("leaves a symbolic branch, whose deletion would delete the branch it points to", async () => {
+    read(["checkout", "-q", "-b", "develop"]);
+    read(["branch", "merged"]);
+    read(["symbolic-ref", "refs/heads/dev", "refs/heads/develop"]);
+    const plan = await loadCleanupPlan(git());
+    expect(plan.branches.map((item) => item.name)).toEqual(["merged"]);
+    const alias = { name: "dev", hash: plan.base };
+    await expect(
+      run({ kind: "cleanup", plan: { base: plan.base, branches: [alias] } })
+    ).rejects.toThrow("changed");
+    await run({ kind: "cleanup", plan });
+    expect(read(["for-each-ref", "--format=%(refname) %(symref)", "refs/heads/"])).toBe(
+      "refs/heads/dev refs/heads/develop\nrefs/heads/develop \nrefs/heads/main"
+    );
+    expect(read(["status", "--porcelain"])).toBe("");
+  });
+
+  it.each(["bisect", "rebase"] as const)(
+    "leaves a branch that a %s in another worktree returns to",
+    async (operation) => {
+      read(["branch", "merged"]);
+      commit("one");
+      read(["branch", "middle"]);
+      commit("two");
+      read(["branch", "release"]);
+      const worktree = stopElsewhere("release", operation);
+      const plan = await loadCleanupPlan(git());
+      // A rebase that moves the branches it passes over holds those as well.
+      expect(plan.branches.map((item) => item.name)).toEqual(
+        operation === "rebase" ? ["merged"] : ["merged", "middle"]
+      );
+      const held = { name: "release", hash: plan.base };
+      await expect(
+        run({ kind: "cleanup", plan: { base: plan.base, branches: [held] } })
+      ).rejects.toThrow("changed");
+      await run({ kind: "cleanup", plan });
+      read(operation === "bisect" ? ["bisect", "reset"] : ["rebase", "--abort"], worktree);
+      expect(read(["branch", "--show-current"], worktree)).toBe("release");
+    }
+  );
 });
 
 describe("fast-forwarding branches", () => {
@@ -277,6 +336,47 @@ describe("fast-forwarding branches", () => {
       { name: "main", upstream: "origin/main", reason: "uncommitted" }
     ]);
   });
+
+  it("does not list a symbolic branch, which would move the branch it points to", async () => {
+    fs.writeFileSync(path.join(repo, "added"), "theirs");
+    read(["add", "added"]);
+    const ahead = commit("upstream");
+    read(["reset", "-q", "--hard", "HEAD~1"]);
+    read(["symbolic-ref", "refs/heads/alias", "refs/heads/main"]);
+    track("main", ahead);
+    track("alias", ahead);
+    const plan = await loadFastForwardPlan(git());
+    expect(plan.branches.map((branch) => branch.name)).toEqual(["main"]);
+    expect(plan.skipped).toEqual([]);
+    await expect(
+      run({
+        kind: "fastForward",
+        branches: [{ ...plan.branches[0]!, name: "alias", current: false }]
+      })
+    ).rejects.toThrow("changed");
+    expect(read(["status", "--porcelain"])).toBe("");
+  });
+
+  it.each(["bisect", "rebase"] as const)(
+    "leaves a branch that a %s in another worktree returns to",
+    async (operation) => {
+      commit("one");
+      const base = commit("two");
+      read(["branch", "feature"]);
+      track("feature", fetched(base, "upstream"));
+      const worktree = stopElsewhere("feature", operation);
+      const plan = await loadFastForwardPlan(git());
+      expect(plan.branches).toEqual([]);
+      expect(plan.skipped).toEqual([
+        { name: "feature", upstream: "origin/feature", reason: "worktree" }
+      ]);
+      if (operation === "rebase") {
+        expect(() => read(["rebase", "--continue"], worktree)).toThrow();
+        read(["rebase", "--continue"], worktree);
+        expect(read(["branch", "--show-current"], worktree)).toBe("feature");
+      }
+    }
+  );
 
   it("refuses a reviewed plan once a branch or its upstream has moved, moving nothing", async () => {
     const base = hash("HEAD");

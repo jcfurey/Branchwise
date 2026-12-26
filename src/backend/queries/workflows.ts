@@ -7,6 +7,7 @@ import { gitClientFactory } from "@/backend/gitClient";
 import { compareCommits, loadComparison, loadHistory } from "@/backend/queries/history";
 import { loadOperationKind, loadWorktrees } from "@/backend/queries/repository";
 import { submoduleLinks } from "@/backend/queries/workspace";
+import { loadHeldBranches } from "@/backend/queries/worktrees";
 import type {
   BulkSkipReason,
   BulkSyncPlan,
@@ -289,17 +290,24 @@ export async function loadBulkSyncPlan(
 
 export async function loadCleanupPlan(git: SimpleGit): Promise<CleanupPlan> {
   const base = await resolveCommit(git, "HEAD");
-  const [worktrees, refs, defaults] = await Promise.all([
+  const [worktrees, held, refs, defaults] = await Promise.all([
     loadWorktrees(git),
+    loadHeldBranches(git),
     git.raw([
       "for-each-ref",
       "--merged=" + base,
-      "--format=%(refname:lstrip=2)%00%(objectname)",
+      "--format=%(refname:lstrip=2)%00%(objectname)%00%(symref)",
       "refs/heads/"
     ]),
     git.raw(["for-each-ref", "--format=%(symref)", "refs/remotes/"])
   ]);
-  const protectedBranches = new Set(["main", "master", ...worktrees.map((item) => item.branch)]);
+  const protectedBranches = new Set([
+    "main",
+    "master",
+    ...worktrees.map((item) => item.branch),
+    ...held.here,
+    ...held.elsewhere
+  ]);
   const remotes = await git.getRemotes();
   for (const ref of defaults.trim().split("\n")) {
     const remote = remotes
@@ -317,8 +325,9 @@ export async function loadCleanupPlan(git: SimpleGit): Promise<CleanupPlan> {
       .split("\n")
       .filter(Boolean)
       .flatMap((line) => {
-        const [name = "", hash = ""] = line.split("\0");
-        return protectedBranches.has(name) ? [] : [{ name, hash }];
+        const [name = "", hash = "", target = ""] = line.split("\0");
+        // Deleting a symbolic ref with `git update-ref` deletes the branch it points to.
+        return protectedBranches.has(name) || target !== "" ? [] : [{ name, hash }];
       })
   };
 }
@@ -330,10 +339,10 @@ export async function loadCleanupPlan(git: SimpleGit): Promise<CleanupPlan> {
  * branch, and the branch checked out here moves only with a clean work tree.
  */
 export async function loadFastForwardPlan(git: SimpleGit): Promise<FastForwardPlan> {
-  const [branches, refs, worktrees, status] = await Promise.all([
+  const [branches, refs, worktrees, held, status] = await Promise.all([
     git.raw([
       "for-each-ref",
-      "--format=%(refname:lstrip=2)%00%(objectname)%00%(upstream)%00%(upstream:short)%00%(upstream:track)",
+      "--format=%(refname:lstrip=2)%00%(objectname)%00%(upstream)%00%(upstream:short)%00%(upstream:track)%00%(symref)",
       "refs/heads/"
     ]),
     git.raw([
@@ -343,6 +352,7 @@ export async function loadFastForwardPlan(git: SimpleGit): Promise<FastForwardPl
       "refs/remotes/"
     ]),
     loadWorktrees(git),
+    loadHeldBranches(git),
     git.status()
   ]);
   const hashOf = new Map(
@@ -353,16 +363,18 @@ export async function loadFastForwardPlan(git: SimpleGit): Promise<FastForwardPl
   );
   const here = status.detached ? "" : (status.current ?? "");
   const elsewhere = new Set(
-    worktrees
-      .map((worktree) => worktree.branch)
-      .filter((branch) => branch !== "" && branch !== here)
+    [...worktrees.map((worktree) => worktree.branch), ...held.elsewhere].filter(
+      (branch) => branch !== "" && branch !== here
+    )
   );
   const plan: FastForwardPlan = { branches: [], skipped: [] };
   for (const line of branches.split("\n").filter(Boolean)) {
-    const [name = "", from = "", upstreamRef = "", upstream = "", track = ""] = line.split("\0");
+    const [name = "", from = "", upstreamRef = "", upstream = "", track = "", target = ""] =
+      line.split("\0");
     const to = hashOf.get(upstreamRef);
     const behind = Number(track.match(/behind (\d+)/)?.[1] ?? 0);
-    if (to === undefined || behind === 0) {
+    // Moving a symbolic ref with `git update-ref` moves the branch it points to, checked out or not.
+    if (to === undefined || behind === 0 || target !== "") {
       continue;
     }
     if (/ahead \d+/.test(track)) {

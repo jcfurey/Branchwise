@@ -36,7 +36,7 @@ const LOST_LIMIT = 500;
  * The repository's common Git directory, shared by all its worktrees like the refs are. A linked
  * worktree's own Git directory names it in its `commondir` file.
  */
-async function commonDirectory(directory: string) {
+export async function commonDirectory(directory: string) {
   const common = await readOptional(path.join(directory, "commondir"));
   return common === null ? directory : path.resolve(directory, common.trim());
 }
