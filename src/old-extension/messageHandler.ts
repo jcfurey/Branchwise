@@ -683,7 +683,9 @@ export function registerMessageHandlers(
         binary: config.gitPath(),
         signal: controller.signal,
         status: workspaceStatus,
-        selected: repo
+        selected: repo,
+        // The rows of a history show the same date as the graph's.
+        ...(query.kind === "history" ? { dateType: config.dateType() } : {})
       });
     } catch (error) {
       data = null;

@@ -5,10 +5,13 @@ import path from "node:path";
 import * as l10n from "@vscode/l10n";
 import type { SimpleGit } from "simple-git";
 
-import type { HistoryEntry, HistoryPage } from "@/backend/types";
+import type { DateType, HistoryEntry, HistoryPage } from "@/backend/types";
 
 export const HISTORY_PAGE_SIZE = 100;
-export const HISTORY_FORMAT = "NGG-HISTORY%x00%H%x00%P%x00%an%x00%ae%x00%at%x00%s";
+
+/** The fields `parseHistory` reads, with the author or the committer date as each commit's date. */
+export const historyFormat = (dateType: DateType = "Author Date") =>
+  `NGG-HISTORY%x00%H%x00%P%x00%an%x00%ae%x00${dateType === "Commit Date" ? "%ct" : "%at"}%x00%s`;
 
 export function pageOffset(offset: number) {
   if (!Number.isSafeInteger(offset) || offset < 0) {

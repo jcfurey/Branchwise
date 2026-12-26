@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { gitClientFactory } from "@/backend/gitClient";
 import { commitDetails } from "@/backend/queries/commitDetails";
+import { historyQuery } from "@/backend/queries/history";
 import { loadBranches } from "@/backend/queries/loadBranches";
 import { loadCommits } from "@/backend/queries/loadCommits";
 import { loadRemotes } from "@/backend/queries/loadRemotes";
@@ -31,6 +32,10 @@ vi.mock("@/backend/queries/loadCommits", () => ({ loadCommits: vi.fn() }));
 vi.mock("@/backend/queries/loadBranches", () => ({ loadBranches: vi.fn() }));
 vi.mock("@/backend/queries/commitDetails", () => ({ commitDetails: vi.fn() }));
 vi.mock("@/backend/queries/loadRemotes", () => ({ loadRemotes: vi.fn() }));
+vi.mock("@/backend/queries/history", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/backend/queries/history")>()),
+  historyQuery: vi.fn()
+}));
 vi.mock("@/extension/watchers/git-repo.watcher", () => ({
   selectWatchedRepo: vi.fn(),
   muteGitRepoWatcher: vi.fn(),
@@ -41,6 +46,15 @@ vi.mock("@/extension/util/logger", () => ({
 }));
 
 const HASH = "0123456789abcdef0123456789abcdef01234567";
+const NO_FILTER = {
+  text: "",
+  author: "",
+  since: "",
+  until: "",
+  path: "",
+  revision: "",
+  follow: false
+};
 
 type Commits = Omit<QueryResult<"loadCommits">, "repo" | "branchName">;
 const noCommits: Commits = {
@@ -158,6 +172,17 @@ describe("graph reads", () => {
       dateType: "Commit Date"
     });
     expect(gitClientFactory).toHaveBeenCalledWith("/r", "/opt/git", expect.any(AbortSignal));
+  });
+
+  it("show the same date in a file's history as in the graph", async () => {
+    vi.mocked(historyQuery).mockResolvedValue({
+      kind: "history",
+      page: { entries: [], more: false }
+    });
+    const page = legacyPage({ config: settings });
+    const query = { kind: "history" as const, offset: 0, filter: NO_FILTER };
+    await page.send({ command: "repositoryQuery", repo: "/r", requestId: "h", query });
+    expect(historyQuery).toHaveBeenCalledWith(expect.anything(), query, "Commit Date");
   });
 
   it("stop every kind of read when another repository is read", async () => {

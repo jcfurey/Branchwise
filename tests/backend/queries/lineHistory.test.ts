@@ -97,6 +97,17 @@ describe("the commit that last changed a line", () => {
     expect(await lineOrigin(client(), "new.txt", 1)).toEqual({ kind: "uncommitted" });
   });
 
+  it("is none for a staged file while the branch has no commit", async () => {
+    git(["checkout", "-q", "--orphan", "fresh"], repo());
+    const contents = Buffer.from("x\nunsaved\n");
+    expect(await lineOrigin(client(), "f", 1)).toEqual({ kind: "uncommitted" });
+    expect(await lineOrigin(client(), "f", 2, { contents })).toEqual({ kind: "uncommitted" });
+  });
+
+  it("fails with Git's reason for a line the file does not have", async () => {
+    await expect(lineOrigin(client(), "f", 9)).rejects.toThrow(/\bf\b.*\b1\b/);
+  });
+
   it("tells an untracked file apart from an uncommitted line", async () => {
     fs.writeFileSync(path.join(repo(), "loose.txt"), "loose\n");
     expect(await lineOrigin(client(), "loose.txt", 1)).toEqual({ kind: "untracked" });

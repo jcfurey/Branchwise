@@ -11,6 +11,7 @@ import { loadStatistics } from "@/backend/queries/statistics";
 import type {
   BatchPlan,
   Comparison,
+  DateType,
   FileRestorePlan,
   HistoryFilter,
   HistoryPage,
@@ -22,8 +23,8 @@ import type {
 import {
   differsFromIndex,
   fileSnapshot,
-  HISTORY_FORMAT,
   HISTORY_PAGE_SIZE,
+  historyFormat,
   historyPage,
   literalPath,
   pageOffset,
@@ -35,10 +36,10 @@ import { remoteVisibility, type RemoteVisibility } from "@/backend/utils/remoteV
 import { readGit, readGitWithInput } from "@/backend/utils/runGit";
 import { resolveCommit } from "@/backend/utils/validation";
 
-const logArgs = (offset: number, count = HISTORY_PAGE_SIZE + 1) => [
+const logArgs = (offset: number, count = HISTORY_PAGE_SIZE + 1, dateType?: DateType) => [
   "log",
   "-z",
-  "--format=" + HISTORY_FORMAT,
+  "--format=" + historyFormat(dateType),
   "--date-order",
   "--max-count=" + count,
   "--skip=" + pageOffset(offset)
@@ -106,34 +107,70 @@ function nameMatcher(pattern: string, regex: boolean): (name: string) => boolean
   return (name) => expression.test(name);
 }
 
+/**
+ * Those of `commits` that changed `path`, as Git's history of a path counts them: a merge only
+ * when it differs there from every parent. Asked to show named commits without walking on, not
+ * every version of Git leaves out the ones that did not change the path.
+ */
+async function changingPath(git: SimpleGit, commits: string[], path: string) {
+  // Git names a commit once for each parent it differs from there, and a commit without
+  // parents once if it has the path.
+  const output = await readGitWithInput(
+    git,
+    [
+      "diff-tree",
+      "--stdin",
+      "--root",
+      "-m",
+      "-r",
+      "--no-patch",
+      "--ignore-submodules=none",
+      "--format=%H %P",
+      "--",
+      literalPath(path)
+    ],
+    commits.join("\n") + "\n"
+  );
+  const parentsLeft = new Map<string, number>();
+  for (const line of output.split("\n").filter(Boolean)) {
+    const [hash = "", ...parents] = line.trim().split(" ");
+    parentsLeft.set(hash, (parentsLeft.get(hash) ?? Math.max(parents.length, 1)) - 1);
+  }
+  return commits.filter((hash) => parentsLeft.get(hash) === 0);
+}
+
 export async function loadHistory(
   git: SimpleGit,
   filter: HistoryFilter,
   offset: number,
-  visibility: RemoteVisibility = {}
+  visibility: RemoteVisibility = {},
+  dateType?: DateType
 ): Promise<HistoryPage> {
   // Git applies `--skip` while it walks the commits, before `-S` or `-G` drops those whose
-  // changes do not match, so it would skip commits rather than matches. A search of changes
-  // reads the matches before this page and leaves them out instead: each page still stops at
-  // its last match, and the client's abort signal stops Git whenever the search is replaced.
+  // changes do not match, and before `--follow` drops those that did not change the file, so it
+  // would skip commits rather than matches, and could skip the one that renamed the file. Such
+  // a search reads the matches before this page and leaves them out instead: each page still
+  // stops at its last match, and the client's abort signal stops Git whenever the search is
+  // replaced.
   const changes = filter.changes ?? "";
   // A line history is bounded, so it is read whole and paged the same way. The format closes
   // each record with a NUL, so that only the records need reading if Git adds the patches.
   const lines = lineSpan(filter);
-  const skip = changes || lines ? pageOffset(offset) : 0;
+  const follows = Boolean(filter.path && filter.follow) && !lines;
+  const skip = changes || lines || follows ? pageOffset(offset) : 0;
   const args = lines
     ? [
         "log",
         "-z",
-        "--format=" + HISTORY_FORMAT + "%x00",
+        "--format=" + historyFormat(dateType) + "%x00",
         "--date-order",
         "--max-count=" + LINE_HISTORY_LIMIT,
         "--no-patch",
         lineLogOption(lines, filter.path)
       ]
-    : changes
-      ? logArgs(0, skip + HISTORY_PAGE_SIZE + 1)
-      : logArgs(offset);
+    : changes || follows
+      ? logArgs(0, skip + HISTORY_PAGE_SIZE + 1, dateType)
+      : logArgs(offset, undefined, dateType);
   for (const [name, value] of [
     ["since", filter.since],
     ["until", filter.until]
@@ -176,7 +213,7 @@ export async function loadHistory(
     // Attached to its option, the text cannot be read as an option, even when it starts with `-`.
     args.push((regex ? "-G" : "-S") + changes);
   }
-  if (filter.path && filter.follow && !lines) {
+  if (follows) {
     args.push("--follow", "--name-status", "--diff-merges=first-parent");
   }
 
@@ -192,7 +229,8 @@ export async function loadHistory(
       .slice(0, REF_SUGGESTIONS)
       .map((tip) => tip.ref);
   }
-  let commits: string[] | undefined;
+  // The commits to show without walking on from them, when an ID or names say which.
+  let commits = hashSearch ? [hashSearch] : undefined;
   if (byName) {
     const branch = filter.branch ? nameMatcher(filter.branch, regex) : null;
     const tag = filter.tag ? nameMatcher(filter.tag, regex) : null;
@@ -201,22 +239,19 @@ export async function loadHistory(
         tips.filter((tip) => (tip.tag ? tag : branch)?.(tip.name) === true).map((tip) => tip.commit)
       )
     ];
-    if (commits.length === 0) {
-      return { entries: [], more: false, ...(refs ? { refs } : {}) };
-    }
+  }
+  if (commits !== undefined && commits.length > 0 && filter.path && !follows) {
+    commits = await changingPath(git, commits, filter.path);
+  }
+  if (commits?.length === 0) {
+    return { entries: [], more: false, ...(refs ? { refs } : {}) };
   }
 
-  if (hashSearch || commits) {
-    // Named commits are shown without walking on from them. Asked to order what it shows as
-    // well, Git shows each of them whether or not it changed the path searched for.
+  if (commits) {
+    // Those commits alone, newest first, and only if they meet the other filters: without
+    // `--no-walk` Git goes on from them and shows the nearest ancestors that do. It comes last,
+    // since `--max-count` cancels it. Any number of commits fits on standard input.
     args.splice(args.indexOf("--date-order"), 1);
-  }
-  if (hashSearch) {
-    // That commit alone, and only if it meets the other filters: without `--no-walk` Git goes
-    // on from it and shows the nearest ancestor that does.
-    args.push("--no-walk", hashSearch);
-  } else if (commits) {
-    // Only the commits the names point to, newest first; any number of them fits on stdin.
     args.push("--no-walk=sorted", "--stdin");
   } else if (filter.revision) {
     args.push(await resolveCommit(git, filter.revision));
@@ -365,9 +400,11 @@ export async function loadReflog(
         // The `--` after it tells Git that the name is a ref, also beside a file of that name.
         ...(ref === "" ? ["--all"] : ["--end-of-options", ref, "--"])
       ])
-      // A repository without commits has no reflog to walk.
+      // There is no reflog to walk before HEAD's first commit.
       .catch((error: unknown) => {
-        if (/does not have any commits|unknown revision|bad default revision/.test(String(error))) {
+        if (
+          /does not have any commits|unknown revision|bad (?:default )?revision/.test(String(error))
+        ) {
           return "";
         }
         throw error;
@@ -490,7 +527,7 @@ export async function loadBatchPlan(git: SimpleGit, hashes: string[]): Promise<B
       "log",
       "--no-walk=unsorted",
       "-z",
-      "--format=" + HISTORY_FORMAT,
+      "--format=" + historyFormat(),
       "--end-of-options",
       ...hashes.map((hash) => `${hash}^{commit}`),
       "--"
@@ -506,13 +543,18 @@ export async function loadBatchPlan(git: SimpleGit, hashes: string[]): Promise<B
   };
 }
 
+/** `dateType` is the date that the rows of a history show. */
 export async function historyQuery(
   git: SimpleGit,
-  query: Exclude<HistoryQuery, { kind: "workspace" }>
+  query: Exclude<HistoryQuery, { kind: "workspace" }>,
+  dateType?: DateType
 ): Promise<HistoryQueryData> {
   switch (query.kind) {
     case "history":
-      return { kind: "history", page: await loadHistory(git, query.filter, query.offset, query) };
+      return {
+        kind: "history",
+        page: await loadHistory(git, query.filter, query.offset, query, dateType)
+      };
     case "compare":
       return {
         kind: "compare",

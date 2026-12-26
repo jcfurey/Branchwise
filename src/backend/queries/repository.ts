@@ -33,6 +33,7 @@ import { createWorkspaceStatus, type WorkspaceStatus } from "@/backend/queries/w
 import { loadWorktreeChanges } from "@/backend/queries/worktrees";
 import type {
   BranchDetails,
+  DateType,
   OperationKind,
   OperationState,
   RebasePlan,
@@ -401,6 +402,8 @@ export async function repositoryQuery(
     status?: WorkspaceStatus;
     /** The selected repository, which a listing that refreshes only it reads around. */
     selected?: string;
+    /** The date the rows of a history show; the author's when missing. */
+    dateType?: DateType;
   } = {
     repos: [],
     binary: "git"
@@ -483,7 +486,7 @@ export async function repositoryQuery(
     case "restorePlan":
     case "stagedPlan":
     case "batchPlan":
-      return historyQuery(git, query);
+      return historyQuery(git, query, workspace.dateType);
     case "state":
       return { kind: "state", state: await loadRepositoryState(git) };
     case "stashes":

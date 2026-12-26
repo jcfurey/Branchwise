@@ -185,4 +185,21 @@ describe("a repository without commits", () => {
     expect(page.entries).toStrictEqual([]);
     expect(page.more).toBe(false);
   });
+
+  it("offers HEAD, whose reflog is empty as well", async () => {
+    const page = await loadReflog(createGit(repo, "git"), { offset: 0, ref: "HEAD" });
+    expect(page).toStrictEqual({ entries: [], more: false, refs: ["HEAD"], actions: [] });
+  });
+});
+
+it("shows HEAD's reflog as empty on a new branch without commits", async () => {
+  const repo = makeRepo();
+  try {
+    git(["checkout", "-q", "--orphan", "fresh"], repo);
+    const page = await loadReflog(createGit(repo, "git"), { offset: 0, ref: "HEAD" });
+    expect(page.entries).toStrictEqual([]);
+    expect(page.refs).toStrictEqual(["HEAD", "refs/heads/main"]);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
 });
