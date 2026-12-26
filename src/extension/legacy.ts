@@ -28,8 +28,15 @@ export function createMessageProtocol(ctx: vscode.ExtensionContext) {
     DiffDocProvider.scheme,
     documents
   );
+  /** What `attach` gave out and nobody has disposed yet: in practice, the open panel. */
+  const attachments = new Set<{ dispose(): void }>();
   ctx.subscriptions.push({
     dispose() {
+      // A window that closes or reloads does not dispose its panels first, and a long search
+      // would go on without anyone left to read it.
+      for (const attachment of attachments) {
+        attachment.dispose();
+      }
       registration.dispose();
       documents.dispose();
     }
@@ -55,25 +62,25 @@ export function createMessageProtocol(ctx: vscode.ExtensionContext) {
         visible = panel.visible;
         setGraphVisible(visible);
         if (visible) {
-          // Forget the page's repository first, so the reload the refresh starts counts as a new
-          // selection. A post that fails means the panel is going away; there is nothing to do.
+          // Say so first, so the reload the refresh starts counts as a new selection. A post
+          // that fails means the panel is going away; there is nothing to do.
           handlers.onPanelShown();
           void Promise.resolve(bridge.post({ command: "refresh" })).catch(() => {});
         }
       });
 
-      let attached = true;
-      return {
+      const attachment = {
         dispose() {
-          if (!attached) {
+          if (!attachments.delete(attachment)) {
             return;
           }
-          attached = false;
           handlers.dispose();
           bridge.dispose();
           viewState.dispose();
         }
       };
+      attachments.add(attachment);
+      return attachment;
     }
   };
 }

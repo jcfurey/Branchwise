@@ -439,6 +439,8 @@ export function registerMessageHandlers(
 
   /** The repository the page shows, as far as the graph reads know. */
   let shownRepo: string | undefined;
+  /** The panel was hidden and shown again, and the page has yet to read its repository anew. */
+  let shownAgain = false;
   /** Keyed by request id; a page may send an action with the property present but undefined. */
   const cancellableActions = new Map<string | undefined, Cancellable>();
   const repositoryReads = new Map<string | undefined, Cancellable>();
@@ -728,11 +730,13 @@ export function registerMessageHandlers(
     send(message);
   }
 
-  function abortGraphReads() {
-    for (const controller of graphReads.values()) {
-      controller.abort();
+  function abortGraphReads(kept?: GraphQueryCommand) {
+    for (const [command, controller] of graphReads) {
+      if (command !== kept) {
+        controller.abort();
+        graphReads.delete(command);
+      }
     }
-    graphReads.clear();
   }
 
   /**
@@ -740,11 +744,14 @@ export function registerMessageHandlers(
    * watcher that cannot start costs refreshes, not the read, so its failure is only logged.
    */
   function showRepo(repo: string) {
-    if (repo === shownRepo) {
+    if (repo === shownRepo && !shownAgain) {
       return;
     }
-    abortGraphReads();
+    // A page shown again reads the same repository anew, all but the details of an open commit.
+    // It would wait for those forever, so they are left to finish.
+    abortGraphReads(repo === shownRepo ? "commitDetails" : undefined);
     shownRepo = repo;
+    shownAgain = false;
     try {
       selectWatchedRepo(repo, config.gitPath());
     } catch (error) {
@@ -937,7 +944,7 @@ export function registerMessageHandlers(
       repositoryReads.clear();
     },
     onPanelShown() {
-      shownRepo = undefined;
+      shownAgain = true;
     }
   };
 }

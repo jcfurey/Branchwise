@@ -275,4 +275,26 @@ describe("attaching a panel", () => {
       ["handlers", "page listener", "view-state listener"].toSorted()
     );
   });
+
+  test("lets go of an open panel at deactivation, which stops the reads it started", () => {
+    // A window that closes or reloads disposes the subscriptions, not the panel. A search still
+    // running then would go on by itself, with nobody left to read what it finds.
+    const { ctx, protocol } = start();
+    const closed = protocol.attach(panelShowing(true).panel);
+    const open = protocol.attach(panelShowing(true).panel);
+    closed.dispose();
+    fake.disposed.length = 0;
+
+    for (const subscription of ctx.subscriptions) {
+      subscription.dispose();
+    }
+    expect(fake.handlers[0]!.dispose).toHaveBeenCalledOnce();
+    expect(fake.handlers[1]!.dispose).toHaveBeenCalledOnce();
+    expect(fake.disposed).toEqual(
+      expect.arrayContaining(["handlers", "page listener", "view-state listener", "registration"])
+    );
+
+    open.dispose();
+    expect(fake.handlers[1]!.dispose).toHaveBeenCalledOnce();
+  });
 });
