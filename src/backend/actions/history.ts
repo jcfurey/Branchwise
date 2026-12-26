@@ -16,7 +16,7 @@ import type { SimpleGit } from "simple-git";
 
 import { requireIdle, withRecoveryEditor } from "@/backend/actions/rebase";
 import type { RepositoryEffect } from "@/backend/actions/repository";
-import { gitClientFactory } from "@/backend/gitClient";
+import { gitClientFactory, gitEnvironment } from "@/backend/gitClient";
 import { commitDetails } from "@/backend/queries/commitDetails";
 import { loadBatchPlan, loadStagedPlan, sourceFile } from "@/backend/queries/history";
 import { lineChanges, lineSpan } from "@/backend/queries/lineHistory";
@@ -209,7 +209,7 @@ export async function runHistoryAction(
       }
       const backup = await backupFile(git, plan.destination, file);
       const directory = await mkdtemp(path.join(os.tmpdir(), "branchwise-restore-"));
-      const env = { ...process.env, GIT_INDEX_FILE: path.join(directory, "index") };
+      const env = { ...gitEnvironment(), GIT_INDEX_FILE: path.join(directory, "index") };
       try {
         // A private index lets Git apply file modes, symlinks and checkout filters
         // to a renamed destination without changing the user's staged content.

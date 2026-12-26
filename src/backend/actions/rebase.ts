@@ -4,6 +4,7 @@ import path from "node:path";
 import * as l10n from "@vscode/l10n";
 import type { SimpleGit } from "simple-git";
 
+import { gitEnvironment } from "@/backend/gitClient";
 import { loadBisect } from "@/backend/queries/bisect";
 import {
   gitDirectory,
@@ -169,7 +170,7 @@ async function helperDirectory(git: SimpleGit) {
 function editorEnvironment(directory: string) {
   const command = `${shellQuote(process.execPath)} ${shellQuote(path.join(directory, "editor.cjs"))} ${shellQuote(directory)}`;
   return {
-    ...process.env,
+    ...gitEnvironment(),
     ELECTRON_RUN_AS_NODE: "1",
     GIT_SEQUENCE_EDITOR: `${command} sequence`,
     GIT_EDITOR: `${command} message`
@@ -197,7 +198,7 @@ export async function withRecoveryEditor(git: SimpleGit, args: string[], binary:
       git,
       args,
       binary,
-      matches ? editorEnvironment(directory) : { ...process.env, GIT_EDITOR: "true" }
+      matches ? editorEnvironment(directory) : { ...gitEnvironment(), GIT_EDITOR: "true" }
     );
   } finally {
     await finishRebaseHelpers(git);

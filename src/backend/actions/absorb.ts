@@ -6,6 +6,7 @@ import * as l10n from "@vscode/l10n";
 import type { SimpleGit } from "simple-git";
 
 import { requireIdle } from "@/backend/actions/rebase";
+import { gitEnvironment } from "@/backend/gitClient";
 import { analyzeAbsorb, type StagedFile, type StagedHunk } from "@/backend/queries/absorb";
 import type { AbsorbPlan } from "@/backend/types";
 import { runGit, runGitWithInput } from "@/backend/utils/runGit";
@@ -82,13 +83,13 @@ export async function absorbStaged(git: SimpleGit, expected: AbsorbPlan, binary:
     (await git.raw(["rev-parse", "--git-path", "index"])).replace(/\n$/, "")
   );
   const directory = await mkdtemp(path.join(os.tmpdir(), "branchwise-absorb-"));
-  const env = { ...process.env, GIT_INDEX_FILE: path.join(directory, "index") };
+  const env = { ...gitEnvironment(), GIT_INDEX_FILE: path.join(directory, "index") };
   /** The tree the real index holds, read from a copy so that not even its cache changes. */
   const stagedTree = async () => {
     const copy = path.join(directory, "staged");
     await copyFile(realIndex, copy);
     return (
-      await runGit(git, ["write-tree"], binary, { ...process.env, GIT_INDEX_FILE: copy })
+      await runGit(git, ["write-tree"], binary, { ...gitEnvironment(), GIT_INDEX_FILE: copy })
     ).trim();
   };
   try {
@@ -114,7 +115,7 @@ export async function absorbStaged(git: SimpleGit, expected: AbsorbPlan, binary:
         git,
         ["commit-tree", tree, "-p", parent],
         message,
-        process.env
+        gitEnvironment()
       );
       for (const hunk of chosen) {
         applied.add(hunk);

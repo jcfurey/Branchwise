@@ -6,6 +6,7 @@ import * as l10n from "@vscode/l10n";
 import type { SimpleGit } from "simple-git";
 
 import { requireIdle } from "@/backend/actions/rebase";
+import { gitEnvironment } from "@/backend/gitClient";
 import {
   analyzeSplit,
   type SplitSource,
@@ -178,7 +179,7 @@ export async function splitCommit(
     const text = message.includes("\0")
       ? ""
       : // eslint-disable-next-line no-await-in-loop
-        await runGitWithInput(git, ["stripspace"], Buffer.from(message), process.env);
+        await runGitWithInput(git, ["stripspace"], Buffer.from(message), gitEnvironment());
     if (!text.trim()) {
       throw new Error(l10n.t("Each part needs a message."));
     }
@@ -214,7 +215,7 @@ export async function splitCommit(
     }
     const text = { name: utf8(name), email: utf8(email) };
     const identity: string[] = [];
-    const { GIT_AUTHOR_NAME: _name, GIT_AUTHOR_EMAIL: _email, ...inherited } = process.env;
+    const { GIT_AUTHOR_NAME: _name, GIT_AUTHOR_EMAIL: _email, ...inherited } = gitEnvironment();
     let author: NodeJS.ProcessEnv;
     if (text.name !== null && text.email !== null) {
       author = { GIT_AUTHOR_NAME: text.name, GIT_AUTHOR_EMAIL: text.email };
@@ -263,7 +264,7 @@ export async function splitCommit(
     .split("\n")
     .filter(Boolean);
   const directory = await mkdtemp(path.join(os.tmpdir(), "branchwise-split-"));
-  const env = { ...process.env, GIT_INDEX_FILE: path.join(directory, "index") };
+  const env = { ...gitEnvironment(), GIT_INDEX_FILE: path.join(directory, "index") };
   try {
     await runGit(git, base === null ? ["read-tree", "--empty"] : ["read-tree", base], binary, env);
     const zero = "0".repeat(plan.target.length);

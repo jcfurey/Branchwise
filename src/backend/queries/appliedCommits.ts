@@ -47,7 +47,7 @@ const PATCH_OPTIONS = [
   "--diff-algorithm=myers"
 ];
 
-/** Stop here when the request has been cancelled: Git's commands that read input do not. */
+/** Stop here when the request has been cancelled, before the next step. */
 function throwIfCancelled(git: SimpleGit) {
   gitProcessOf(git)?.abort?.throwIfAborted();
 }

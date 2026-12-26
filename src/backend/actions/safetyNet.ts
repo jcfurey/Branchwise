@@ -9,7 +9,7 @@ import type { SimpleGit } from "simple-git";
 import { requireNothingInTheWay } from "@/backend/actions/commit";
 import { requireIdle } from "@/backend/actions/rebase";
 import { BranchBatchError } from "@/backend/actions/workflows";
-import { writeLocalConfig } from "@/backend/gitClient";
+import { gitEnvironment, writeLocalConfig } from "@/backend/gitClient";
 import {
   gitDirectory,
   loadOperation,
@@ -130,7 +130,8 @@ async function updateRefs(git: SimpleGit, lines: string[], message?: string) {
       ...(message === undefined ? [] : ["-m", message]),
       "--stdin"
     ],
-    lines.join("\n") + "\n"
+    lines.join("\n") + "\n",
+    { writes: true }
   );
 }
 
@@ -179,7 +180,7 @@ async function saveConflicted(git: SimpleGit) {
   try {
     const index = path.join(directory, "index");
     await copyFile(path.join(await gitDirectory(git), "index"), index);
-    const env = { ...process.env, GIT_INDEX_FILE: index };
+    const env = { ...gitEnvironment(), GIT_INDEX_FILE: index };
     await runGit(git, ["add", "--update"], undefined, env);
     const tree = (await runGit(git, ["write-tree"], undefined, env)).trim();
     const head = (await git.raw(["rev-parse", "--verify", "HEAD^{tree}"])).trim();

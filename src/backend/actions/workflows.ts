@@ -3,7 +3,7 @@ import type { SimpleGit } from "simple-git";
 
 import { requireIdle } from "@/backend/actions/rebase";
 import { fetchRemote } from "@/backend/actions/remote";
-import { writeLocalConfig } from "@/backend/gitClient";
+import { gitEnvironment, writeLocalConfig } from "@/backend/gitClient";
 import { loadBisect } from "@/backend/queries/bisect";
 import { loadOperation } from "@/backend/queries/repository";
 import {
@@ -251,7 +251,7 @@ export async function runWorkflowAction(
         throw new Error(l10n.t("Choose different good and bad commits."));
       }
       await runGit(git, ["bisect", "start", bad, good, "--"], binary, {
-        ...process.env,
+        ...gitEnvironment(),
         LC_ALL: "C"
       });
       return;
@@ -273,7 +273,7 @@ export async function runWorkflowAction(
       const mark =
         action.mark === "good" || action.mark === "bad" ? current.terms[action.mark] : action.mark;
       try {
-        await runGit(git, ["bisect", mark], binary, { ...process.env, LC_ALL: "C" });
+        await runGit(git, ["bisect", mark], binary, { ...gitEnvironment(), LC_ALL: "C" });
       } catch (error) {
         if (!(await loadBisect(git))?.ambiguous) {
           throw error;

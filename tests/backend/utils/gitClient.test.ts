@@ -13,6 +13,7 @@ import {
   PARSED_OUTPUT_CONFIG,
   writeLocalConfig
 } from "@/backend/gitClient";
+import { runGit } from "@/backend/utils/runGit";
 
 import { makeRepo } from "@tests/backend/helpers";
 import { recordingGit } from "@tests/backend/queries/loadCommits/fixtures";
@@ -50,6 +51,8 @@ describe("the settings every process starts with", () => {
   it("are exactly these, in this order", () => {
     expect(PARSED_OUTPUT_CONFIG).toEqual([
       "log.showSignature=false",
+      "log.showRoot=true",
+      "log.follow=false",
       "i18n.logOutputEncoding=UTF-8",
       "status.showUntrackedFiles=all",
       "color.ui=never",
@@ -61,12 +64,20 @@ describe("the settings every process starts with", () => {
     ]);
     // Tests strip this prefix from recorded processes, so a change must be deliberate.
     expect(PARSED_OUTPUT_ARGS.join(" ")).toBe(
-      "--no-optional-locks -c log.showSignature=false -c i18n.logOutputEncoding=UTF-8 " +
+      "--no-optional-locks -c log.showSignature=false -c log.showRoot=true -c log.follow=false " +
+        "-c i18n.logOutputEncoding=UTF-8 " +
         "-c status.showUntrackedFiles=all " +
         "-c color.ui=never -c color.branch=never -c color.diff=never -c color.status=never " +
         "-c color.showBranch=never -c color.grep=never"
     );
-    expect(PARSED_OUTPUT_ARGS).toHaveLength(19);
+    expect(PARSED_OUTPUT_ARGS).toHaveLength(23);
+  });
+
+  // simple-git warns about a setting it does not know only once in a process, so this comes first.
+  it("are all known to simple-git, which warns about others", async () => {
+    const warnings = vi.spyOn(process, "emitWarning");
+    await createGit(box.repo(), "git").raw(["rev-parse", "HEAD"]);
+    expect(warnings).not.toHaveBeenCalled();
   });
 
   it.skipIf(onWindows)("precede each command", async () => {
@@ -173,6 +184,94 @@ describe("Git's environment", () => {
     } finally {
       fs.rmSync(repo, { recursive: true, force: true });
     }
+  });
+
+  it("keeps an identity set in it, beside a configuration file", async () => {
+    // Development containers name a person this way rather than in a configuration file.
+    const repo = box.repo();
+    const settings = path.join(box.folder("config"), "gitconfig");
+    fs.writeFileSync(settings, "[branchwise]\n\tprobe = from the file\n");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", settings);
+    vi.stubEnv("GIT_AUTHOR_NAME", "Ann");
+    vi.stubEnv("GIT_AUTHOR_EMAIL", "ann@example.invalid");
+    const client = createGit(repo, "git");
+    expect(await client.raw(["config", "--get", "branchwise.probe"])).toBe("from the file\n");
+    expect(await runGit(client, ["config", "--get", "branchwise.probe"])).toBe("from the file\n");
+    await client.raw(["commit", "-q", "--allow-empty", "-m", "one"]);
+    await runGit(client, ["commit", "-q", "--allow-empty", "-m", "two"]);
+    expect(run(repo, "log", "-2", "--format=%s %an <%ae>")).toBe(
+      "two Ann <ann@example.invalid>\none Ann <ann@example.invalid>"
+    );
+  });
+
+  it("keeps a repository set in it, as for one whose work tree is a home folder", async () => {
+    const repo = box.repo();
+    vi.stubEnv("GIT_DIR", path.join(repo, ".git"));
+    vi.stubEnv("GIT_WORK_TREE", repo);
+    const elsewhere = createGit(box.folder("elsewhere"), "git");
+    expect(await elsewhere.raw(["log", "--format=%s"])).toBe("init\n");
+    expect(await runGit(elsewhere, ["log", "--format=%s"])).toBe("init\n");
+  });
+
+  describe("does not hold what Git told its editor, when that was `code --wait`", () => {
+    /**
+     * Run a Git command in `cwd` whose editor leaves its environment behind, and give this
+     * process the variables Git set in it, as a VS Code started as that editor has them.
+     */
+    function startedAsEditorOf(cwd: string, ...args: string[]) {
+      const file = path.join(box.folder("editor"), "variables");
+      execFileSync("git", args, {
+        cwd,
+        stdio: "pipe",
+        env: { ...process.env, GIT_EDITOR: `env -0 > '${file}'; echo message >` }
+      });
+      const names = [];
+      for (const line of fs.readFileSync(file, "utf8").split("\0")) {
+        const [name = "", ...value] = line.split("=");
+        if (/^GIT_(?!EDITOR$)/.test(name) && process.env[name] !== value.join("=")) {
+          vi.stubEnv(name, value.join("="));
+          names.push(name);
+        }
+      }
+      return names;
+    }
+
+    it.skipIf(onWindows)("for a commit: its index, author and date", async () => {
+      const repo = box.repo();
+      writeFile(repo, "f", "second");
+      const identity = ["--author=Other <other@example.invalid>", "--date=2001-02-03T04:05:06Z"];
+      const once = ["-c", "user.name=Once", "-c", "user.email=once@example.invalid"];
+      const names = startedAsEditorOf(repo, ...once, "commit", "-a", ...identity);
+      expect(names).toEqual(expect.arrayContaining(["GIT_INDEX_FILE", "GIT_AUTHOR_DATE"]));
+
+      // The index named there was the lock file of that commit, which is gone by now.
+      const client = createGit(repo, "git");
+      expect(await client.raw(["status", "--porcelain"])).toBe("");
+      expect(await runGit(client, ["status", "--porcelain"])).toBe("");
+
+      await client.raw(["commit", "-q", "--allow-empty", "-m", "one"]);
+      await runGit(client, ["commit", "-q", "--allow-empty", "-m", "two"]);
+      const written = run(repo, "log", "-2", "--format=%an <%ae> %as").split("\n");
+      const today = run(repo, "log", "-1", "--format=%cs");
+      expect(written).toEqual([`T <t@t.com> ${today}`, `T <t@t.com> ${today}`]);
+    });
+
+    it.skipIf(onWindows)("for a linked worktree: its repository", async () => {
+      const repo = box.repo();
+      const tree = path.join(box.folder("trees"), "linked");
+      run(repo, "worktree", "add", "-q", tree);
+      const other = box.repo();
+      run(other, "commit", "-q", "--allow-empty", "-m", "another repository");
+      vi.stubEnv("GIT_AUTHOR_NAME", "Ann");
+      // This editor writes no commit, so Git names no index to it, nor an author.
+      expect(startedAsEditorOf(tree, "tag", "--annotate", "v1")).toContain("GIT_DIR");
+
+      const client = createGit(other, "git");
+      expect(await client.raw(["log", "-1", "--format=%s"])).toBe("another repository\n");
+      expect(await runGit(client, ["log", "-1", "--format=%s"])).toBe("another repository\n");
+      await client.raw(["commit", "-q", "--allow-empty", "-m", "one"]);
+      expect(await client.raw(["log", "-1", "--format=%an %s"])).toBe("Ann one\n");
+    });
   });
 
   it("does not hand Git an editor or a pager from it", async () => {
@@ -286,5 +385,22 @@ describe("reading a command's output", () => {
     const client = createGit(repo, "git");
     const output = await client.raw(["late"]);
     expect(output.split("\n").filter(Boolean)).toStrictEqual(["early", "late"]);
+  });
+
+  it("does not wait on once a command that prints nothing has closed", async () => {
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    const client = createGit(repo, "git");
+    // The second exits with 1 and says nothing, which is an answer as well.
+    expect(await client.raw(["stash", "list"])).toBe("");
+    expect(await client.raw(["config", "--get", "no.such"])).toBe("");
+    // simple-git would hold each answer back for a fixed 50 ms.
+    expect(timers.mock.calls.map(([, delay]) => delay)).not.toContain(50);
+  });
+
+  it("still fails with what a command says on standard error alone", async () => {
+    const client = createGit(repo, "git");
+    await expect(client.raw(["rev-parse", "--verify", "no-such"])).rejects.toThrow(
+      /Needed a single revision/
+    );
   });
 });

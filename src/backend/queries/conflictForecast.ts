@@ -5,7 +5,7 @@ import path from "node:path";
 
 import type { SimpleGit } from "simple-git";
 
-import { gitFolderOf, gitProcessOf } from "@/backend/gitClient";
+import { gitEnvironment, gitFolderOf, gitProcessOf } from "@/backend/gitClient";
 import type { ConflictForecastEntry, ConflictForecastScope } from "@/backend/types";
 import { gitVersionAtLeast } from "@/backend/utils/gitVersion";
 import { lacksFileContents } from "@/backend/utils/partialClone";
@@ -149,7 +149,7 @@ function scratchObjects(git: SimpleGit, objects: string) {
       directory,
       cwd,
       env: {
-        ...process.env,
+        ...gitEnvironment(),
         GIT_OBJECT_DIRECTORY: directory,
         GIT_ALTERNATE_OBJECT_DIRECTORIES: alternates.filter(Boolean).join(path.delimiter)
       }

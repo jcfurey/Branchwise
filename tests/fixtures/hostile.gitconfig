@@ -14,6 +14,8 @@
 	decorate = full
 	abbrevCommit = true
 	date = relative
+	showRoot = false
+	follow = true
 [format]
 	pretty = oneline
 [core]

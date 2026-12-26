@@ -5,7 +5,7 @@ import path from "node:path";
 import * as l10n from "@vscode/l10n";
 import type { SimpleGit } from "simple-git";
 
-import { gitProcessOf } from "@/backend/gitClient";
+import { gitEnvironment, gitProcessOf } from "@/backend/gitClient";
 import type { ReplayForecast, ReplayForecastQuery } from "@/backend/types";
 import { gitVersionAtLeast } from "@/backend/utils/gitVersion";
 import { readDirectory, readGitCode } from "@/backend/utils/runGit";
@@ -64,7 +64,7 @@ async function withScratchObjects<T>(
   const cwd = await readDirectory(git);
   const scratch = await mkdtemp(path.join(os.tmpdir(), "branchwise-forecast-"));
   const env = {
-    ...process.env,
+    ...gitEnvironment(),
     ...THROWAWAY_IDENTITY,
     GIT_OBJECT_DIRECTORY: scratch,
     GIT_ALTERNATE_OBJECT_DIRECTORIES: [objects, process.env["GIT_ALTERNATE_OBJECT_DIRECTORIES"]]
