@@ -601,6 +601,33 @@ describe.each([
     expect(read(["show", "HEAD:f"])).toBe("first");
   });
 
+  it("keeps its message when Git refuses that and something is left of it after all", async () => {
+    const base = head();
+    commit("f", "first");
+    commit("f", "unwanted");
+    commit("f", "conflicts");
+    await expect(
+      interactive(base, ([first, unwanted, conflicts]) => [
+        first!,
+        { ...unwanted!, action: "drop" },
+        { ...conflicts!, action: "squash" }
+      ])
+    ).rejects.toThrow();
+    // Git skips nothing while another program holds the index, and does not go on while there
+    // are changes that are not staged.
+    const lock = path.join(repo(), ".git", "index.lock");
+    if (resolution === "skip") {
+      fs.writeFileSync(lock, "");
+    } else {
+      read(["reset", "-q"]);
+    }
+    await expect(recover(resolution)).rejects.toThrow();
+    fs.rmSync(lock, { force: true });
+    await recover("continue", { contents: "resolved" });
+    expect(messages(`${base}..`)).toEqual(["first\n\nconflicts"]);
+    expect(read(["show", "HEAD:f"])).toBe("resolved");
+  });
+
   it("does not stop later commits from getting theirs", async () => {
     const base = head();
     commit("f", "one");

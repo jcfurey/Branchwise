@@ -344,13 +344,17 @@ async function protectFromPlan(git: SimpleGit, { entries, base }: RebasePlan, un
  * Leave the commit a rebase stopped at out of the message offered for the run it is a Squash of,
  * when nothing of it goes into that commit: it is skipped, or nothing is left to commit. Git does
  * the same in the messages it combines. A message the user wrote stays as it is.
+ *
+ * Returns what puts the commit back in when Git then stays at the same stop, as it does while
+ * there are changes that are not staged: the commit may still get something.
  */
 async function leaveOutStopped(git: SimpleGit, state: string, skipped: boolean) {
   const file = path.join(await helperDirectory(git), "plan.json");
-  const stopped = (await readOptional(path.join(state, "stopped-sha")))?.trim();
+  const stop = async () => (await readOptional(path.join(state, "stopped-sha")))?.trim();
+  const stopped = await stop();
   const saved = stopped ? await readOptional(file) : null;
   if (!stopped || saved === null) {
-    return;
+    return undefined;
   }
   const plan = JSON.parse(saved) as RebasePlan & { amend: Record<string, string> };
   const entry = plan.entries.find(({ hash }) => hash.startsWith(stopped));
@@ -362,7 +366,7 @@ async function leaveOutStopped(git: SimpleGit, state: string, skipped: boolean) 
     first.squashMessage !== undefined ||
     !Object.hasOwn(plan.amend, first.hash)
   ) {
-    return;
+    return undefined;
   }
   if (!skipped) {
     // `amend` holds the commit to fold into. HEAD is another one when that was done by hand.
@@ -372,12 +376,17 @@ async function leaveOutStopped(git: SimpleGit, state: string, skipped: boolean) 
       git.raw(["diff-index", "--cached", "--name-only", "HEAD", "--"])
     ]);
     if (staged !== "" || head.trim() !== target) {
-      return;
+      return undefined;
     }
   }
   plan.amend[first.hash] = combinedMessage(run!.filter((commit) => commit !== entry));
   entry.action = "drop";
   await writeFile(file, JSON.stringify(plan), { mode: 0o600 });
+  return async () => {
+    if ((await stop()) === stopped) {
+      await writeFile(file, saved, { mode: 0o600 });
+    }
+  };
 }
 
 /** A command that has Git write a message of several commits, with notes of its own in it. */
@@ -478,8 +487,15 @@ export async function recoverOperation(
   resolution: "continue" | "skip" | "abort",
   binary: string
 ) {
-  const go = (settings: string[] = []) =>
-    withRecoveryEditor(git, [...settings, kind, `--${resolution}`], binary);
+  let restore: (() => Promise<void>) | undefined;
+  const go = async (settings: string[] = []) => {
+    try {
+      await withRecoveryEditor(git, [...settings, kind, `--${resolution}`], binary);
+    } catch (error) {
+      await restore?.();
+      throw error;
+    }
+  };
   const directory = await gitDirectory(git);
   if (resolution === "abort" || (resolution === "skip" && kind !== "rebase")) {
     return go();
@@ -505,7 +521,7 @@ export async function recoverOperation(
   const squash = await readOptional(path.join(state, "message-squash"));
   const todo = path.join(state, "git-rebase-todo");
   const rest = await readFile(todo, "latin1").catch(() => null);
-  await leaveOutStopped(git, state, resolution === "skip");
+  restore = await leaveOutStopped(git, state, resolution === "skip");
   if (resolution === "skip" || squash !== null || rest === null) {
     return go(await withoutNotes(git, squash));
   }
