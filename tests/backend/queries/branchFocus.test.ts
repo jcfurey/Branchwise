@@ -220,8 +220,9 @@ describe("a history over the limit", () => {
     const all = list("--date-order", "--branches");
     const pages = [
       all.slice(0, 300),
-      // More rows than one command can name.
       all.slice(0, 500),
+      // Rows far apart, more of them than one command can name.
+      all.filter((_, index) => index % 9 === 3),
       all.slice(MERGED - 100, MERGED + 200),
       // A search finds rows far from each other, and the page can hold rows the clone lacks.
       ["*", "1".repeat(40), ...all.filter((_, index) => index % 40 === 3)],
@@ -244,8 +245,8 @@ describe("a history over the limit", () => {
     expect(list("main").length).toBeGreaterThan(WHOLE_HISTORY_LIMIT);
   });
 
-  it("does not walk to the start of it for a page near its end", async () => {
-    const page = list("--date-order", "--branches", "--max-count=300");
+  it.each([300, 500])("does not walk to the start of it for its last %i rows", async (rows) => {
+    const page = list("--date-order", "--branches", `--max-count=${rows}`);
     const client = createGit(long, "git");
     const answers: Array<Promise<string>> = [];
     const raw = client.raw.bind(client);

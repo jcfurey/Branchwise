@@ -200,7 +200,8 @@ Branch focus, and the preview while the pointer rests on a branch, need to know 
 rows are in the branch's history, and which of those are on its first-parent line. A history of up
 to 5,000 commits is still read whole. A longer one was printed whole as well, for a few hundred
 rows. Git now lists only what the rows have and the branch lacks (`rev-list <rows> ^<tip>`), and the
-first-parent line down to the common ancestor of the rows it has (`merge-base --octopus`).
+first-parent line down to the common ancestor of the rows it has (`merge-base --octopus`). That is
+the common ancestor of the rows without a parent on the page, which are few however long the page.
 
 Medians of four runs in milliseconds (before → after), for the 300 newest rows of a repository with
 300,000 commits:
@@ -209,6 +210,8 @@ Medians of four runs in milliseconds (before → after), for the 300 newest rows
 | ------------ | ------------ |
 | Written      | 744.5 → 71   |
 | None         | 2375.5 → 113 |
+
+For 3,000 rows of the 53,158-commit benchmark repository, without a commit-graph, it is 374.5 → 95.
 
 Git walks such a range by commit date, as it does for ahead and behind counts. An ancestor could be
 missed only behind several commits that are dated before it and are not loaded rows themselves. The
