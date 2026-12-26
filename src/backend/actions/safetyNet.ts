@@ -278,7 +278,9 @@ async function saveWorktree(git: SimpleGit) {
     }
     // A stash cannot hold a file that is only announced, with `git add --intent-to-add`. It is
     // kept as an added file instead, which Undo brings back staged.
-    const announced = (await git.raw(["diff", "--name-only", "--diff-filter=A", "-z"]))
+    const announced = (
+      await git.raw(["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z"])
+    )
       .split("\0")
       .filter(Boolean);
     if (announced.length === 0) {

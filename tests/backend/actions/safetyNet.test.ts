@@ -1235,6 +1235,20 @@ describe("what a reset would destroy", () => {
     expect(read(["status", "--porcelain"])).toBe("M f\nA  new.txt");
   });
 
+  it("resets hard over a file renamed by hand whose new name has intent to add", async () => {
+    const text = "one\ntwo\nthree\n";
+    commit("old.txt", text);
+    fs.renameSync(path.join(repo, "old.txt"), path.join(repo, "new.txt"));
+    read(["add", "--intent-to-add", "new.txt"]);
+    // Git takes the two for a rename, so neither counts as added.
+    expect(read(["diff", "--name-status"])).toBe("R100\told.txt\tnew.txt");
+    await act({ command: "resetToCommit", commitHash: hash("HEAD"), resetMode: "hard" });
+    expect(read(["status", "--porcelain"])).toBe("");
+    await undo();
+    expect(fs.existsSync(path.join(repo, "old.txt"))).toBe(false);
+    expect(fs.readFileSync(path.join(repo, "new.txt"), "utf8")).toBe(text);
+  });
+
   it.each([
     ["a file inside a submodule", "lib/f", "lib"],
     ["a file where a submodule stands", "lib", "lib"],
