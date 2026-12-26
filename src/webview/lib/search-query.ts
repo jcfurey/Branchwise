@@ -26,7 +26,8 @@ const PREFIX = /(^|\s)([a-z]+):(?:"([^"]*)"|(\S+))/gi;
 
 /**
  * The filter with every `name:value` in its search text moved into the field it names. A field
- * named twice, under either of its names, keeps the last value. Returns the same object when the
+ * named twice, under either of its names, keeps the last value. Naming a path lets go of the lines
+ * of a line history, which belong to the file it was opened for. Returns the same object when the
  * text names no field.
  */
 export function applySearchPrefixes(filter: HistoryFilter): HistoryFilter {
@@ -45,7 +46,8 @@ export function applySearchPrefixes(filter: HistoryFilter): HistoryFilter {
   if (Object.keys(fields).length === 0) {
     return filter;
   }
-  return { ...filter, ...fields, text: text.replace(/\s+/g, " ").trim() };
+  const lines = fields.path !== undefined && filter.lines ? { lines: "" } : {};
+  return { ...filter, ...fields, ...lines, text: text.replace(/\s+/g, " ").trim() };
 }
 
 /** Whether any of the fields behind the Filters button holds something. */

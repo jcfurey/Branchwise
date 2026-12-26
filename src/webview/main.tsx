@@ -8,6 +8,7 @@ import { Button } from "./components/ui/Button";
 import { selectRepo } from "./lib/actions";
 import { initDispatcher } from "./lib/dispatcher";
 import { loadRepoList, repoListError } from "./lib/load-repos";
+import { savedRepo } from "./lib/navigation";
 import { rpcClient } from "./lib/rpc/rpc-client";
 import { shellText } from "./lib/shell-text";
 import { initializeStores, selectedRepo } from "./lib/stores";
@@ -30,7 +31,10 @@ function messageOf(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Keep a repository of the list selected, or none once the list is empty. */
+/**
+ * Keep a repository of the list selected, or none once the list is empty. A page that VS Code
+ * loads again, as when its tab moves to another window, goes back to the one it showed.
+ */
 function followRepoList(repos: ReturnType<typeof repoListStore.get>) {
   if (repos === undefined) {
     return;
@@ -39,7 +43,8 @@ function followRepoList(repos: ReturnType<typeof repoListStore.get>) {
   if (first === undefined) {
     selectedRepo.value = undefined;
   } else if (!repos.some((repo) => repo.path === selectedRepo.peek())) {
-    selectRepo(first.path);
+    const last = repos.find((repo) => repo.path === savedRepo());
+    selectRepo((last ?? first).path);
   }
 }
 

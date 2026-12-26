@@ -8,13 +8,15 @@ const DEADLINE_MS = 30_000;
 
 /**
  * The requests without a deadline. Each starts a flow of VS Code's own and is answered when it
- * ends: the person chooses an address and a folder, and a clone then takes as long as it takes.
- * A deadline would report a clone that is still running as one that failed.
+ * ends: the person chooses an address and a folder, and a clone then takes as long as it takes, or
+ * VS Code asks whether to open a site it does not trust. A deadline would report a clone that is
+ * still running, or a question that is still open, as a failure.
  */
 const WAITS_FOR_A_PERSON: ReadonlySet<RpcMethod> = new Set([
   "git.init",
   "git.clone",
-  "folder.open"
+  "folder.open",
+  "url.open"
 ]);
 
 /**

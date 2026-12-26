@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { selectRepo } from "@/webview/lib/actions";
 import {
   activeTab,
   emptyFilter,
@@ -72,6 +73,38 @@ describe("the graph's scroll position and the other tabs", () => {
     showTab("graph");
     expect(restoreScroll.value).toBe(900);
   });
+
+  it("is kept when another repository is looked at on another tab", () => {
+    scrollY = 4200;
+    showTab("reflog");
+    scrollY = 0;
+    selectRepo("/other");
+    selectRepo("/repo");
+    showTab("graph");
+    expect(restoreScroll.value).toBe(4200);
+  });
+
+  it("is kept when the repository is left again before its rows arrive", () => {
+    scrollY = 900;
+    selectRepo("/other");
+    scrollY = 0;
+    selectRepo("/repo");
+    expect(restoreScroll.value).toBe(900);
+
+    // Its rows have not arrived, so the window is still at the top.
+    selectRepo("/other");
+    selectRepo("/repo");
+    expect(restoreScroll.value).toBe(900);
+  });
+
+  it("is saved from the window for a repository that has nothing to go back to", () => {
+    // Restoring the top of the page is nothing to wait for.
+    restoreScroll.value = 0;
+    scrollY = 35;
+    leaveNavigation("/repo");
+    enterNavigation("/repo");
+    expect(restoreScroll.value).toBe(35);
+  });
 });
 
 describe("showing the history at a commit", () => {
@@ -92,5 +125,18 @@ describe("showing the history at a commit", () => {
     focusHistory(HASH);
     expect(restoreScroll.value).toBeNull();
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0);
+  });
+
+  it("starts at the top again when it is asked for from another tab", () => {
+    focusHistory(HASH);
+    restoreScroll.value = null;
+    // Read on down that history, then back to the Reflog the commit was chosen in.
+    scrollY = 3000;
+    showTab("reflog");
+    scrollY = 0;
+
+    focusHistory(HASH);
+    expect(activeTab.value).toBe("graph");
+    expect(restoreScroll.value).toBe(0);
   });
 });

@@ -31,6 +31,7 @@ beforeEach(() => {
   });
   navigation.setHistoryFilter(navigation.emptyFilter());
   navigation.focusedCommit.value = null;
+  stores.selectedRepo.value = "/repo";
   stores.commitHead.value = "head";
   stores.commitList.value = [commit("new"), commit("head"), commit("old")];
   // jsdom does not scroll.
@@ -41,6 +42,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   document.body.innerHTML = "";
 });
 
@@ -66,6 +68,15 @@ describe("Jump to HEAD", () => {
     jump.jumpToHead();
     expect(navigation.activeTab.value).toBe("graph");
     expect(navigation.focusedCommit.value).toBe("head");
+  });
+
+  it("ends at HEAD from another view, not where the graph was scrolled to", () => {
+    navigation.restoreScroll.value = null;
+    vi.spyOn(window, "scrollY", "get").mockReturnValue(4200);
+    navigation.showTab("reflog");
+    jump.jumpToHead();
+    // A position still to be restored would be scrolled to after HEAD.
+    expect(navigation.restoreScroll.value).toBeNull();
   });
 
   it("opens the history at HEAD when the graph has not loaded it", () => {

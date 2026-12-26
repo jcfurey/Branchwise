@@ -16,7 +16,8 @@ does not check out a branch or change Git refs.
 | Selected commits and expanded details                      | Cleared                                            | Cleared                                  |
 | Size of docked commit details                              | Kept: one size for every repository                | Reset                                    |
 
-Reloading an existing webview retains its search filters and vertical position as well as durable
+Reloading an existing webview, as when you move the graph's tab to another window, shows the same
+repository again, and retains its search filters and vertical position as well as durable
 preferences. Horizontal panning resets on reload; refreshing loaded history or resizing the graph
 preserves it within the available scroll range. Selecting a commit can reveal its lane.
 

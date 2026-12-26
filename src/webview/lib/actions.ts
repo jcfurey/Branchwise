@@ -121,6 +121,16 @@ function requestCommits(repo: string) {
   });
 }
 
+/** Ask for the details of a commit. Those shown stay until the answer. */
+function requestDetails(repo: string, hash: string) {
+  vscode.postMessage({
+    command: "commitDetails",
+    requestId: startGraphRequest("commitDetails", repo),
+    repo,
+    commitHash: hash
+  });
+}
+
 /** Drop the loaded rows and anything waiting for them, back to a first page. */
 function forgetHistory() {
   invalidateGraphRequest("loadCommits");
@@ -528,6 +538,12 @@ export function applyWebviewConfig(config: WebviewConfig): void {
   }
   maxCommits.value = Math.max(maxCommits.value, config.initialLoadCommits);
   refresh();
+  // The extension picks the date in the details by a setting too.
+  const repo = selectedRepo.value;
+  const open = expandedCommit.value;
+  if (repo !== undefined && open !== null && open !== UNCOMMITTED_CHANGES) {
+    requestDetails(repo, open);
+  }
 }
 
 /** Reload everything shown for the selected repository, keeping the rows until replies come. */
@@ -569,12 +585,7 @@ export function toggleCommitDetails(hash: string): void {
   });
   // The uncommitted row's panel loads its own data.
   if (hash !== UNCOMMITTED_CHANGES) {
-    vscode.postMessage({
-      command: "commitDetails",
-      requestId: startGraphRequest("commitDetails", repo),
-      repo,
-      commitHash: hash
-    });
+    requestDetails(repo, hash);
   }
 }
 
