@@ -188,6 +188,55 @@ describe("a rebase", () => {
     expect(await rebaseOnto("main")).toEqual({ stop: null, replayed: 4 });
   });
 
+  it("leaves the commits before an earlier merge of the target where they are", async () => {
+    git(["checkout", "-q", "-b", "topic"], repo);
+    commitFiles("on topic", { f: "topic\n" });
+    git(["checkout", "-q", "main"], repo);
+    commitFiles("on main", { f: "main\n" });
+    git(["checkout", "-q", "topic"], repo);
+    expect(() => git(["merge", "main"], repo)).toThrow();
+    const merge = commitFiles("merge main", { f: "both\n" });
+    git(["checkout", "-q", "main"], repo);
+    commitFiles("later", { g: "later\n" });
+    git(["checkout", "-q", "topic"], repo);
+
+    // Git picks "on topic" onto its old parent again, and then repeats the merge.
+    expect(await rebaseOnto("main")).toEqual({
+      stop: { hash: merge, subject: "merge main", files: ["f"] },
+      replayed: 1
+    });
+    expect(() => git(["rebase", "--rebase-merges", "main"], repo)).toThrow();
+    expect(realStop().files).toEqual(["f"]);
+    const done = readFileSync(path.join(repo, ".git", "rebase-merge", "done"), "utf8");
+    expect(done.trim().split("\n").at(-1)).toContain(`merge -C ${merge.slice(0, 7)}`);
+    git(["rebase", "--abort"], repo);
+  });
+
+  it("keeps commits that share no history with the target, and merges them again", async () => {
+    git(["checkout", "-q", "--orphan", "other"], repo);
+    const other = commitFiles("other", { f: "other\n" });
+    const [onto, base] = [other, gitOutput(["rev-parse", "main"], repo)];
+    git(["checkout", "-q", "-b", "topic", "main"], repo);
+    commitFiles("topic", { t: "t\n" });
+
+    // Git starts at the first commit of each history as it is.
+    expect(await rebaseOnto(onto)).toEqual({ stop: null, replayed: 2 });
+    git(["rebase", "-q", "--rebase-merges", onto], repo);
+    expect(gitOutput(["rev-parse", "topic^"], repo)).toBe(base);
+
+    git(["checkout", "-q", "other"], repo);
+    git(["rm", "-q", "-f", "f"], repo);
+    commitFiles("moved", { o: "o\n" });
+    git(["checkout", "-q", "topic"], repo);
+    git(["merge", "-q", "--allow-unrelated-histories", "-m", "both", "other"], repo);
+    git(["checkout", "-q", "main"], repo);
+    commitFiles("on main", { m: "m\n" });
+    git(["checkout", "-q", "topic"], repo);
+    expect(await rebaseOnto("main")).toEqual({ stop: null, replayed: 4 });
+    git(["rebase", "-q", "--rebase-merges", "main"], repo);
+    expect(gitOutput(["ls-files"], repo)).toBe("f\nm\no\nt");
+  });
+
   it("replays nothing onto a commit the branch already contains", async () => {
     const base = head();
     commitFiles("ahead", { a: "a\n" });

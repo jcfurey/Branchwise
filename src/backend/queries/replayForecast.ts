@@ -99,7 +99,10 @@ async function withScratchObjects<T>(
       const { stdout, code } = await read(
         [
           ...MERGE_TREE,
-          ...(base === null ? [] : [`--merge-base=${await orEmpty(base)}`]),
+          base === null
+            ? // A rebase repeats such a merge without a question.
+              "--allow-unrelated-histories"
+            : `--merge-base=${await orEmpty(base)}`,
           ours,
           await orEmpty(theirs)
         ],
@@ -188,34 +191,23 @@ async function replayList(
 
 /**
  * Replay a branch onto `onto` as `git rebase --rebase-merges onto` does, which is how Branchwise
- * rebases. The first-parent line from HEAD starts at `onto`. A side branch that forks from
- * outside the range keeps its fork point. Each commit is picked onto the replayed copy of its
- * parent, and each merge is merged afresh from its replayed parents, unless nothing under it
- * changed. Commits whose change `onto` already has are dropped.
+ * rebases. What forks from `base`, the merge base with HEAD, starts at `onto` instead; what forks
+ * from another commit outside the range, as after a merge of `onto`, keeps its fork point. Each
+ * commit is picked onto the replayed copy of its parent, and each merge is merged afresh from its
+ * replayed parents, unless nothing under it changed. Commits whose change `onto` already has are
+ * dropped.
  */
 async function replayBranch(
   replayer: Replayer,
   onto: string,
-  head: string,
+  base: string,
   commits: Commit[]
 ): Promise<ReplayForecast> {
-  const byHash = new Map(commits.map((commit) => [commit.hash, commit]));
-  const firstParentLine = new Set<string>();
-  for (let hash = head; byHash.has(hash); hash = byHash.get(hash)!.parents[0] ?? "") {
-    firstParentLine.add(hash);
-  }
   const replayedAs = new Map<string, string>();
   /** Where parent `index` of `commit` stands once the commits before it are replayed. */
   const placed = (commit: Commit, index: number) => {
     const parent = commit.parents[index];
-    if (parent === undefined) {
-      return onto;
-    }
-    const copy = replayedAs.get(parent);
-    if (copy !== undefined) {
-      return copy;
-    }
-    return index === 0 && firstParentLine.has(commit.hash) ? onto : parent;
+    return parent === undefined || parent === base ? onto : (replayedAs.get(parent) ?? parent);
   };
   const replay = async (
     commit: Commit,
@@ -244,8 +236,8 @@ async function replayBranch(
       continue;
     }
     const parents = commit.parents.map((_, index) => placed(commit, index));
-    if (parents.length > 0 && parents.every((parent, index) => parent === commit.parents[index])) {
-      // Nothing under the commit changed, so Git keeps it as it is.
+    if (parents.every((parent, index) => parent === commit.parents[index])) {
+      // Nothing under the commit changed, so Git keeps it as it is, also one without parents.
       replayedAs.set(commit.hash, commit.hash);
       replayed += 1;
       continue;
@@ -370,11 +362,17 @@ export async function loadReplayForecast(
       if (code === 0) {
         return { stop: null, replayed: 0 };
       }
-      const commits = await branchCommits(git, onto, head);
+      const [commits, bases] = await Promise.all([
+        branchCommits(git, onto, head),
+        // Exits with 1 when the histories have nothing in common.
+        readGitCode(git, ["merge-base", onto, head], [0, 1])
+      ]);
       if (commits === null) {
         return { stop: null, replayed: 0, skipped: "limit" };
       }
-      return withScratchObjects(git, (replayer) => replayBranch(replayer, onto, head, commits));
+      return withScratchObjects(git, (replayer) =>
+        replayBranch(replayer, onto, bases.stdout.trim(), commits)
+      );
     });
   }
   if (query.commits.length > REPLAY_FORECAST_LIMIT) {
