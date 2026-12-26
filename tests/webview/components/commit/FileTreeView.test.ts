@@ -38,7 +38,8 @@ const ENGLISH: Record<string, string> = {
   tooltipDeletion: "{0} line deleted",
   tooltipDeletions: "{0} lines deleted",
   tooltipBinaryFile: "Git has no text diff for this file, so there is nothing to open.",
-  tooltipRenamedTo: "Renamed from {0} to {1}"
+  tooltipRenamedTo: "Renamed from {0} to {1}",
+  showMoreRefs: "Show {0} more ({1} hidden)"
 };
 
 /** The key-name strings `setupWebviewTest` installs, put back after a test swaps them. */
@@ -63,6 +64,8 @@ const buttons = () => [...host.querySelectorAll<HTMLButtonElement>("li > button"
 const names = () => buttons().map((button) => button.querySelector("span")?.textContent);
 const entry = (name: string, nth = 0) =>
   buttons().filter((button) => button.querySelector("span")?.textContent === name)[nth]!;
+/** The button below the entries that shows the next ones, while some are left out. */
+const showMore = () => host.querySelector<HTMLButtonElement>("ul + button") ?? undefined;
 /** Click `target` the way a pointer does, reporting how many clicks came in a row. */
 const clickTimes = (target: Element, ...counts: Array<number>) =>
   act(() => {
@@ -616,6 +619,9 @@ describe("structure", () => {
     const deep = `${"f/".repeat(2000)}leaf.ts`;
 
     show([changed(deep)]);
+    for (let more = showMore(); more !== undefined; more = showMore()) {
+      act(() => more!.click());
+    }
 
     expect(buttons()).toHaveLength(2001);
     expect(entry("leaf.ts").textContent).toBe("leaf.ts(+1|-0)M");
@@ -627,18 +633,35 @@ describe("structure", () => {
     expect(buttons()).toHaveLength(1);
   });
 
-  // Thousands of rows take a few seconds under coverage instrumentation on a busy runner.
-  it("renders a large commit and toggles one of its folders", () => {
+  it("renders a large commit a page at a time and toggles one of its folders", () => {
+    // 5,450 entries: 50 folders of 8 folders each, and 100 files in each of the 50.
     const changes = Array.from({ length: 5000 }, (_, index) =>
       changed(`top${index % 50}/sub${index % 400}/file${index}.ts`)
     );
+    const items = () => [...host.querySelectorAll("li")];
+    speakEnglish();
 
     show(changes);
-    expect(buttons()).toHaveLength(5450);
+    expect(items()).toHaveLength(1000);
+    expect(showMore()!.textContent).toBe("Show 1000 more (4450 hidden)");
+    const last = items().at(-1)!;
 
+    // Closing a folder brings as many of the later entries into the page.
     act(() => entry("top0").click());
-    expect(buttons()).toHaveLength(5450 - 108);
+    expect(items()).toHaveLength(1000);
+    expect(items()[1000 - 1 - 108]).toBe(last);
+    expect(showMore()!.textContent).toBe("Show 1000 more (4342 hidden)");
+
+    act(() => showMore()!.click());
+    expect(items()).toHaveLength(2000);
+    expect(items()[1000 - 1 - 108]).toBe(last);
   }, 30_000);
+
+  it("renders a commit of ordinary size whole", () => {
+    show(Array.from({ length: 300 }, (_, index) => changed(`src/part${index % 9}/f${index}.ts`)));
+    expect(buttons()).toHaveLength(1 + 9 + 300);
+    expect(showMore()).toBeUndefined();
+  });
 });
 
 describe("inside the commit table", () => {
