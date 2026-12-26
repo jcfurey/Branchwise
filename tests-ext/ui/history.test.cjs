@@ -182,9 +182,12 @@ async function focusGraphControl(selector) {
   await until(
     () =>
       graph.evaluate(`(() => {
+      // Older VS Code gives a revealed panel the focus, takes it back and gives it again, so
+      // the control has to have kept it since the last look.
       const control = document.querySelector(${JSON.stringify(selector)});
+      const kept = document.hasFocus() && document.activeElement === control;
       control?.focus({ preventScroll: true });
-      return document.hasFocus() && document.activeElement === control;
+      return kept;
     })()`),
     `keyboard focus on ${selector}`
   );
