@@ -12,6 +12,7 @@ import { rpcClient } from "./lib/rpc/rpc-client";
 import { shellText } from "./lib/shell-text";
 import { initializeStores, selectedRepo } from "./lib/stores";
 import { repoListStore } from "./lib/stores/repo-list.store";
+import { ensureStylesheet } from "./lib/stylesheet";
 import { vscode } from "./lib/vscode";
 import { initializeWebviewConfig } from "./lib/webview-config";
 import { LoadingPage } from "./pages/LoadingPage";
@@ -70,7 +71,11 @@ function Page() {
 
 async function start(root: HTMLElement) {
   try {
-    const { l10n, config } = await rpcClient.request("webview.initialize", null);
+    // The page measures its own layout, so it waits for its styles.
+    const [{ l10n, config }] = await Promise.all([
+      rpcClient.request("webview.initialize", null),
+      ensureStylesheet()
+    ]);
     window.l10n = l10n;
     initializeWebviewConfig(config);
     initializeStores(config.initialLoadCommits);

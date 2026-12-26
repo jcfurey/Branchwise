@@ -8,6 +8,10 @@ Branchwise's history up to 0.9.7, including how it replaced the code it inherite
 
 ## [Unreleased]
 
+### Fixed
+
+- The graph no longer stays blank or unstyled after it was closed while loading for the first time, which left an empty copy of its files in VS Code's cache.
+
 ## [0.20.2] - 2026-12-14
 
 ### Changed

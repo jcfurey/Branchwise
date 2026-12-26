@@ -4453,6 +4453,50 @@ suite("Branchwise workflow UI", function () {
       mobile: false
     });
   });
+  test("recovers when VS Code cached the page's script and stylesheet empty", async () => {
+    const dir = directory();
+    init(dir);
+    commit("f", "cached base", dir);
+    await openRepo(dir);
+    // Closing the graph while it first loads can leave its files empty in the cache of VS Code's
+    // webviews, under the ETag of the whole file. Leave them that way, then open a new page.
+    const emptied = await until(
+      () =>
+        graph.evaluate(`(async () => {
+        const emptied = [];
+        for (const name of await caches.keys()) {
+          const cache = await caches.open(name);
+          for (const request of await cache.keys()) {
+            const file = /web\\.min\\.(?:css|js)$/.exec(request.url)?.[0];
+            if (file === undefined) continue;
+            const { headers } = await cache.match(request);
+            await cache.put(request, new Response("", { headers }));
+            emptied.push(file);
+          }
+        }
+        return emptied.length === 2 ? emptied.toSorted() : null;
+      })()`),
+      "cached page files"
+    );
+    assert.deepEqual(emptied, ["web.min.css", "web.min.js"]);
+    try {
+      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+      await openRepo(dir);
+      const page = await graph.evaluate(`({
+        scripts: [...document.querySelectorAll("script[src]")].map((script) => new URL(script.src).search),
+        styles: [...document.querySelectorAll('link[rel="stylesheet"]')].map((link) => new URL(link.href).search),
+        rules: document.querySelector('link[rel="stylesheet"]').sheet.cssRules.length
+      })`);
+      assert.deepEqual(page.scripts, ["", "?reload=1"]);
+      assert.deepEqual(page.styles, ["?reload=1"]);
+      assert.ok(page.rules > 0, "the page has its styles");
+    } finally {
+      await graph.evaluate(
+        "(async () => { for (const name of await caches.keys()) await caches.delete(name); return true; })()"
+      );
+    }
+  });
+
   test("shows a graph error and retries after a Git configuration failure is repaired", async () => {
     const dir = directory();
     init(dir);

@@ -74,7 +74,11 @@ it.each(["show-ref", "log", "remote"])("propagates %s failures", async (command)
 it("does not report a clean working tree when status fails", async () => {
   const client = createGit(repo, "git");
   vi.spyOn(client, "status").mockRejectedValue(new Error("index unreadable"));
-  await expect(loadCommits(client, input)).rejects.toThrow("index unreadable");
+  // Signatures are read beside the status. Left running after it fails, that Git process can keep
+  // the folder locked on a busy Windows runner for longer than the clean-up tries.
+  await expect(loadCommits(client, { ...input, showSignatures: false })).rejects.toThrow(
+    "index unreadable"
+  );
 });
 
 it("treats an unborn repository as a successful empty result", async () => {
