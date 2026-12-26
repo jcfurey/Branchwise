@@ -8,6 +8,7 @@ import { createGit } from "@/backend/gitClient";
 import { loadAppliedCommits } from "@/backend/queries/appliedCommits";
 import { loadCommitStats } from "@/backend/queries/commitStats";
 import { loadConflictForecast } from "@/backend/queries/conflictForecast";
+import { loadTree } from "@/backend/queries/tree";
 
 import { git, gitOutput, makeRepo } from "@tests/backend/helpers";
 
@@ -91,6 +92,18 @@ it("does not download files to mark the commits of a branch that HEAD already ha
 
   expect(objects()).toBe(before);
   expect(applied).toMatchObject({ skipped: true, applied: [] });
+});
+
+it("does not download files to list every file of a commit", async () => {
+  const before = objects();
+
+  const { entries } = await loadTree(createGit(clone, "git"), older);
+
+  expect(objects()).toBe(before);
+  expect(entries).toEqual([
+    { path: "a", kind: "file" },
+    { path: "f", kind: "file" }
+  ]);
 });
 
 it("still counts and forecasts in a clone that only left out large files", async () => {

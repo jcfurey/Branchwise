@@ -43,7 +43,7 @@ const actions = () =>
     .map((message) => message.action);
 
 const file = (path: string, kind: TreeEntry["kind"] = "file"): TreeEntry =>
-  kind === "submodule" ? { path, kind, size: null, commit: GITLINK } : { path, kind, size: 3 };
+  kind === "submodule" ? { path, kind, commit: GITLINK } : { path, kind };
 
 const TREE: Array<TreeEntry> = [
   file("README.md"),

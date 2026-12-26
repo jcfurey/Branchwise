@@ -111,7 +111,7 @@ describe("commitDetails input", () => {
 
   // The wrapper that records Git's command lines is a shell script.
   it.skipIf(process.platform === "win32")(
-    "starts one show and two diff-tree processes, and none for a refused call",
+    "starts one show that looks for no renames and one diff-tree, and none for a refused call",
     async () => {
       const { repo, head } = twoCommits();
       const log = path.join(tempDir(), "commands.log");
@@ -147,12 +147,8 @@ describe("commitDetails input", () => {
         .readFileSync(log, "utf8")
         .trimEnd()
         .split("\n")
-        .map((line) => / (show|diff-tree) (\S+)/.exec(line)?.slice(1).join(" "));
-      expect(commands.toSorted()).toEqual([
-        "diff-tree --name-status",
-        "diff-tree --numstat",
-        "show --quiet"
-      ]);
+        .map((line) => / (show|diff-tree) (\S+ \S+)/.exec(line)?.slice(1).join(" "));
+      expect(commands).toEqual(["show --quiet --no-renames", "diff-tree --raw --numstat"]);
     }
   );
 });

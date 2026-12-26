@@ -197,8 +197,6 @@ export type SplitAssignment = Array<number | number[]>;
 export type TreeEntry = {
   path: string;
   kind: "file" | "executable" | "symlink" | "submodule";
-  /** The blob's size in bytes, or null for a submodule. */
-  size: number | null;
   /** The commit a submodule records. Only submodules carry it. */
   commit?: string;
 };

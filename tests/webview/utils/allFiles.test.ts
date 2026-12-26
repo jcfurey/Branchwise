@@ -8,7 +8,7 @@ import { setupWebviewTest } from "@tests/webview/test-utils";
 
 beforeAll(() => setupWebviewTest());
 
-const file = (path: string): TreeEntry => ({ path, kind: "file", size: 1 });
+const file = (path: string): TreeEntry => ({ path, kind: "file" });
 
 /** Each row as its depth in dots, then its name, with "/" after a folder's. */
 const shown = (rows: Array<TreeRow>) =>
