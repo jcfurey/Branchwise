@@ -29,9 +29,6 @@ export const STRIP_WIDTH = 10;
 /** Below this height, in CSS pixels, the strip would be too short to point at anything. */
 const SHORTEST_STRIP = 24;
 
-/** The property on the table's container that holds the room kept for the strip. */
-const GUTTER_PROPERTY = "--overview-gutter";
-
 /**
  * The theme colour of each kind, plus the visible band and the strip's edge, as utilities whose
  * computed `color` the canvas reads. Written out whole so that Tailwind finds them.
@@ -205,7 +202,9 @@ export function OverviewStrip({ containerRef, markers, rows, expandedRow }: Over
     const geometry = measure(container, latest.current.body.rows);
     const shown = geometry?.shown === true;
     strip.hidden = !shown;
-    container.style.setProperty(GUTTER_PROPERTY, shown ? `${STRIP_WIDTH}px` : "0px");
+    // Set as the padding itself: a custom property would be inherited by every row of the table,
+    // and reading the colours below would then work out the style of all of them again.
+    container.style.paddingRight = shown ? `${STRIP_WIDTH}px` : "0px";
     if (!geometry || !shown) {
       return;
     }
@@ -277,7 +276,7 @@ export function OverviewStrip({ containerRef, markers, rows, expandedRow }: Over
       window.removeEventListener("resize", schedule);
       observer.disconnect();
       themes.disconnect();
-      container?.style.removeProperty(GUTTER_PROPERTY);
+      container?.style.removeProperty("padding-right");
     };
   }, [containerRef]);
 

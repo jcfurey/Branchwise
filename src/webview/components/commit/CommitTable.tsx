@@ -91,8 +91,20 @@ const inPreview = (relation: BranchRelation | undefined) =>
 const NARROWEST_GRAPH = 64;
 const WIDEST_GRAPH = 240;
 
-/** The custom property each cell's `<col>` takes its width from; the description has none. */
-const COLUMN_WIDTHS = ["--col-graph", undefined, "--col-date", "--col-author", "--col-commit"];
+/**
+ * `width`, up to the room `useColumnFit` leaves the graph once the other columns gave way. The
+ * graph has a scrollbar of its own for the lanes that are cut off.
+ */
+const withinGraphRoom = (width: string) => `min(${width}, var(--graph-room, 100vw))`;
+
+/** The width of each cell's `<col>`, from the custom properties; the description has none. */
+const COLUMN_WIDTHS = [
+  withinGraphRoom("var(--col-graph)"),
+  undefined,
+  "var(--col-date)",
+  "var(--col-author)",
+  "var(--col-commit)"
+];
 
 /** The width of the Changes column, in pixels: room for `+12345 −12345`. It cannot be resized. */
 const CHANGES_COLUMN = 104;
@@ -282,10 +294,13 @@ export function CommitTable({
   );
 
   const contentWidth = graphWidth(layout) + GRAPH_PADDING;
-  const resize = useColumnResize(Math.min(Math.max(contentWidth, NARROWEST_GRAPH), WIDEST_GRAPH));
-  const { containerRef, headRef, resizing } = resize;
+  const graphColumn = Math.min(Math.max(contentWidth, NARROWEST_GRAPH), WIDEST_GRAPH);
+  const { showChangesColumn, commitHoverCards } = getWebviewConfig();
+  const resize = useColumnResize(graphColumn);
+  const { containerRef, columnsRef, headRef, resizing } = resize;
+  // Fitted before the graph's viewport measures its column, which the fit may have narrowed.
+  useColumnFit(containerRef, headRef, columnsRef, graphColumn, showChangesColumn);
   const scroll = useGraphScroll(containerRef, headRef, contentWidth);
-  useColumnFit(containerRef, headRef);
   // Written by the table's handlers and read by the graph alone, so hovering redraws only dots.
   const hovered = useSignal<string | null>(null);
   // Read here, so that a new density or column choice redraws the open graph at once.
@@ -304,7 +319,6 @@ export function CommitTable({
   const focusedLoaded = focusedHash !== null && rowOf.has(focusedHash);
   const tabStop = focusedLoaded ? focusedHash : commits[0]?.hash;
 
-  const { showChangesColumn, commitHoverCards } = getWebviewConfig();
   const bodyRef = useRef<HTMLTableSectionElement>(null);
   useCommitStatsLoader(
     bodyRef,
@@ -406,6 +420,10 @@ export function CommitTable({
     />
   );
   const heading = "relative h-8 truncate border-b border-line px-3 text-left font-semibold";
+  // The message takes all the room it can get, so a table that sizes itself gives the graph no
+  // more than its heading needs, whatever its `<col>` says. A minimum on the heading it does heed.
+  const graphHeading =
+    columnWidths.value === null ? `min-width: ${withinGraphRoom(`${graphColumn}px`)};` : undefined;
   const last = shown.at(-1);
 
   /** What a heading holds besides its grips: its title, and the graph's and message's controls. */
@@ -458,7 +476,7 @@ export function CommitTable({
   return (
     <div
       ref={containerRef}
-      class="relative pr-[var(--overview-gutter,0px)]"
+      class="relative"
       style={{ "--row-height": `${height}px` }}
       data-branch-preview={preview?.name}
     >
@@ -499,11 +517,11 @@ export function CommitTable({
         onWheel={scroll.onWheel}
         {...drag}
       >
-        <colgroup>
+        <colgroup ref={columnsRef}>
           {shown.map((column) => {
             const width = COLUMN_WIDTHS[column];
             return (
-              <col key={column} style={width === undefined ? undefined : `width: var(${width})`} />
+              <col key={column} style={width === undefined ? undefined : `width: ${width};`} />
             );
           })}
           {showChangesColumn && <col style={{ width: `${CHANGES_COLUMN}px` }} />}
@@ -521,6 +539,7 @@ export function CommitTable({
                 <th
                   key={column}
                   class={column === 0 && scroll.overflow ? `${heading} pb-2` : heading}
+                  style={column === 0 ? graphHeading : undefined}
                 >
                   {before !== undefined && grip(before, "left")}
                   {headingContent(column)}

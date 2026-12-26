@@ -1,14 +1,20 @@
 import type { RefObject } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
+import { graphRoom, lastWidth } from "@/webview/components/commit/useColumnFit";
 import { DESCRIPTION_COLUMN, RESIZABLE_COLUMNS } from "@/webview/constants";
 import { saveColumnWidths, setColumnWidths } from "@/webview/lib/actions";
 import { columnWidths, repoStates, selectedRepo, shownColumns } from "@/webview/lib/stores";
-import { MIN_COLUMN, moveBoundary } from "@/webview/utils/columns";
+import { GRAPH_COLUMN, MIN_COLUMN, moveBoundary } from "@/webview/utils/columns";
 
 export type ColumnResize = {
-  /** Element whose style holds the widths that the `<col>` elements read. */
+  /** Element that holds the table and what is drawn over it. */
   containerRef: RefObject<HTMLDivElement | null>;
+  /**
+   * The table's `<colgroup>`, whose style holds the widths that its `<col>` elements read. No row
+   * is inside it, so a new width does not make the browser work out the style of every row.
+   */
+  columnsRef: RefObject<HTMLTableColElement | null>;
   /** Header row, whose cells show the widths the browser laid out. */
   headRef: RefObject<HTMLTableRowElement | null>;
   /** Whether a boundary follows the pointer. */
@@ -21,6 +27,9 @@ export type ColumnResize = {
 
 /** Custom properties that size the `<col>` elements, in the order of the stored widths. */
 const WIDTH_PROPERTIES = ["--col-graph", "--col-date", "--col-author", "--col-commit"];
+
+/** Where the graph's width is in the stored widths. */
+const GRAPH_SLOT = RESIZABLE_COLUMNS.indexOf(GRAPH_COLUMN);
 
 /** Pixels one arrow key press moves a boundary. */
 const KEY_STEP = 8;
@@ -47,12 +56,6 @@ type Drag = {
 };
 
 /**
- * Width stored for a hidden column when a resize stores the widths of a table that sized itself.
- * The browser never laid that column out, so this stands in: about as wide as the commit column.
- */
-const UNMEASURED_WIDTH = 80;
-
-/**
  * Width the browser gave the header cell of column `index`, padding included, or `undefined`
  * while that column is hidden. The header draws the shown columns only, in table order.
  */
@@ -73,12 +76,20 @@ function descriptionWidth(row: HTMLTableRowElement) {
   return cellWidth(row, DESCRIPTION_COLUMN) ?? 0;
 }
 
-/** Widths a resize starts from: the stored ones, else the laid-out ones, in usable whole pixels. */
-function startingWidths(row: HTMLTableRowElement) {
+/**
+ * Widths a resize starts from: the stored ones, else the laid-out ones, in usable whole pixels. A
+ * column that is not on screen keeps the width it last had. The graph starts from the width it is
+ * shown at where the table has no room for the stored one, so that its boundary moves at once.
+ */
+function startingWidths(row: HTMLTableRowElement, columns: HTMLElement | null) {
   const widths =
     columnWidths.peek() ??
-    RESIZABLE_COLUMNS.map((index) => cellWidth(row, index) ?? UNMEASURED_WIDTH);
-  return widths.map((width) => Math.max(MIN_COLUMN, Math.round(width)));
+    RESIZABLE_COLUMNS.map((index) => cellWidth(row, index) ?? lastWidth(index));
+  const room = graphRoom(columns);
+  return widths.map((width, slot) => {
+    const shown = slot === GRAPH_SLOT ? Math.min(width, room) : width;
+    return Math.max(MIN_COLUMN, Math.round(shown));
+  });
 }
 
 function sameWidths(a: Array<number>, b: Array<number>) {
@@ -101,14 +112,14 @@ function resized(widths: Array<number>, boundary: number, delta: number, descrip
 }
 
 /** Size every column, or only suggest the graph width while the browser sizes the table. */
-function showWidths(container: HTMLElement, widths: Array<number> | null, graphColumn: number) {
+function showWidths(columns: HTMLElement, widths: Array<number> | null, graphColumn: number) {
   const shown = widths?.map((width) => Math.max(MIN_COLUMN, width)) ?? [graphColumn];
   WIDTH_PROPERTIES.forEach((property, slot) => {
     const width = shown[slot];
     if (width === undefined) {
-      container.style.removeProperty(property);
+      columns.style.removeProperty(property);
     } else {
-      container.style.setProperty(property, `${width}px`);
+      columns.style.setProperty(property, `${width}px`);
     }
   });
 }
@@ -127,12 +138,13 @@ function restoreWidths({ repo, replaced }: Drag) {
 
 /**
  * Resize the commit table columns by dragging or arrow keys on the boundaries between them. A
- * drag writes its widths straight to the container, so the rows do not render again while the
+ * drag writes its widths straight to the `<colgroup>`, so the rows do not render again while the
  * pointer moves, except once when a table that sized itself switches to fixed widths. The widths
  * are saved on release.
  */
 export function useColumnResize(graphColumn: number): ColumnResize {
   const containerRef = useRef<HTMLDivElement>(null);
+  const columnsRef = useRef<HTMLTableColElement>(null);
   const headRef = useRef<HTMLTableRowElement>(null);
   const drag = useRef<Drag | null>(null);
   const latestGraphColumn = useRef(graphColumn);
@@ -143,15 +155,11 @@ export function useColumnResize(graphColumn: number): ColumnResize {
 
   /** A drag's widths win over the stored ones, so that a render in between cannot undo a move. */
   function apply() {
-    const container = containerRef.current;
+    const columns = columnsRef.current;
     const current = drag.current;
-    if (container !== null) {
+    if (columns !== null) {
       const moved = current !== null && current.widths !== current.start;
-      showWidths(
-        container,
-        moved ? current.widths : columnWidths.peek(),
-        latestGraphColumn.current
-      );
+      showWidths(columns, moved ? current.widths : columnWidths.peek(), latestGraphColumn.current);
     }
   }
 
@@ -217,7 +225,7 @@ export function useColumnResize(graphColumn: number): ColumnResize {
       return;
     }
     event.preventDefault();
-    const start = startingWidths(row);
+    const start = startingWidths(row, columnsRef.current);
     const onMove = (move: MouseEvent) => follow(current, move);
     const onEnd = () => release(current);
     const current: Drag = {
@@ -252,7 +260,8 @@ export function useColumnResize(graphColumn: number): ColumnResize {
       return;
     }
     event.preventDefault();
-    const next = resized(startingWidths(row), boundary, delta, descriptionWidth(row));
+    const start = startingWidths(row, columnsRef.current);
+    const next = resized(start, boundary, delta, descriptionWidth(row));
     if (next !== null) {
       saveColumnWidths(next.widths);
     }
@@ -284,5 +293,5 @@ export function useColumnResize(graphColumn: number): ColumnResize {
     []
   );
 
-  return { containerRef, headRef, resizing, startResize, nudge };
+  return { containerRef, columnsRef, headRef, resizing, startResize, nudge };
 }

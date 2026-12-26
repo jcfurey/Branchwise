@@ -85,7 +85,7 @@ Set `branchwise.dragAndDrop` to `false` to turn dragging off; clicking, selectin
 
 ## Wide graphs
 
-Branch lines stay within the **Graph** column, including after column resizing. When the lanes do not fit, use the horizontal scrollbar under the Graph heading, a horizontal trackpad gesture, or **Shift+mouse wheel** over the graph. The scrollbar also accepts keyboard arrow keys when focused. Only the lanes move sideways; commit text stays in place, and commit selection and expanded details remain aligned. Drag the boundary beside **Graph** to give the lanes more room.
+The **Graph** column is as wide as its lanes need, up to 240 pixels, until you resize the columns. Branch lines stay within it, including after column resizing. When the lanes do not fit, use the horizontal scrollbar under the Graph heading, a horizontal trackpad gesture, or **Shift+mouse wheel** over the graph. The scrollbar also accepts keyboard arrow keys when focused. Only the lanes move sideways; commit text stays in place, and commit selection and expanded details remain aligned. Drag the boundary beside **Graph** to give the lanes more room.
 
 The column headings and graph scrollbar stay below the main controls as you scroll down the history, including when the controls wrap in a narrow window. Normal mouse-wheel scrolling still moves vertically.
 
@@ -97,7 +97,7 @@ The `branchwise.rowDensity` setting makes the rows `compact` (20 pixels), `defau
 
 To choose which columns show, right-click the column headings and tick or untick **Date**, **Author** and **ID**. From the keyboard, **Settings & Tools → Columns…** opens the same choice as checkboxes. **Graph** and **Message** always show. The **Changes** column has its own setting, `branchwise.showChangesColumn`, and is not in this choice. A hidden column gives its room to **Message**, and comes back at the width it had when you show it again. The choice is kept per repository, like column widths.
 
-In a narrow graph, such as an editor split in two or one with docked details beside it, the columns you chose give way so that the message stays readable: while **Message** has under 200 pixels, **ID** is left out first, then **Author**, then **Date**, and they come back in the reverse order once there is room for them with some to spare. Your choice of columns and their widths are not changed, and the **Changes** column, which you turn on yourself, always stays. Hiding a column only changes what the table shows: a screen reader still hears each row's full summary, author and age included.
+In a narrow graph, such as an editor split in two or one with docked details beside it, the columns you chose give way so that the message stays readable: while **Message** has under 200 pixels, **ID** is left out first, then **Author**, then **Date**, and they come back in the reverse order once there is room for them with some to spare. When leaving all three out is not enough, the **Graph** column becomes narrower too, and is as wide as before once there is room again. Your choice of columns and their widths are not changed, and the **Changes** column, which you turn on yourself, always stays. Hiding a column only changes what the table shows: a screen reader still hears each row's full summary, author and age included.
 
 ## Overview strip
 

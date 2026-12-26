@@ -126,7 +126,7 @@ describe("the column headings' menu", () => {
     expect([...cellsOf("b")].some((cell) => cell.textContent?.includes("Ann Lee"))).toBe(false);
     // The message's <col> has no width, so it takes what the author column left.
     expect(colWidths()).toEqual([
-      "width: var(--col-graph);",
+      "width: min(var(--col-graph), var(--graph-room, 100vw));",
       null,
       "width: var(--col-date);",
       "width: var(--col-commit);"
@@ -147,7 +147,7 @@ describe("the column headings' menu", () => {
     choose("Author");
     expect(headings()).toEqual(["Graph", "Message", "Date", "Author", "ID"]);
     expect(colWidths()).toContain("width: var(--col-author);");
-    expect(host.firstElementChild!.getAttribute("style")).toContain("--col-author: 120px");
+    expect(host.querySelector("colgroup")!.getAttribute("style")).toContain("--col-author: 120px");
     expect(saved()).toEqual([{ hiddenColumns: ["author"] }, { hiddenColumns: [] }]);
   });
 

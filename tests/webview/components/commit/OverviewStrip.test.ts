@@ -132,7 +132,7 @@ it("draws the whole history beside the table, kept out of the keyboard's way", (
   // From the body's top to the bottom of the window, at one canvas pixel per CSS pixel.
   expect(element.style.height).toBe(`${WINDOW - BODY_TOP}px`);
   expect([element.width, element.height]).toEqual([10, WINDOW - BODY_TOP]);
-  expect(host.firstElementChild!.getAttribute("style")).toContain("--overview-gutter: 10px");
+  expect(host.firstElementChild!.getAttribute("style")).toContain("padding-right: 10px");
   expect(drawn.some((step) => step.call === "fillRect")).toBe(true);
   // No row of the table is drawn as an element of the strip.
   expect(strip()!.querySelectorAll("*")).toHaveLength(9);
@@ -190,7 +190,7 @@ it("redraws once per frame while the window scrolls", () => {
 it("hides itself when every row fits on screen", () => {
   draw(history(20));
   expect(strip()!.hidden).toBe(true);
-  expect(host.firstElementChild!.getAttribute("style")).toContain("--overview-gutter: 0px");
+  expect(host.firstElementChild!.getAttribute("style")).toContain("padding-right: 0px");
   draw(history(500));
   expect(strip()!.hidden).toBe(false);
 });
@@ -208,7 +208,7 @@ it("marks the selection and the open details, and leaves when the setting is off
   try {
     draw(commits);
     expect(strip()).toBeNull();
-    expect(host.firstElementChild!.getAttribute("style") ?? "").not.toContain("--overview-gutter");
+    expect(host.firstElementChild!.getAttribute("style") ?? "").not.toContain("padding-right");
   } finally {
     act(() => restore());
   }

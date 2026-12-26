@@ -4700,7 +4700,7 @@ suite("Branchwise workflow UI", function () {
       git(["remote", "add", "origin", dir], dir);
       const base = git(["rev-parse", "HEAD"], dir);
       const tree = git(["rev-parse", "HEAD^{tree}"], dir);
-      sideBranches(dir, base, "lane-", 16, (i) => `preferences-lane-${i}`);
+      sideBranches(dir, base, "lane-", 24, (i) => `preferences-lane-${i}`);
       const remote = git(["commit-tree", tree, "-p", base, "-m", "preferences-remote-only"], dir);
       git(["update-ref", "refs/remotes/origin/topic", remote], dir);
     }
@@ -5122,7 +5122,7 @@ suite("Branchwise workflow UI", function () {
         init(dir);
         commit("base", "wide-base", dir);
         const base = git(["rev-parse", "HEAD"], dir);
-        sideBranches(dir, base, "lane-", 14, (i) => `wide-lane-${i}`);
+        sideBranches(dir, base, "lane-", 24, (i) => `wide-lane-${i}`);
         await openRepo(dir);
         const measure = () =>
           graph.evaluate(`(() => {
@@ -5138,9 +5138,13 @@ suite("Branchwise workflow UI", function () {
     })()`);
         await until(async () => {
           const state = await measure();
-          return state.rows.length === 15 && state.scrollWidth > state.width;
+          return state.rows.length === 25 && state.scrollWidth > state.width;
         }, "wide graph overflow");
         let before = await measure();
+        assert.ok(
+          Math.abs(before.width - 240) <= 1,
+          `the column is as wide as lanes may make it, not ${before.width}px`
+        );
         assert.ok(
           before.clipRight <= before.descriptionLeft + 1,
           "graph cannot paint over description"

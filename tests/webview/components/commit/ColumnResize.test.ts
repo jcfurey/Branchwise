@@ -18,7 +18,7 @@ type HarnessProps = {
   graphColumn?: number;
   cells?: number;
   attachHead?: boolean;
-  attachContainer?: boolean;
+  attachColumns?: boolean;
 };
 
 let host: HTMLDivElement;
@@ -31,16 +31,17 @@ function Harness({
   graphColumn = 77,
   cells = 5,
   attachHead = true,
-  attachContainer = true
+  attachColumns = true
 }: HarnessProps) {
   renders += 1;
   resize = useColumnResize(graphColumn);
   return h(
     "div",
-    attachContainer ? { ref: resize.containerRef } : {},
+    { ref: resize.containerRef },
     h(
       "table",
       null,
+      h("colgroup", attachColumns ? { ref: resize.columnsRef } : {}),
       h(
         "thead",
         null,
@@ -55,11 +56,12 @@ function Harness({
 }
 
 const mount = (props: HarnessProps = {}) => act(() => render(h(Harness, props), host));
-const box = () => host.firstElementChild as HTMLDivElement;
-const style = () => box().getAttribute("style");
+/** The table's `<colgroup>`, whose `<col>` elements are all that reads the widths. */
+const columns = () => host.querySelector("colgroup")!;
+const style = () => columns().getAttribute("style");
 const shown = () =>
   ["--col-graph", "--col-date", "--col-author", "--col-commit"].map((name) =>
-    box().style.getPropertyValue(name)
+    columns().style.getPropertyValue(name)
   );
 const px = (...widths: Array<number>) => widths.map((width) => `${width}px`);
 const stored = (repo = "/repo") => repoStates.value[repo]?.columnWidths ?? null;
@@ -147,24 +149,25 @@ describe("applying stored widths", () => {
     expect(shown()).toEqual(px(120, 90, 100, 40));
   });
 
-  it("leaves the other properties of the container alone", () => {
+  it("leaves the other properties of the columns alone", () => {
     mount();
-    box().style.setProperty("--graph-top", "32px");
+    columns().style.setProperty("--graph-room", "320px");
     act(() => save("/repo", [120, 90, 100, 70]));
     act(() => {
       selectedRepo.value = "/other";
     });
-    expect(box().style.getPropertyValue("--graph-top")).toBe("32px");
+    expect(columns().style.getPropertyValue("--graph-room")).toBe("320px");
   });
 
   it("keeps the same refs for the life of the component", () => {
     mount();
-    const { containerRef, headRef } = resize;
+    const { containerRef, columnsRef, headRef } = resize;
     mount({ graphColumn: 90 });
     act(() => {
       selectedRepo.value = "/other";
     });
     expect(resize.containerRef).toBe(containerRef);
+    expect(resize.columnsRef).toBe(columnsRef);
     expect(resize.headRef).toBe(headRef);
   });
 });
@@ -494,9 +497,9 @@ describe("dragging a boundary", () => {
     expect(saves()).toEqual([]);
   });
 
-  it("still resizes without a container to write to", () => {
+  it("still resizes without columns to write to", () => {
     cellWidths = [100, 100, 100, 100, 100];
-    mount({ attachContainer: false });
+    mount({ attachColumns: false });
     start(0, 0);
     move(20);
     release();
@@ -523,7 +526,7 @@ describe("moving a boundary with the keyboard", () => {
     const event = keydown("ArrowRight");
     act(() => {
       resize.nudge(0, event);
-      // The widths reach the container with the next render.
+      // The widths reach the columns with the next render.
       expect(shown()).toEqual(px(100, 120, 120, 90));
     });
     expect(event.defaultPrevented).toBe(true);
@@ -615,8 +618,8 @@ describe("moving a boundary with the keyboard", () => {
 
     nudge(1, "ArrowRight");
     // The description gives 8 pixels to the author. The date was never laid out, so it is
-    // stored at 80 pixels, to show at that width if it comes back.
-    expect(savedWidths()).toEqual([[100, 80, 112, 90]]);
+    // stored at the width a date usually takes, to show at that width if it comes back.
+    expect(savedWidths()).toEqual([[100, 134, 112, 90]]);
 
     // The hidden date has no boundary, and nothing follows the commit column.
     nudge(2, "ArrowRight");
@@ -625,8 +628,8 @@ describe("moving a boundary with the keyboard", () => {
     // The author's right edge now meets the commit column.
     nudge(3, "ArrowLeft");
     expect(savedWidths()).toEqual([
-      [100, 80, 112, 90],
-      [100, 80, 104, 98]
+      [100, 134, 112, 90],
+      [100, 134, 104, 98]
     ]);
   });
 });
@@ -660,6 +663,22 @@ describe("in the commit table", () => {
     act(() => render(h(CommitTable, { commits, head: null, headBranch: null }), host));
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it("writes a drag's widths to the columns alone, which no row inherits from", () => {
+    const before = host.firstElementChild!.getAttribute("style");
+    act(() => {
+      handle("th:first-child [role=separator]").dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true, clientX: 120 })
+      );
+    });
+    for (const x of [130, 140, 150]) {
+      move(x);
+      expect(shown()).toEqual(px(x, 110, 100, 90));
+    }
+    release();
+    expect(before).not.toContain("--col-");
+    expect(host.firstElementChild!.getAttribute("style")).toBe(before);
+  });
 
   it("fixes the layout from the first move and marks the header while dragging", () => {
     expect(shown()).toEqual(["224px", "", "", ""]);

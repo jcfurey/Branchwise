@@ -36,9 +36,13 @@ export function useGraphScroll(
       return;
     }
     const measure = () => {
-      const width = cell.getBoundingClientRect().width;
-      container.style.setProperty("--graph-viewport-width", `${width}px`);
-      container.style.setProperty("--graph-top", `${row.getBoundingClientRect().height}px`);
+      // Both are read before either is written, and the width goes on the viewport, its only
+      // reader. Every row inherits what is set on the container, so reading anything after such a
+      // write makes the browser work out the style of the whole table.
+      const { width } = cell.getBoundingClientRect();
+      const { height } = row.getBoundingClientRect();
+      viewportRef.current?.style.setProperty("--graph-viewport-width", `${width}px`);
+      container.style.setProperty("--graph-top", `${height}px`);
       setOverflow(contentWidth > width + 1);
       syncScroll();
     };

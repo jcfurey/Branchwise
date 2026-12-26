@@ -57,6 +57,9 @@ function fan(count: number) {
 }
 
 const outer = () => host.firstElementChild as HTMLDivElement;
+/** The width of a column that its `<col>` reads. */
+const columnWidth = (name: string) =>
+  host.querySelector("colgroup")!.style.getPropertyValue(`--col-${name}`);
 const tableRows = () => [...host.querySelectorAll<HTMLTableRowElement>("tbody > tr")];
 const row = (hash: string) =>
   host.querySelector<HTMLTableRowElement>(`tbody tr[data-commit-hash="${hash}"]`)!;
@@ -94,7 +97,7 @@ afterEach(() => {
 
 describe("layout", () => {
   it("suggests a graph column between 64 and 240 pixels wide", () => {
-    const suggested = () => outer().style.getPropertyValue("--col-graph");
+    const suggested = () => columnWidth("graph");
 
     drawTable({ commits: [entry("a", ["b"]), entry("b")] });
     expect(suggested()).toBe("64px");
@@ -105,10 +108,60 @@ describe("layout", () => {
     expect(suggested()).toBe("208px");
   });
 
+  it("holds the graph column to the suggested width until the user sizes the columns", () => {
+    const heading = () => host.querySelector("thead th")!.getAttribute("style") ?? "";
+
+    // Left to itself, a table gives a column beside the message no more than its heading needs.
+    drawTable({ commits: fan(8) });
+    expect(heading()).toBe("min-width: min(144px, var(--graph-room, 100vw));");
+    drawTable({ commits: fan(20) });
+    expect(heading()).toBe("min-width: min(240px, var(--graph-room, 100vw));");
+
+    act(() => {
+      repoStates.value = { "/repo": { columnWidths: [300, 120, 100, 70] } };
+    });
+    expect(heading()).toBe("");
+    expect(columnWidth("graph")).toBe("300px");
+  });
+
+  it("measures the headings before it writes anything a row could inherit", () => {
+    const steps: string[] = [];
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement
+    ) {
+      if (this.matches("thead tr, thead th:first-child")) {
+        steps.push(`read ${this.tagName}`);
+      }
+      return { width: 180, height: 40 } as DOMRect;
+    });
+    const write = CSSStyleDeclaration.prototype.setProperty;
+    vi.spyOn(CSSStyleDeclaration.prototype, "setProperty").mockImplementation(function (
+      this: CSSStyleDeclaration,
+      ...args
+    ) {
+      if (args[0] === "--graph-top" || args[0] === "--graph-viewport-width") {
+        steps.push(`write ${args[0]}`);
+      }
+      write.apply(this, args);
+    });
+    drawTable({ commits: fan(3) });
+
+    expect(steps).toEqual([
+      "read TH",
+      "read TR",
+      "write --graph-viewport-width",
+      "write --graph-top"
+    ]);
+    const viewport = host.querySelector<HTMLElement>("[data-graph-viewport]")!;
+    expect(viewport.style.getPropertyValue("--graph-viewport-width")).toBe("180px");
+    expect(outer().style.getPropertyValue("--graph-viewport-width")).toBe("");
+    expect(outer().style.getPropertyValue("--graph-top")).toBe("40px");
+  });
+
   it("draws the header and an empty graph for an empty history", () => {
     drawTable({ commits: [] });
 
-    expect(outer().style.getPropertyValue("--col-graph")).toBe("64px");
+    expect(columnWidth("graph")).toBe("64px");
     const svg = host.querySelector("svg[aria-hidden]")!;
     expect([svg.getAttribute("width"), svg.getAttribute("height")]).toEqual(["0", "0"]);
     expect(svg.childNodes).toHaveLength(0);
@@ -147,7 +200,7 @@ describe("layout", () => {
     expect(
       [...table.querySelectorAll("col")].map((col) => col.style.getPropertyValue("width"))
     ).toEqual([
-      "var(--col-graph)",
+      "min(var(--col-graph), var(--graph-room, 100vw))",
       "",
       "var(--col-date)",
       "var(--col-author)",
