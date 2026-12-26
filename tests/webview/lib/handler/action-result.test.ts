@@ -7,7 +7,11 @@ import { openRunningDialog, runAction, selectRepo } from "@/webview/lib/actions"
 import { activity } from "@/webview/lib/activity";
 import { resetGraphRequests } from "@/webview/lib/graph-requests";
 import { handleActionResult } from "@/webview/lib/handler/action-result";
-import { repositoryRevision, sendRepositoryAction } from "@/webview/lib/repository-actions";
+import {
+  repositoryRevision,
+  sendRepositoryAction,
+  workspaceRevision
+} from "@/webview/lib/repository-actions";
 import * as stores from "@/webview/lib/stores";
 import { backgroundAction } from "@/webview/lib/workspace-actions";
 
@@ -196,6 +200,55 @@ describe("the reload after a mutating action", () => {
     expect(reloadedRepos()).toEqual(["/r", "/r", "/r"]);
   });
 
+  it.each([
+    ["its fetch runs", "/other", { kind: "fetch", remote: null }],
+    [
+      "its parent updates it",
+      "/parent",
+      { kind: "submodule", operation: "update", path: "child", recorded: "a".repeat(40) }
+    ]
+  ] as const)("happens for a repository opened while %s", async (_, acted, action) => {
+    const opened = acted === "/other" ? "/other" : "/parent/child";
+    const done = backgroundAction(acted, action);
+    const request = lastAction();
+    selectRepo(opened);
+    stores.selectedBranch.value = "main";
+    vscodeApi.postMessage.mockClear();
+
+    handleActionResult({ command: "repositoryAction", status: null, ...request });
+
+    await expect(done).resolves.toBeNull();
+    expect(reloadedRepos()).toEqual([opened, opened, opened]);
+  });
+
+  it("happens for a submodule opened while an action sent from its parent updates it", () => {
+    stores.selectedRepo.value = "/parent";
+    submoduleUpdate();
+    const request = lastAction();
+    selectRepo("/parent/child");
+    stores.selectedBranch.value = "main";
+    vscodeApi.postMessage.mockClear();
+
+    handleActionResult({ command: "repositoryAction", status: null, ...request });
+
+    expect(reloadedRepos()).toEqual(["/parent/child", "/parent/child", "/parent/child"]);
+  });
+
+  it("is skipped for a view of the repository opened meanwhile, which changes nothing", () => {
+    sendRepositoryAction(
+      { kind: "viewRangeFile", left: "a", right: "b", before: "f", after: "f" },
+      "/other"
+    );
+    const request = lastAction();
+    selectRepo("/other");
+    stores.selectedBranch.value = "main";
+    vscodeApi.postMessage.mockClear();
+
+    handleActionResult({ command: "repositoryAction", status: null, ...request });
+
+    expect(reloads()).toEqual([]);
+  });
+
   it("happens for an answer without a request id", () => {
     handleActionResult({ command: "fetchRemote", status: null });
     expect(reloadedRepos()).toEqual(["/r", "/r", "/r"]);
@@ -207,6 +260,7 @@ describe("the reload after a mutating action", () => {
     ["a repository around the one shown", "/parent", "/parent/module"]
   ])("happens for a background action in %s", async (_, acted, shown) => {
     stores.selectedRepo.value = shown;
+    const revision = repositoryRevision.value;
     const done = backgroundAction(acted, { kind: "fetch", remote: null });
     const request = lastAction();
     vscodeApi.postMessage.mockClear();
@@ -215,14 +269,17 @@ describe("the reload after a mutating action", () => {
 
     await expect(done).resolves.toBe("offline");
     expect(reloadedRepos()).toEqual([shown, shown, shown]);
+    // Once: a second revision would stop the reads the first began and start them over.
+    expect(repositoryRevision.value).toBe(revision + 1);
     expect(stores.dialog.value).toBeNull();
   });
 
   it("is skipped for a background action in a repository elsewhere", async () => {
     // Fetching every repository of a workspace must not read the graph shown again for each of
-    // them: what an unrelated repository fetches is not in it. The panes that list the other
-    // repositories still read again, which the revision asks for.
+    // them: what an unrelated repository fetches is not in it, nor in the panels about the one
+    // shown. The panes that list the other repositories still read again.
     const revision = repositoryRevision.value;
+    const elsewhereRevision = workspaceRevision.value;
     const elsewhere = ["/elsewhere", "/r-too", "/other/r"].map((repo) => {
       const done = backgroundAction(repo, { kind: "fetch", remote: null });
       return { done, request: lastAction() };
@@ -239,7 +296,8 @@ describe("the reload after a mutating action", () => {
       null
     ]);
     expect(reloads()).toEqual([]);
-    expect(repositoryRevision.value).toBe(revision + 3);
+    expect(repositoryRevision.value).toBe(revision);
+    expect(workspaceRevision.value).toBe(elsewhereRevision + 3);
   });
 
   it("is skipped for a background action once another repository is shown", async () => {

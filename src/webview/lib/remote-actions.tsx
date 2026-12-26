@@ -11,6 +11,7 @@ import { beginActivity, finishActivity, reportUnseenFailure } from "@/webview/li
 import { confirmRepositoryAction, requestRepositoryQuery } from "@/webview/lib/repository-actions";
 import { dialog, selectedRepo } from "@/webview/lib/stores";
 import { vscode } from "@/webview/lib/vscode";
+import { reaches } from "@/webview/lib/workspace-actions";
 import type { ActionCommand, DialogState } from "@/webview/types";
 import { format } from "@/webview/utils/format";
 
@@ -155,19 +156,24 @@ export function sendRemoteAction(
 
 const send = sendRemoteAction;
 
-export function actionMutates(message: ActionResponse) {
-  const pending = message.requestId ? pendingActions.get(message.requestId) : undefined;
+/**
+ * Whether the answer calls for reading the graph again: the action may have changed something,
+ * and the repository shown now is one it can have changed, wherever the user was when it was
+ * sent. An action of the graph's own that was sent elsewhere, such as to a submodule's parent,
+ * counts for the repository it was sent from.
+ */
+export function reloadsGraph(message: ActionResponse): boolean {
+  if (message.requestId === undefined) {
+    return true;
+  }
+  const pending = pendingActions.get(message.requestId);
+  if (pending === undefined || !(pending.mutates ?? !pending.background)) {
+    return false;
+  }
+  const shown = selectedRepo.value;
   return (
-    message.requestId === undefined ||
-    (pending !== undefined && (pending.mutates ?? !pending.background))
+    reaches(pending.repo, shown) || (pending.background !== true && pending.viewRepo === shown)
   );
-}
-
-/** The repository shown when the action behind an answer was sent, while it is still in flight. */
-export function actionViewRepo(message: ActionResponse): string | undefined {
-  return message.requestId === undefined
-    ? undefined
-    : pendingActions.get(message.requestId)?.viewRepo;
 }
 
 /** Ignore a late result after the user changes repositories or opens another dialog. */

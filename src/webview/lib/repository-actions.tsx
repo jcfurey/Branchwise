@@ -13,7 +13,8 @@ import {
   openContentDialog,
   openErrorDialog,
   openFormDialog,
-  openRunningDialog
+  openRunningDialog,
+  refresh
 } from "@/webview/lib/actions";
 import { sendRemoteAction } from "@/webview/lib/remote-actions";
 import { dialog, headBranch, selectedRepo } from "@/webview/lib/stores";
@@ -34,6 +35,16 @@ export const repositoryState = signal<RepositoryState | null>(null);
 export const repositoryStateError = signal<string | null>(null);
 /** Bumped by whoever changed the repository, so panels read their data again. */
 export const repositoryRevision = signal(0);
+/**
+ * Bumped instead when only files in the work tree changed: panels showing what files decide read
+ * again, and those showing what refs and history decide stay as they are.
+ */
+export const workTreeRevision = signal(0);
+/**
+ * Bumped instead after work in a repository that the graph shown cannot hold: what lists or shows
+ * other repositories reads again, and nothing about the one shown does.
+ */
+export const workspaceRevision = signal(0);
 
 type Answer = QueryResult<"repositoryQuery">;
 
@@ -48,6 +59,11 @@ type PanelRead = {
 
 type OpenRead = { repo: string; requestId: string };
 
+type StateRead = OpenRead & {
+  /** Only files in the work tree are said to have changed since the state shown. */
+  filesOnly: boolean;
+};
+
 type DialogRead = OpenRead & {
   /** The loading dialog; the read is abandoned once anything else is showing. */
   owner: DialogState | null;
@@ -59,7 +75,7 @@ type DialogRead = OpenRead & {
 /** One sequence for every prefix, so no number is used twice. */
 let requestCount = 0;
 const panelReads = new Map<string, PanelRead>();
-let stateRead: OpenRead | undefined;
+let stateRead: StateRead | undefined;
 let dialogRead: DialogRead | undefined;
 
 function newRequestId(kind: "panel" | "state" | "query" | "action") {
@@ -193,15 +209,35 @@ export function resetRepositoryState(): void {
   });
 }
 
-/** Load the selected repository's state again. What is shown stays until the answer. */
-export function requestRepositoryState(): void {
+function readState(filesOnly: boolean) {
   const repo = selectedRepo.value;
   if (repo === undefined) {
     return;
   }
   cancelStateRead();
-  stateRead = { repo, requestId: newRequestId("state") };
+  stateRead = { repo, requestId: newRequestId("state"), filesOnly };
   postRead(repo, stateRead.requestId, { kind: "state" });
+}
+
+/** Load the selected repository's state again. What is shown stays until the answer. */
+export function requestRepositoryState(): void {
+  readState(false);
+}
+
+/**
+ * Load the state again after a change to files in the work tree only. Should the answer show that
+ * more has changed, as when the editor was told not to watch the Git directory, everything is
+ * read again. When this read takes the place of one still under way that expected any change,
+ * whoever asked for that one has asked for the rest too.
+ */
+export function requestStateAfterFileChange(): void {
+  readState(stateRead?.filesOnly ?? true);
+}
+
+/** Whether two states of a repository differ in more than files in the work tree can change. */
+function moreThanFilesDiffer(a: RepositoryState, b: RepositoryState) {
+  const files = { conflicts: [], staged: 0 };
+  return !sameData({ ...a, ...files }, { ...b, ...files });
 }
 
 /**
@@ -239,16 +275,16 @@ function answerPanel(read: PanelRead, message: Answer) {
   }
 }
 
-function answerState(message: Answer) {
+function answerState(message: Answer, filesOnly: boolean) {
   stateRead = undefined;
   if (message.repo !== selectedRepo.value) {
     return;
   }
   const { data, status } = message;
   const state = data?.kind === "state" ? data.state : null;
+  const shown = repositoryState.peek();
   batch(() => {
     repositoryStateError.value = status;
-    const shown = repositoryState.peek();
     if (state === null) {
       // A read that failed leaves what was read before on show, under the error: one passing
       // failure must not empty the Branches pane. A new repository starts from nothing anyway.
@@ -260,6 +296,11 @@ function answerState(message: Answer) {
       repositoryState.value = state;
     }
   });
+  if (filesOnly && state !== null && shown !== null && moreThanFilesDiffer(shown, state)) {
+    // The state this asks for again brings the check of the other worktrees with it.
+    refresh();
+    return;
+  }
   // Changes in other worktrees are checked apart, so a slow folder never holds up the state.
   requestWorktreeChanges(repositoryState.peek());
 }
@@ -293,7 +334,7 @@ export function handleRepositoryQuery(message: Answer): void {
   if (panel !== undefined) {
     answerPanel(panel, message);
   } else if (stateRead?.requestId === requestId) {
-    answerState(message);
+    answerState(message, stateRead.filesOnly);
   } else if (dialogRead?.requestId === requestId) {
     answerDialog(dialogRead, message);
   }

@@ -1,5 +1,5 @@
 import type { GitRepo, RpcNotificationName, SidebarPane, WebviewConfig } from "@/types";
-import { applyWebviewConfig, refresh, selectRepo } from "@/webview/lib/actions";
+import { applyWebviewConfig, refresh, refreshFiles, selectRepo } from "@/webview/lib/actions";
 import { openGoTo, revealChoice } from "@/webview/lib/go-to";
 import { loadRepoList } from "@/webview/lib/load-repos";
 import { showPane } from "@/webview/lib/navigation";
@@ -68,7 +68,11 @@ const notifications: Record<RpcNotificationName, (message: unknown) => void> = {
       typeof message.path === "string" &&
       message.path === selectedRepo.value
     ) {
-      refresh();
+      if (message.workTree === true) {
+        refreshFiles();
+      } else {
+        refresh();
+      }
     }
   }
 };

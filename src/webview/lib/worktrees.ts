@@ -4,6 +4,7 @@ import type { RepositoryState, WorktreeChange, WorktreeDetails } from "@/backend
 import { repositoryState, requestPanelQuery } from "@/webview/lib/repository-actions";
 import { selectedRepo } from "@/webview/lib/stores";
 import { getWebviewConfig } from "@/webview/lib/webview-config";
+import { sameData } from "@/webview/utils/sameData";
 
 /** A worktree other than the one shown, as the graph marks it on the commit it has checked out. */
 export type WorktreeMarker = WorktreeDetails & {
@@ -82,6 +83,9 @@ export function worktreeName(path: string, main: string): string {
 /** No markers, always as this one map: every row reads the markers, and none is no news. */
 const NO_MARKERS: ReadonlyMap<string, Array<WorktreeMarker>> = new Map();
 
+/** The markers last found, kept while they stay the same: every row reads them. */
+let lastMarkers = NO_MARKERS;
+
 /** The markers by the commit each worktree has checked out; none while the setting is off. */
 export const worktreeMarkers = computed((): ReadonlyMap<string, Array<WorktreeMarker>> => {
   const byCommit = new Map<string, Array<WorktreeMarker>>();
@@ -100,7 +104,13 @@ export const worktreeMarkers = computed((): ReadonlyMap<string, Array<WorktreeMa
     };
     byCommit.set(worktree.head, [...(byCommit.get(worktree.head) ?? []), marker]);
   }
-  return byCommit.size === 0 ? NO_MARKERS : byCommit;
+  if (byCommit.size === 0) {
+    return NO_MARKERS;
+  }
+  if (!sameData([...lastMarkers], [...byCommit])) {
+    lastMarkers = byCommit;
+  }
+  return lastMarkers;
 });
 
 /** The marker of the other worktree that has the local branch `branch` checked out, if any. */

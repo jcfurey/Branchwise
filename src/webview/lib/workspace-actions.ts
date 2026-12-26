@@ -9,7 +9,7 @@ import type {
   WorkspaceEntry
 } from "@/backend/types";
 import { sendRemoteAction } from "@/webview/lib/remote-actions";
-import { repositoryRevision, requestPanelQuery } from "@/webview/lib/repository-actions";
+import { requestPanelQuery, workspaceRevision } from "@/webview/lib/repository-actions";
 import { selectedRepo } from "@/webview/lib/stores";
 
 export type WorkspaceJob = {
@@ -30,7 +30,7 @@ let sequence = 0;
  * inside it, such as a submodule, or one around it. A repository elsewhere changes nothing
  * there, and should it share its refs, as a linked worktree does, the watcher reports them.
  */
-function reaches(repo: string, shown: string | undefined) {
+export function reaches(repo: string, shown: string | undefined): boolean {
   return (
     shown !== undefined &&
     (repo === shown || repo.startsWith(`${shown}/`) || shown.startsWith(`${repo}/`))
@@ -40,7 +40,8 @@ function reaches(repo: string, shown: string | undefined) {
 /**
  * Work belongs to the captured repository, even when its dialog is hidden. The graph shown is
  * read again afterwards only when the work could change it: an action in each of a workspace's
- * repositories would otherwise read it once for every one of them.
+ * repositories would otherwise read it once for every one of them. Work elsewhere has only what
+ * lists the other repositories read again.
  */
 export function backgroundAction(repo: string, action: RepositoryAction): Promise<string | null> {
   return new Promise((resolve) => {
@@ -51,9 +52,11 @@ export function backgroundAction(repo: string, action: RepositoryAction): Promis
       {
         background: true,
         otherRepo: true,
-        mutates: reaches(repo, selectedRepo.value),
+        mutates: true,
         onComplete: (error) => {
-          repositoryRevision.value++;
+          if (!reaches(repo, selectedRepo.value)) {
+            workspaceRevision.value++;
+          }
           resolve(error);
         }
       }

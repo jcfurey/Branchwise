@@ -28,9 +28,12 @@ import { sendRemoteAction } from "@/webview/lib/remote-actions";
 import {
   repositoryRevision,
   repositoryState,
+  repositoryStateError,
   requestRepositoryState,
+  requestStateAfterFileChange,
   resetRepositoryState,
-  sendRepositoryAction
+  sendRepositoryAction,
+  workTreeRevision
 } from "@/webview/lib/repository-actions";
 import {
   branchDisplay,
@@ -61,6 +64,7 @@ import {
   uncommittedChanges
 } from "@/webview/lib/stores";
 import { branchPatternScope, graphVisibilityKey } from "@/webview/lib/stores/hidden-branches.store";
+import { refsReadFailed } from "@/webview/lib/use-repository-query";
 import { vscode } from "@/webview/lib/vscode";
 import { getWebviewConfig, updateWebviewConfig } from "@/webview/lib/webview-config";
 import type {
@@ -558,6 +562,34 @@ export function refresh(): void {
   if (selectedBranch.value !== undefined) {
     requestCommits(repo);
   }
+}
+
+/**
+ * Reload what a change to files in the work tree can show in: the rows with their uncommitted
+ * changes, the state, and the panels that show files. Everything is reloaded instead while part
+ * of it has not been read yet or could not be, so that a failed read is tried again.
+ */
+export function refreshFiles(): void {
+  const repo = selectedRepo.value;
+  if (repo === undefined) {
+    return;
+  }
+  const errors = graphErrors.value;
+  if (
+    selectedBranch.value === undefined ||
+    commitList.value === undefined ||
+    errors.loadBranches !== undefined ||
+    errors.loadCommits !== undefined ||
+    repositoryState.value === null ||
+    repositoryStateError.value !== null ||
+    refsReadFailed()
+  ) {
+    refresh();
+    return;
+  }
+  workTreeRevision.value++;
+  requestStateAfterFileChange();
+  requestCommits(repo);
 }
 
 export function closeCommitDetails(): void {

@@ -6,7 +6,7 @@ import { Select } from "@/webview/components/ui/Select";
 import { emptyFilter, setHistoryFilter } from "@/webview/lib/navigation";
 import { hiddenRemotes, showRemoteBranch } from "@/webview/lib/stores";
 import { branchPatternScope, visibleBranchList } from "@/webview/lib/stores/hidden-branches.store";
-import { useRepositoryQuery } from "@/webview/lib/use-repository-query";
+import { useSettledRepositoryQuery } from "@/webview/lib/use-repository-query";
 import { getWebviewConfig } from "@/webview/lib/webview-config";
 import { getFullDate } from "@/webview/utils/date";
 import { counted } from "@/webview/utils/format";
@@ -281,7 +281,8 @@ export function StatisticsView() {
   const [branch, setBranch] = useState("");
   const [range, setRange] = useState<StatisticsQuery["range"]>("365");
   const [lines, setLines] = useState(false);
-  const query = useRepositoryQuery<"statistics">({
+  // The whole history can take many seconds to read, longer than files stay unchanged.
+  const query = useSettledRepositoryQuery<"statistics">({
     kind: "statistics",
     branch,
     range,

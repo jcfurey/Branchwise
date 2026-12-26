@@ -130,6 +130,8 @@ The graph refreshes on its own when the repository changes: when a file in the w
 
 Changes to files that Git ignores, such as build output or a dependencies folder, refresh nothing, since nothing the graph shows depends on them. Branchwise asks `git check-ignore` about the changed files, up to 100 of them; when more than that change at once it refreshes without asking. A graph behind another editor tab is not refreshed while it is hidden, and catches up when it is shown. An action in Branchwise refreshes the graph once, when it ends: what it wrote causes no second refresh, but a file you save right after it does. While the page is still reading a large repository for one refresh, the next waits for it, for up to 20 seconds, so that a build or a long rebase in a terminal cannot keep the graph from ever finishing.
 
+When only files in the work tree changed, Branchwise reads again the commits with their uncommitted changes, the state of the repository, and the open views that show files. Branches, stashes, the marks for unpushed and already applied commits, and the conflict forecast stay as they are, because a saved file cannot change them; should the state show that a branch, a tag or `HEAD` moved after all, everything is read again.
+
 The **Refresh** button in the header reads everything again at any time.
 
 ## Remotes and tracking

@@ -10,14 +10,17 @@ import {
   initials,
   StatisticsView
 } from "@/webview/components/history/StatisticsView";
+import { refresh } from "@/webview/lib/actions";
 import { activeTab, historyFilter, showTab } from "@/webview/lib/navigation";
 import * as stores from "@/webview/lib/stores";
 
 import {
   lastQuery,
   reply,
-  resetGraphView
+  resetGraphView,
+  sentQueries
 } from "@tests/webview/components/commit/graph-view-harness";
+import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
 let host: HTMLDivElement;
@@ -135,6 +138,39 @@ describe("the statistics view", () => {
       range: "all",
       lines: true
     });
+  });
+
+  it("finishes a read of the whole history while files keep changing, then reads once more", () => {
+    const started = () => sentQueries("statistics").length;
+    const stopped = () =>
+      vscodeApi.postMessage.mock.calls.filter(([message]) =>
+        sentQueries("statistics").some(
+          (sent) =>
+            message.command === "cancelRepositoryQuery" && message.requestId === sent.requestId
+        )
+      ).length;
+    for (let save = 0; save < 5; save++) {
+      act(() => refresh());
+    }
+    expect([started(), stopped()]).toStrictEqual([1, 0]);
+
+    answer(statistics({ commits: 7 }));
+    expect(host.textContent).toContain("statsCommits");
+    expect(host.textContent).toContain("7");
+    expect(started()).toBe(2);
+    answer(statistics({ commits: 8 }));
+    expect(started()).toBe(2);
+
+    // Another period is another question: the read about this one is given up.
+    act(() => refresh());
+    expect(started()).toBe(3);
+    const period = host.querySelector<HTMLSelectElement>('select[aria-label="statsPeriod"]')!;
+    act(() => {
+      period.value = "all";
+      period.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(lastQuery("statistics").query.range).toBe("all");
+    expect([started(), stopped()]).toStrictEqual([4, 1]);
   });
 
   it("lists contributors with initials and share, without line counts unless counted", () => {
