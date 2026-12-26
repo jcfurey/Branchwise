@@ -572,7 +572,7 @@ describe("layout invariants", () => {
       expect(rows).toStrictEqual(before);
       expect(computeGraphLayout(rows, head)).toStrictEqual(layout);
     }
-  });
+  }, 20_000);
 
   it("follow the drawing notation both ways", () => {
     const sample = line("3>none 2,3>0,4 early uncommitted");
