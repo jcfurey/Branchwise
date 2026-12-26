@@ -12,6 +12,7 @@ import type { RebaseEntry, RepositoryAction } from "@/backend/types";
 import { combinedMessage, squashGroups } from "@/backend/utils/squashGroups";
 
 import { freshRepo } from "@tests/backend/helpers";
+import { knowsReftable } from "@tests/backend/sandbox";
 
 const repo = freshRepo((folder) => {
   execFileSync("git", ["config", "rerere.enabled", "false"], { cwd: folder });
@@ -186,6 +187,26 @@ describe("continuing after a conflict", () => {
     expect(() => read(["cherry-pick", picked])).toThrow();
     await recover("continue", { contents: "picked" });
     expect(message()).toBe(text);
+  });
+
+  it.runIf(knowsReftable)("keeps every line where the refs are in a reftable", async () => {
+    fs.rmSync(path.join(repo(), ".git"), { recursive: true, force: true });
+    read(["init", "-q", "--ref-format=reftable", "-b", "main"]);
+    read(["config", "user.name", "T"]);
+    read(["config", "user.email", "t@t.com"]);
+    read(["config", "commit.gpgSign", "false"]);
+    commit("f", "x", "init");
+    const picked = diverge(text);
+    expect(() => read(["cherry-pick", picked])).toThrow();
+    await recover("continue", { contents: "picked" });
+    expect(await loadOperation(git())).toBeNull();
+    expect(message()).toBe(text);
+
+    const reverted = commit("f", "first", "second change");
+    commit("f", "second");
+    expect(() => read(["revert", "--no-edit", reverted])).toThrow();
+    await recover("continue", { contents: "reverted" });
+    expect(message()).toBe(`Revert "second change"\n\nThis reverts commit ${reverted}.`);
   });
 
   it("goes on with a sequence of cherry-picks, and leaves Git's own notes to Git", async () => {

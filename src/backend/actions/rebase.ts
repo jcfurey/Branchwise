@@ -10,6 +10,7 @@ import {
   gitDirectory,
   loadOperation,
   loadRebasePlan,
+  readMarker,
   readOptional
 } from "@/backend/queries/repository";
 import type { OperationKind, RebaseEntry, RebasePlan } from "@/backend/types";
@@ -401,7 +402,7 @@ export async function recoverOperation(
   }
   if (kind !== "rebase") {
     const heads = { merge: "MERGE_HEAD", "cherry-pick": "CHERRY_PICK_HEAD", revert: "REVERT_HEAD" };
-    if ((await readOptional(path.join(directory, heads[kind]))) === null) {
+    if ((await readMarker(git, directory, heads[kind])) === null) {
       // The stopped commit was committed or dropped already; only the rest is left.
       return go();
     }

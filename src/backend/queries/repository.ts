@@ -90,6 +90,11 @@ export async function readOptional(filename: string) {
  */
 const REFTABLE_HEAD = "ref: refs/heads/.invalid";
 
+/** Whether the repository with the Git directory `directory` keeps its refs in a reftable. */
+async function hasReftable(directory: string) {
+  return (await readOptional(path.join(directory, "HEAD")))?.trim() === REFTABLE_HEAD;
+}
+
 /** The commit that `name`, such as `CHERRY_PICK_HEAD`, holds in the Git directory `cwd`, or null. */
 async function pseudoRef(git: SimpleGit, cwd: string, name: string) {
   const { stdout, code } = await readGitCode(
@@ -100,6 +105,17 @@ async function pseudoRef(git: SimpleGit, cwd: string, name: string) {
     { cwd }
   );
   return code === 0 ? stdout : null;
+}
+
+/**
+ * What `name`, such as `MERGE_HEAD` or `CHERRY_PICK_HEAD`, holds in the Git directory
+ * `directory`, or null. A reftable keeps the marks of a cherry-pick and a revert with the refs.
+ */
+export async function readMarker(git: SimpleGit, directory: string, name: string) {
+  const contents = await readOptional(path.join(directory, name));
+  return contents === null && (await hasReftable(directory))
+    ? pseudoRef(git, directory, name)
+    : contents;
 }
 
 /** The operation that the contents of its marker files, in the order below, say is stopped. */
@@ -134,10 +150,7 @@ export async function readOperationMarkers(git: SimpleGit, directory: string) {
   ];
   const contents = await Promise.all(files.map((file) => readOptional(path.join(directory, file))));
   let kind = operationIn(contents);
-  if (
-    kind === undefined &&
-    (await readOptional(path.join(directory, "HEAD")))?.trim() === REFTABLE_HEAD
-  ) {
+  if (kind === undefined && (await hasReftable(directory))) {
     // There, the marks of a stopped cherry-pick or revert are kept with the refs, and one of a
     // single commit leaves no file at all.
     [contents[3] = null, contents[4] = null] = await Promise.all(
