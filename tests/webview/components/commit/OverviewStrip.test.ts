@@ -6,6 +6,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { HistoryEntry } from "@/backend/types";
 import { CommitTable } from "@/webview/components/commit/CommitTable";
 import { selectedCommits } from "@/webview/lib/navigation";
+import { SCROLLER_ID } from "@/webview/lib/page-scroll";
 import { expandedCommit, repoStates, selectedRepo } from "@/webview/lib/stores";
 
 import {
@@ -183,6 +184,76 @@ it("redraws once per frame while the window scrolls", () => {
     // Stuck below the heading now, the strip reaches from there to the bottom of the window.
     expect(canvas()!.style.height).toBe(`${WINDOW - HEADING}px`);
   } finally {
+    act(() => restore());
+  }
+});
+
+it("fits again when what is above the table in the docked graph changes", async () => {
+  const restore = reconfigure({ dateSeparators: false });
+  const watched = new Set<Element>();
+  let resized = () => {};
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        // The strip is the only observer here that watches the scroller.
+        this.observe = (element: Element) => {
+          watched.add(element);
+          if (element.id === SCROLLER_ID) {
+            resized = callback;
+          }
+        };
+      }
+      observe: (element: Element) => void;
+      unobserve = () => {};
+      disconnect = () => {};
+    }
+  );
+  const nextFrame = () => act(() => frames.splice(0).forEach((frame) => frame(0)));
+  // The scroller fills the window whatever it holds, so neither it nor the table changes size.
+  const scroller = document.createElement("div");
+  scroller.id = SCROLLER_ID;
+  const rect = vi.mocked(Element.prototype.getBoundingClientRect).getMockImplementation()!;
+  let above = 0;
+  vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+    if (this.id === SCROLLER_ID) {
+      return { top: 0, bottom: WINDOW, height: WINDOW, width: 800 } as DOMRect;
+    }
+    const own = rect.call(this);
+    return this.tagName === "TBODY"
+      ? ({ ...own, top: own.top + above, bottom: own.bottom + above } as DOMRect)
+      : own;
+  });
+  document.body.append(scroller);
+  scroller.append(host);
+  try {
+    draw(history(500));
+    nextFrame();
+    expect(canvas()!.style.height).toBe(`${WINDOW - BODY_TOP}px`);
+
+    // A strip opens above the table, as the search row does.
+    above = 40;
+    const banner = document.createElement("div");
+    scroller.prepend(banner);
+    await Promise.resolve();
+    nextFrame();
+    expect(canvas()!.style.height).toBe(`${WINDOW - BODY_TOP - 40}px`);
+
+    // It gets a line shorter.
+    expect(watched).toContain(banner);
+    above = 20;
+    resized();
+    nextFrame();
+    expect(canvas()!.style.height).toBe(`${WINDOW - BODY_TOP - 20}px`);
+
+    above = 0;
+    banner.remove();
+    await Promise.resolve();
+    nextFrame();
+    expect(canvas()!.style.height).toBe(`${WINDOW - BODY_TOP}px`);
+  } finally {
+    document.body.append(host);
+    scroller.remove();
     act(() => restore());
   }
 });

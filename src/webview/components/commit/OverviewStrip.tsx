@@ -265,6 +265,21 @@ export function OverviewStrip({ containerRef, markers, rows, expandedRow }: Over
       observer.observe(container);
     }
     observer.observe(document.body);
+    // The scroller of the docked layout keeps its size whatever it holds, and so does the body, so
+    // what opens, closes and grows inside it is watched instead.
+    const scroller = graphScroller();
+    const watchContents = () => {
+      for (const element of scroller?.children ?? []) {
+        observer.observe(element);
+      }
+      schedule();
+    };
+    const contents = new MutationObserver(watchContents);
+    if (scroller !== null) {
+      observer.observe(scroller);
+      contents.observe(scroller, { childList: true });
+      watchContents();
+    }
     // A theme switch changes the body's class and the colour variables on the root element.
     const themes = new MutationObserver(schedule);
     themes.observe(document.documentElement, { attributeFilter: ["class", "style"] });
@@ -275,6 +290,7 @@ export function OverviewStrip({ containerRef, markers, rows, expandedRow }: Over
       stopScroll();
       window.removeEventListener("resize", schedule);
       observer.disconnect();
+      contents.disconnect();
       themes.disconnect();
       container?.style.removeProperty("padding-right");
     };
