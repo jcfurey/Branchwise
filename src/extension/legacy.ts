@@ -4,30 +4,37 @@ import { gitClientFactory } from "@/backend/gitClient";
 import { extConfig } from "@/extension/config";
 import { setGraphVisible } from "@/extension/watchers/git-repo.watcher";
 import { DiffDocProvider } from "@/old-extension/diffDocProvider";
+import { DiffFileProvider } from "@/old-extension/diffFileProvider";
 import { ExtensionState } from "@/old-extension/extensionState";
 import { registerMessageHandlers } from "@/old-extension/messageHandler";
 import { createRepoManager } from "@/old-extension/repoManager";
 import { webviewBridgeFactory } from "@/old-extension/webviewBridge";
 
+/** Reads the Git path anew for each client, so a changed setting applies to the next diff. */
+const clientFor = (repo: string) => gitClientFactory(repo, extConfig.gitPath()).getInstance();
+
 /**
  * The `{ command }` message protocol that drives graph queries and Git actions. Created once per
  * activation: every graph panel attached to it shares the saved per-repository state, and the
- * provider behind `branchwise:` diff documents lives until deactivation.
+ * providers behind the documents and files of diffs live until deactivation.
  */
 export function createMessageProtocol(ctx: vscode.ExtensionContext) {
   // Creating the state also clears the avatar cache that earlier versions kept.
   const repoManager = createRepoManager(new ExtensionState(ctx));
 
-  const documents = new DiffDocProvider(
-    // Read the Git path per document, so a changed setting applies to the next diff.
-    (repo) => gitClientFactory(repo, extConfig.gitPath()).getInstance(),
-    // Diff editors restored from an earlier session may load repositories this workspace saved.
-    (repo) => Object.hasOwn(repoManager.getRepos(), repo)
-  );
-  const registration = vscode.workspace.registerTextDocumentContentProvider(
-    DiffDocProvider.scheme,
-    documents
-  );
+  // Diff editors restored from an earlier session may load repositories this workspace saved.
+  const isSavedRepo = (repo: string) => Object.hasOwn(repoManager.getRepos(), repo);
+  const documents = new DiffDocProvider(clientFor, isSavedRepo);
+  const files = new DiffFileProvider(clientFor, isSavedRepo);
+  // `package.json` names both schemes among the activation events, so that VS Code starts the
+  // extension for the diffs it restores with a window, which it asks for before anything else.
+  const registrations = [
+    vscode.workspace.registerTextDocumentContentProvider(DiffDocProvider.scheme, documents),
+    vscode.workspace.registerFileSystemProvider(DiffFileProvider.scheme, files, {
+      isCaseSensitive: true,
+      isReadonly: true
+    })
+  ];
   /** What `attach` gave out and nobody has disposed yet: in practice, the open panel. */
   const attachments = new Set<{ dispose(): void }>();
   ctx.subscriptions.push({
@@ -37,8 +44,9 @@ export function createMessageProtocol(ctx: vscode.ExtensionContext) {
       for (const attachment of attachments) {
         attachment.dispose();
       }
-      registration.dispose();
-      documents.dispose();
+      for (const disposable of [...registrations, documents]) {
+        disposable.dispose();
+      }
     }
   });
 

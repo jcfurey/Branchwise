@@ -39,6 +39,7 @@ import { isRepoWithinPath, normalizeRepoPath } from "@/backend/utils/repoPath";
 import { abbrevCommit } from "@/backend/utils/string";
 import type { Config } from "@/extension/config";
 import { openConflict } from "@/extension/conflicts";
+import { previewKind } from "@/extension/file-preview";
 import { isImageChange, openImageDiff } from "@/extension/image-diff";
 import { rpcNotify } from "@/extension/rpc/rpc-notify";
 import { logger } from "@/extension/util/logger";
@@ -50,6 +51,7 @@ import {
 import { repositoryReadStarted } from "@/extension/watchers/repository-reads";
 import { invalidateWorkspaceScan, listRepos } from "@/extension/workspace-scan";
 import { encodeDiffBlobUri, encodeDiffDocUri } from "@/old-extension/diffDocProvider";
+import { asFileUri } from "@/old-extension/diffFileProvider";
 import type { RepoManager } from "@/old-extension/repoManager";
 import type { WebviewBridge } from "@/old-extension/webviewBridge";
 import type { RequestMessage, ResponseMessage } from "@/types";
@@ -260,8 +262,54 @@ function sideLabel(commit: string | null) {
   return commit === null ? "∅" : abbrevCommit(commit);
 }
 
-async function showDiff(left: vscode.Uri, right: vscode.Uri, title: string) {
-  await vscode.commands.executeCommand("vscode.diff", left, right, title, { preview: true });
+/** A file on one side of a comparison: its document, which is empty where it does not exist. */
+type DiffSide = { uri: vscode.Uri; file: string; exists: boolean };
+
+/** `file` of `repo` at `commit`, which is null on a side that does not have the file. */
+function sideAt(repo: string, file: string, commit: string | null): DiffSide {
+  return { uri: encodeDiffDocUri(repo, file, commit ?? NO_COMMIT), file, exists: commit !== null };
+}
+
+/** The same for the contents Git keeps as `blob`. */
+function sideOf(repo: string, file: string, blob: string | null): DiffSide {
+  return { uri: encodeDiffBlobUri(repo, file, blob), file, exists: blob !== null };
+}
+
+/** A file on disk, by its absolute path. */
+function sideOnDisk(file: string): DiffSide {
+  return { uri: vscode.Uri.file(file), file, exists: true };
+}
+
+/** Compare two sides as text, whatever editor VS Code has for files of that name. */
+async function showTextDiff(left: DiffSide, right: DiffSide, title: string) {
+  await vscode.commands.executeCommand("vscode.diff", left.uri, right.uri, title, {
+    preview: true,
+    override: false
+  });
+}
+
+/**
+ * Compare two sides, in the editor VS Code has for files of that name. Its previews, such as the
+ * one for images, read a file on each side and fail without one, so a file that exists on only
+ * one side opens by itself there.
+ */
+async function showDiff(left: DiffSide, right: DiffSide, title: string) {
+  const sides = [left, right].filter(({ exists }) => exists);
+  const [kind = null, ...others] = new Set(sides.map(({ file }) => previewKind(file)));
+  if (others.length > 0) {
+    // A picture beside something else has no preview that could show both.
+    await showTextDiff(left, right, title);
+    return;
+  }
+  const options = { preview: true };
+  if (kind === null) {
+    await vscode.commands.executeCommand("vscode.diff", left.uri, right.uri, title, options);
+    return;
+  }
+  const files = sides.map(({ uri }) => (uri.scheme === "file" ? uri : asFileUri(uri)));
+  await (files.length === 2
+    ? vscode.commands.executeCommand("vscode.diff", ...files, title, options)
+    : vscode.commands.executeCommand("vscode.open", files[0], options, title));
 }
 
 /**
@@ -272,8 +320,8 @@ async function showDiff(left: vscode.Uri, right: vscode.Uri, title: string) {
 async function showChanges(repo: string, effect: Extract<RepositoryEffect, { kind: "changes" }>) {
   const sides = effect.files.map((file) => ({
     name: file.after.slice(file.after.lastIndexOf("/") + 1),
-    left: encodeDiffDocUri(repo, file.before, file.left ?? NO_COMMIT),
-    right: encodeDiffDocUri(repo, file.after, file.right ?? NO_COMMIT)
+    left: sideAt(repo, file.before, file.left),
+    right: sideAt(repo, file.after, file.right)
   }));
   const [first] = sides;
   if (first === undefined) {
@@ -285,7 +333,7 @@ async function showChanges(repo: string, effect: Extract<RepositoryEffect, { kin
     await vscode.commands.executeCommand(
       "vscode.changes",
       effect.title,
-      sides.map(({ left, right }) => [right, left, right])
+      sides.map(({ left, right }) => [right.uri, left.uri, right.uri])
     );
   } catch (error) {
     logger.debug("The multi-file diff editor did not open", error);
@@ -338,8 +386,8 @@ async function openEffect(repo: string, effect: RepositoryEffect) {
     }
     case "diff":
       await showDiff(
-        encodeDiffDocUri(repo, effect.before, effect.left ?? NO_COMMIT),
-        encodeDiffDocUri(repo, effect.after, effect.right ?? NO_COMMIT),
+        sideAt(repo, effect.before, effect.left),
+        sideAt(repo, effect.after, effect.right),
         `${effect.after} (${sideLabel(effect.left)} ↔ ${sideLabel(effect.right)})`
       );
       return;
@@ -349,23 +397,25 @@ async function openEffect(repo: string, effect: RepositoryEffect) {
     case "workingTreeDiff": {
       const group = effect.staged ? text.stagedChanges() : text.workingTreeChanges();
       await showDiff(
-        encodeDiffBlobUri(repo, effect.before, effect.left),
+        sideOf(repo, effect.before, effect.left),
         effect.workingPath === null
-          ? encodeDiffBlobUri(repo, effect.after, effect.right)
-          : vscode.Uri.file(effect.workingPath),
+          ? sideOf(repo, effect.after, effect.right)
+          : sideOnDisk(effect.workingPath),
         `${effect.after} (${group})`
       );
       return;
     }
-    case "historicalFile":
+    case "historicalFile": {
+      const { uri } = sideAt(repo, effect.path, effect.hash);
       // Titled with the commit, so versions of one file from several commits tell apart.
       await vscode.commands.executeCommand(
         "vscode.open",
-        encodeDiffDocUri(repo, effect.path, effect.hash),
+        previewKind(effect.path) === null ? uri : asFileUri(uri),
         { preview: true },
         `${effect.path.slice(effect.path.lastIndexOf("/") + 1)} (${abbrevCommit(effect.hash)})`
       );
       return;
+    }
     case "workingFile":
       await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(effect.path), {
         preview: true
@@ -374,10 +424,8 @@ async function openEffect(repo: string, effect: RepositoryEffect) {
     case "restoreDiff":
       // `destination` is absolute here; a file that does not exist yet compares as empty.
       await showDiff(
-        effect.exists
-          ? vscode.Uri.file(effect.destination)
-          : encodeDiffDocUri(repo, effect.sourcePath, NO_COMMIT),
-        encodeDiffDocUri(repo, effect.sourcePath, effect.hash),
+        effect.exists ? sideOnDisk(effect.destination) : sideAt(repo, effect.sourcePath, null),
+        sideAt(repo, effect.sourcePath, effect.hash),
         `${effect.destination} ↔ ${effect.hash.slice(0, 12)}`
       );
       return;
@@ -805,12 +853,8 @@ export function registerMessageHandlers(
           : `${short}^ ↔ ${short}`;
     const title = `${name} (${change})`;
     // The left side is the old path at the first parent, so an added file compares with nothing.
-    const textDiff = () =>
-      showDiff(
-        encodeDiffDocUri(repo, oldFilePath, `${commitHash}^`),
-        encodeDiffDocUri(repo, newFilePath, commitHash),
-        title
-      );
+    const left = { ...sideAt(repo, oldFilePath, `${commitHash}^`), exists: type !== "A" };
+    const right = { ...sideAt(repo, newFilePath, commitHash), exists: type !== "D" };
     let success = true;
     try {
       if (isImageChange(request)) {
@@ -821,10 +865,10 @@ export function registerMessageHandlers(
           type,
           title,
           labels: [`${short}^`, short],
-          openTextDiff: textDiff
+          openTextDiff: () => showTextDiff(left, right, title)
         });
       } else {
-        await textDiff();
+        await showDiff(left, right, title);
       }
     } catch (error) {
       logger.error(`Unable to open the diff of ${newFilePath} at ${short}`, error);

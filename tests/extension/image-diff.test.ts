@@ -96,12 +96,20 @@ describe("choosing the image comparison", () => {
     expect(page.received).toEqual([{ command: "viewDiff", success: true }]);
   });
 
-  it.each(["a.PNG", "b.jpg", "c.jpeg", "d.gif", "e.webp", "f.bmp", "g.ico", "h.svg"])(
-    "knows %s for an image by its extension",
-    (file) => {
-      expect(isImageChange({ type: "M", oldFilePath: file, newFilePath: file })).toBe(true);
-    }
-  );
+  it.each([
+    "a.PNG",
+    "b.jpg",
+    "c.jpeg",
+    "d.gif",
+    "e.webp",
+    "f.bmp",
+    "g.ico",
+    "h.svg",
+    "i.avif",
+    "j.jpe"
+  ])("knows %s for an image by its extension", (file) => {
+    expect(isImageChange({ type: "M", oldFilePath: file, newFilePath: file })).toBe(true);
+  });
 
   it("keeps the text diff for other files, and for a change between an image and another file", async () => {
     await Promise.all(
@@ -185,10 +193,11 @@ describe("choosing the image comparison", () => {
     (listener as (message: unknown) => void)({ command: "somethingElse" });
     expect(editor.executeCommand).toHaveBeenCalledExactlyOnceWith(
       "vscode.diff",
-      expect.objectContaining({ path: "icon.svg" }),
-      expect.objectContaining({ path: "icon.svg" }),
+      expect.objectContaining({ scheme: "branchwise", path: "icon.svg" }),
+      expect.objectContaining({ scheme: "branchwise", path: "icon.svg" }),
       "icon.svg (01234567^ ↔ 01234567)",
-      { preview: true }
+      // Without the override, VS Code would open its image preview, which cannot read documents.
+      { preview: true, override: false }
     );
   });
 });
@@ -241,6 +250,13 @@ describe("the comparison page", () => {
     expect(page({ after: { state: "tooLarge", size: IMAGE_SIZE_LIMIT + 1 } })).not.toContain(
       '<input class="position"'
     );
+  });
+
+  it("says that a version in Git LFS was not downloaded, and how large it is", () => {
+    const html = page({ before: { state: "notDownloaded", size: 1536 } });
+    expect(images(html)).toHaveLength(1);
+    expect(html).toContain("This version is stored in Git LFS and has not been downloaded.");
+    expect(html).toContain('<p class="facts">1.5 kB</p>');
   });
 
   it("writes sizes in the display language", () => {

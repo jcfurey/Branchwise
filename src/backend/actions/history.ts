@@ -124,10 +124,10 @@ export async function runHistoryAction(
         kind: "changes",
         title: l10n.t("Changes in {0}", abbrevCommit(hash)),
         // As one file's diff opens: the old path at the first parent beside the new path at the
-        // commit, so an added or deleted file compares with an empty side.
+        // commit. An added or deleted file compares with an empty side, which costs no Git run.
         files: details.fileChanges.map((change) => ({
-          left: `${hash}^`,
-          right: hash,
+          left: change.type === "A" ? null : `${hash}^`,
+          right: change.type === "D" ? null : hash,
           before: change.oldFilePath,
           after: change.newFilePath
         }))

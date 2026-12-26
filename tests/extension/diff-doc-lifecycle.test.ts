@@ -62,6 +62,8 @@ function deferred() {
     resolve = ok;
     reject = fail;
   });
+  // Git is asked a moment after the request, so a test may reject this before anyone listens.
+  promise.catch(() => {});
   return { promise, resolve, reject };
 }
 

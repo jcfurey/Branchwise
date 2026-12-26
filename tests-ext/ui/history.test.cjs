@@ -438,6 +438,28 @@ async function button(text, scope = '(document.querySelector("[role=dialog]") ||
     "button " + text
   );
 }
+/** What `expression` gives in the workbench's page and in every webview, those just opened too. */
+async function fromFrames(expression) {
+  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  for (const target of targets.filter((t) => t.webSocketDebuggerUrl && t.type === "iframe")) {
+    if (
+      !connections.some(
+        (c) => c.url === target.webSocketDebuggerUrl && c.ws.readyState === WebSocket.OPEN
+      )
+    ) {
+      await connect(target.webSocketDebuggerUrl, target.type);
+    }
+  }
+  const values = [];
+  for (const connection of connections.filter((c) => c.ws.readyState === WebSocket.OPEN)) {
+    for (const context of connection.contexts) {
+      try {
+        values.push(await connection.evaluate(expression, context));
+      } catch {}
+    }
+  }
+  return values;
+}
 /**
  * Choose `text` from the Settings & Tools menu. Any scroll closes a menu, and a refresh that
  * lands just after it opens can scroll the graph, so the menu is opened again until the entry
@@ -2324,32 +2346,15 @@ suite("Branchwise workflow UI", function () {
         );
       }, "image comparison panel");
       // Both versions show as images, with their sizes in pixels.
-      await until(async () => {
-        const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-        for (const target of targets.filter((t) => t.webSocketDebuggerUrl && t.type === "iframe")) {
-          if (
-            !connections.some(
-              (c) => c.url === target.webSocketDebuggerUrl && c.ws.readyState === WebSocket.OPEN
+      await until(
+        async () =>
+          (
+            await fromFrames(
+              `document.querySelector('[data-image-diff]') ? [...document.querySelectorAll('img')].map(i => i.naturalWidth + 'x' + i.naturalHeight + ' ' + i.closest('figure').querySelector('[data-dimensions]').textContent).join('|') : null`
             )
-          ) {
-            await connect(target.webSocketDebuggerUrl, target.type);
-          }
-        }
-        for (const connection of connections.filter((c) => c.ws.readyState === WebSocket.OPEN)) {
-          for (const context of connection.contexts) {
-            try {
-              const shown = await connection.evaluate(
-                `document.querySelector('[data-image-diff]') ? [...document.querySelectorAll('img')].map(i => i.naturalWidth + 'x' + i.naturalHeight + ' ' + i.closest('figure').querySelector('[data-dimensions]').textContent).join('|') : null`,
-                context
-              );
-              if (shown === "2x2 2 × 2 pixels|3x3 3 × 3 pixels") {
-                return true;
-              }
-            } catch {}
-          }
-        }
-        return false;
-      }, "both versions of the picture");
+          ).includes("2x2 2 × 2 pixels|3x3 3 × 3 pixels"),
+        "both versions of the picture"
+      );
       await backToGraph();
     } finally {
       // Later scenarios expect the changed files.
@@ -2358,6 +2363,97 @@ suite("Branchwise workflow UI", function () {
         choice?.click();
       })()`);
     }
+  });
+
+  test("opens pictures in VS Code's preview, and an SVG's source as text", async () => {
+    const dir = directory();
+    init(dir);
+    const svg = (size) =>
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"/>\n`;
+    fs.writeFileSync(path.join(dir, "pic #1.png"), png(2, 2, [255, 0, 0]));
+    fs.writeFileSync(path.join(dir, "icon.svg"), svg(5));
+    git(["add", "-A"], dir);
+    git(["commit", "-q", "-m", "pictures"], dir);
+    fs.writeFileSync(path.join(dir, "icon.svg"), svg(6));
+    git(["commit", "-q", "-am", "icon"], dir);
+    const hash = git(["rev-parse", "HEAD"], dir);
+    fs.writeFileSync(path.join(dir, "pic #1.png"), png(3, 3, [0, 0, 255]));
+    fs.writeFileSync(path.join(dir, "new.png"), png(4, 4, [0, 255, 0]));
+    await openRepo(dir);
+
+    /** Click the entry for the file `name` in the open details, once it shows. */
+    const click = (name) =>
+      until(
+        () =>
+          graph.evaluate(`(() => {
+            const entry = [...document.querySelectorAll('[data-details-row] li button')].find(b => b.title === ${JSON.stringify(name)} || b.textContent.trim().startsWith(${JSON.stringify(name)}));
+            if (!entry || entry.getAttribute('aria-disabled') === 'true') return false;
+            entry.click();
+            return true;
+          })()`),
+        "entry of " + name
+      );
+    /**
+     * Wait for the active tab to be of the file `name` and show pictures of the `sizes` in pixels.
+     * Newer versions of VS Code title a preview after its file, whatever title they are asked for.
+     */
+    const showsPictures = async (name, sizes) => {
+      await until(
+        () => vscode.window.tabGroups.activeTabGroup.activeTab?.label.startsWith(name),
+        "tab of " + name
+      );
+      await until(async () => {
+        // VS Code shows them in the workbench's own page, or in a webview in older versions.
+        const shown = await fromFrames(
+          `[...document.querySelectorAll('img')].map(i => i.naturalWidth)`
+        );
+        return sizes.every((size) => shown.flat().includes(size));
+      }, `the pictures of ${name}`);
+      await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+      await vscode.commands.executeCommand("branchwise.view", { rootUri: vscode.Uri.file(dir) });
+    };
+
+    await until(() => graph.evaluate(visible("*")), "uncommitted changes");
+    await graph.evaluate(`document.querySelector('tr[data-commit-hash="*"]').click()`);
+    await click("pic #1.png");
+    await showsPictures("pic #1.png", [2, 3]);
+    await click("new.png");
+    await showsPictures("new.png", [4]);
+
+    await graph.evaluate(`document.querySelector('tr[data-commit-hash="${hash}"]').click()`);
+    const header = 'document.querySelector("[data-details-row] [data-file-list-header]")';
+    await until(() => graph.evaluate(`!!${header}`), "file list header");
+    try {
+      await button("All Files", header);
+      await click("pic #1.png");
+      await showsPictures("pic #1.png", [2]);
+    } finally {
+      // Later scenarios expect the changed files.
+      await graph.evaluate(
+        `[...(${header}?.querySelectorAll('button') ?? [])].find(b => b.textContent.startsWith('Changed Files'))?.click()`
+      );
+    }
+
+    await until(
+      () => graph.evaluate("!document.querySelector('[data-all-files]')"),
+      "changed files"
+    );
+    await click("icon.svg");
+    await until(
+      async () =>
+        (
+          await fromFrames(
+            `(() => { const button = document.querySelector('[data-image-diff] [data-text-diff]'); button?.click(); return !!button; })()`
+          )
+        ).includes(true),
+      "Open Text Diff"
+    );
+    const input = await until(() => {
+      const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
+      return tab?.input instanceof vscode.TabInputTextDiff ? tab.input : null;
+    }, "text diff of the SVG");
+    assert.equal((await vscode.workspace.openTextDocument(input.original)).getText(), svg(5));
+    assert.equal((await vscode.workspace.openTextDocument(input.modified)).getText(), svg(6));
   });
 
   test("counts contributors and daily activity in the Statistics tab", async () => {

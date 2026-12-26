@@ -1,8 +1,12 @@
+import { createHash } from "node:crypto";
 import { isAbsolute, join, sep } from "node:path";
 
 import type { SimpleGit } from "simple-git";
 import * as vscode from "vscode";
 
+import { readRevisions } from "@/backend/queries/revisions";
+import type { Revision } from "@/backend/queries/revisions";
+import { lacksFileContents } from "@/backend/utils/partialClone";
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
 
 /**
@@ -72,7 +76,7 @@ function queryArguments(query: string) {
 }
 
 /** The parts of a `branchwise:` URI. `blob` is present, and true, only for object documents. */
-export function decodeDiffDocUri(uri: vscode.Uri): {
+export function decodeDiffDocUri(uri: Pick<vscode.Uri, "path" | "query">): {
   filePath: string;
   commit: string | undefined;
   repo: string | undefined;
@@ -89,17 +93,43 @@ function isObjectId(id: string) {
 }
 
 /**
- * What to ask `git show` for, or undefined when the URI does not name an object by its full ID.
+ * What to ask Git for, or undefined when the URI does not name an object by its full ID.
  * Symbolic names, abbreviations and every suffix but a single `^` are refused, so no part of a
  * URI can become an option or a revision expression.
  */
-function revisionOf({ filePath, commit = "", blob }: ReturnType<typeof decodeDiffDocUri>) {
+function revisionOf(document: ReturnType<typeof decodeDiffDocUri>): Revision | undefined {
+  const { filePath, commit = "", blob } = document;
   if (blob) {
-    return isObjectId(commit) ? commit : undefined;
+    return isObjectId(commit) ? { id: commit, path: null } : undefined;
   }
   const id = commit.endsWith("^") ? commit.slice(0, -1) : commit;
   // Without a path, Git would list the commit's whole tree.
-  return isObjectId(id) && filePath ? `${commit}:${filePath}` : undefined;
+  return isObjectId(id) && filePath ? { id: commit, path: filePath } : undefined;
+}
+
+/**
+ * The repository folder a URI asks from, as it is written there, and what it asks for. Undefined
+ * for a URI that names neither properly, and for a repository no URI was built for in this
+ * process, unless `isSavedRepo` says that the extension saved its state.
+ */
+export function requestOf(
+  uri: Pick<vscode.Uri, "path" | "query">,
+  isSavedRepo: (repo: string) => boolean
+): { repo: string; revision: Revision; filePath: string } | undefined {
+  const document = decodeDiffDocUri(uri);
+  const { repo, filePath } = document;
+  const revision = revisionOf(document);
+  if (revision === undefined || repo === undefined || !isAbsolute(repo)) {
+    return undefined;
+  }
+  const key = normalizeRepoPath(repo);
+  return builtFor.has(key) || isSavedRepo(key) ? { repo, revision, filePath } : undefined;
+}
+
+/** The ID Git gives `bytes` as a file, in a repository whose IDs are as long as `like`. */
+function objectId(bytes: Buffer, like: string) {
+  const algorithm = like.replace("^", "").length === 64 ? "sha256" : "sha1";
+  return createHash(algorithm).update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 }
 
 /**
@@ -107,19 +137,31 @@ function revisionOf({ filePath, commit = "", blob }: ReturnType<typeof decodeDif
  * file, or the one it guesses from the content. A diff sets a version from Git beside the file
  * on disk, or beside another version; read as UTF-8 whatever the file is, each line with a
  * letter outside ASCII would show as changed against the file VS Code opened in its own
- * encoding. Content VS Code takes for binary, which it refuses to decode, is read as UTF-8.
+ * encoding. Content VS Code takes for binary, by the zero bytes in it, and refuses to decode has
+ * no text to show and can be of any size: one line stands for it, which differs from that of any
+ * other content.
  */
-async function textOf(bytes: Buffer, file: string) {
+async function textOf(bytes: Buffer, file: string, revision: Revision) {
   try {
     return await vscode.workspace.decode(bytes, { uri: vscode.Uri.file(file) });
   } catch {
-    return bytes.toString("utf8");
+    if (!bytes.includes(0)) {
+      return bytes.toString("utf8");
+    }
+    const id = objectId(bytes, revision.id);
+    return `${vscode.l10n.t("Binary file, {0} bytes, Git object {1}", bytes.length, id)}\n`;
   }
 }
 
+/** The most documents one Git process reads, which holds all of them in memory until it is done. */
+const BATCH_LIMIT = 100;
+
+/** A document to read, and where its contents go: null for one there is nothing to read of. */
+type Waiting = { revision: Revision; resolve: (contents: Buffer | null) => void };
+
 /**
- * Serves `branchwise:` documents with `git show`. Anything it refuses, and anything that fails,
- * is an empty document: added and deleted files rely on that for the missing side of a diff.
+ * Serves `branchwise:` documents from Git. Anything it refuses, and anything that fails, is an
+ * empty document: added and deleted files rely on that for the missing side of a diff.
  */
 export class DiffDocProvider implements vscode.TextDocumentContentProvider {
   static scheme = "branchwise";
@@ -130,6 +172,8 @@ export class DiffDocProvider implements vscode.TextDocumentContentProvider {
   private readonly contents = new Map<string, string>();
   /** Git runs still going, by the same key, so that a repeated request joins the first. */
   private readonly running = new Map<string, Promise<string>>();
+  /** The repositories being read, by the folder as written, with what is still to be read. */
+  private readonly queues = new Map<string, { git: SimpleGit; waiting: Waiting[] }>();
   // Documents never change, so this never fires; VS Code subscribes to it all the same.
   private readonly changes = new vscode.EventEmitter<vscode.Uri>();
   private readonly closeListener: vscode.Disposable;
@@ -177,19 +221,15 @@ export class DiffDocProvider implements vscode.TextDocumentContentProvider {
   }
 
   private load(key: string, uri: vscode.Uri): string | Promise<string> {
-    const document = decodeDiffDocUri(uri);
-    const revision = revisionOf(document);
-    const { repo } = document;
-    if (revision === undefined || repo === undefined || !isAbsolute(repo) || !this.knows(repo)) {
+    const request = requestOf(uri, this.isSavedRepo);
+    if (request === undefined) {
       return "";
     }
-    // `--end-of-options` keeps even a path that looks like an option inside the revision. The
-    // final `--` stops Git from taking a revision it cannot resolve as a path to a file that
-    // exists, and showing HEAD instead; on Windows `<id>:dir/../f` names the file `f`.
-    const output = this.forRepo(repo)
-      .showBuffer(["--end-of-options", revision, "--"])
-      .then((bytes) => textOf(bytes, join(repo, document.filePath)));
-    const run: Promise<string> = Promise.resolve(output).then(
+    const { repo, revision, filePath } = request;
+    const output = this.read(repo, revision).then((contents) =>
+      contents === null ? undefined : textOf(contents, join(repo, filePath), revision)
+    );
+    const run: Promise<string> = output.then(
       (text) => this.finish(key, run, text),
       () => this.finish(key, run, undefined)
     );
@@ -197,10 +237,38 @@ export class DiffDocProvider implements vscode.TextDocumentContentProvider {
     return run;
   }
 
-  /** Whether URIs for `repo` were built in this process, or the extension saved its state. */
-  private knows(repo: string) {
-    const key = normalizeRepoPath(repo);
-    return builtFor.has(key) || this.isSavedRepo(key);
+  /**
+   * Read `revision`, together with whatever else is asked of the same repository before Git
+   * starts, or while it answers. VS Code asks for both sides of every file of a multi-file diff
+   * at once. With a process for each, a large commit would hold up every extension for seconds.
+   */
+  private read(repo: string, revision: Revision): Promise<Buffer | null> {
+    let queue = this.queues.get(repo);
+    if (queue === undefined) {
+      const started = { git: this.forRepo(repo), waiting: [] };
+      this.queues.set(repo, started);
+      setTimeout(() => void this.drain(repo, started), 0);
+      queue = started;
+    }
+    const { waiting } = queue;
+    return new Promise((resolve) => waiting.push({ revision, resolve }));
+  }
+
+  /** Read what is waiting in `queue`, and what joins it meanwhile. Nothing here rejects. */
+  private async drain(repo: string, { git, waiting }: { git: SimpleGit; waiting: Waiting[] }) {
+    // One process would download the files a partial clone lacks one after another.
+    const oneByOne = await lacksFileContents(git).catch(() => false);
+    while (waiting.length > 0) {
+      const batch = waiting.splice(0, BATCH_LIMIT);
+      const revisions = batch.map(({ revision }) => revision);
+      // The next batch waits for this one, so that they never add up.
+      // eslint-disable-next-line no-await-in-loop
+      const contents = await readRevisions(git, repo, revisions, oneByOne).catch(() => []);
+      for (const [index, { resolve }] of batch.entries()) {
+        resolve(contents[index] ?? null);
+      }
+    }
+    this.queues.delete(repo);
   }
 
   /**

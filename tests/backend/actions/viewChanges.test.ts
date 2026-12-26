@@ -41,20 +41,15 @@ it("lists a commit's added, modified, renamed and deleted files as single diffs 
   const before = snapshot();
 
   const effect = await run({ kind: "viewCommitChanges", hash: "HEAD" });
-  const side = (from: string, to: string) => ({
-    left: `${hash}^`,
-    right: hash,
-    before: from,
-    after: to
-  });
+  const left = `${hash}^`;
   expect(effect).toEqual({
     kind: "changes",
     title: `Changes in ${hash.slice(0, 8)}`,
     files: [
-      side("added.txt", "added.txt"),
-      side("f", "f"),
-      side("gone.txt", "gone.txt"),
-      side("old name.txt", "new name.txt")
+      { left: null, right: hash, before: "added.txt", after: "added.txt" },
+      { left, right: hash, before: "f", after: "f" },
+      { left, right: null, before: "gone.txt", after: "gone.txt" },
+      { left, right: hash, before: "old name.txt", after: "new name.txt" }
     ]
   });
   // Nothing on disk or among the refs changed.
@@ -64,7 +59,7 @@ it("lists a commit's added, modified, renamed and deleted files as single diffs 
 it("compares the first commit with nothing, and opens nothing for a commit without changes", async () => {
   const root = head();
   expect(await run({ kind: "viewCommitChanges", hash: root })).toMatchObject({
-    files: [{ left: `${root}^`, right: root, before: "f", after: "f" }]
+    files: [{ left: null, right: root, before: "f", after: "f" }]
   });
   git(["commit", "-q", "--allow-empty", "-m", "empty"], repo());
   expect(await run({ kind: "viewCommitChanges", hash: head() })).toMatchObject({ files: [] });

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { extConfig } from "@/extension/config";
 import { createMessageProtocol } from "@/extension/legacy";
 import { DiffDocProvider } from "@/old-extension/diffDocProvider";
+import { DiffFileProvider } from "@/old-extension/diffFileProvider";
 
 type Listener<T> = (event: T) => void;
 
@@ -15,6 +16,7 @@ const fake = vi.hoisted(() => ({
   /** Every `dispose` the code under test makes on the fakes, in order. */
   disposed: [] as string[],
   registrations: [] as { scheme: string; provider: unknown }[],
+  fileRegistrations: [] as { scheme: string; provider: unknown; options: unknown }[],
   /** Handlers the fake message handler registration returned, newest last. */
   handlers: [] as { onPanelShown: () => void; dispose: () => void }[],
   registerHandlers: vi.fn(),
@@ -33,6 +35,10 @@ vi.mock("vscode", () => ({
     registerTextDocumentContentProvider: (scheme: string, provider: unknown) => {
       fake.registrations.push({ scheme, provider });
       return tracked("registration");
+    },
+    registerFileSystemProvider: (scheme: string, provider: unknown, options: unknown) => {
+      fake.fileRegistrations.push({ scheme, provider, options });
+      return tracked("file registration");
     },
     onDidCloseTextDocument: () => tracked("closed-document listener")
   },
@@ -71,6 +77,7 @@ beforeEach(() => {
   fake.gitPath = undefined;
   fake.disposed.length = 0;
   fake.registrations.length = 0;
+  fake.fileRegistrations.length = 0;
   fake.handlers.length = 0;
   fake.registerHandlers.mockClear();
   fake.gitClientFactory.mockClear();
@@ -144,6 +151,17 @@ describe("creating the protocol", () => {
     expect(fake.registerHandlers).not.toHaveBeenCalled();
   });
 
+  test("registers one provider for the files of previews, which cannot be written", () => {
+    start();
+    expect(fake.fileRegistrations).toEqual([
+      {
+        scheme: "branchwise-file",
+        provider: expect.any(DiffFileProvider),
+        options: { isCaseSensitive: true, isReadonly: true }
+      }
+    ]);
+  });
+
   // Decision legacy Q1: deactivation disposes the provider as well as its registration.
   test("disposes the provider itself along with its registration at deactivation", () => {
     const { ctx } = start();
@@ -152,7 +170,7 @@ describe("creating the protocol", () => {
       subscription.dispose();
     }
     expect(fake.disposed.toSorted()).toEqual(
-      ["change emitter", "closed-document listener", "registration"].toSorted()
+      ["change emitter", "closed-document listener", "file registration", "registration"].toSorted()
     );
   });
 
