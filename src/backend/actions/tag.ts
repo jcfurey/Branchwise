@@ -11,7 +11,11 @@ export async function addTag(git: SimpleGit, input: ActionPayload<"addTag">) {
     throw new Error(l10n.t("Enter a valid tag name."));
   }
   await requireTagName(git, input.tagName);
-  const annotation = input.lightweight ? [] : ["-a", "-m", input.message];
+  const annotation = input.lightweight
+    ? // With `tag.gpgSign` set, Git would make a signed tag and wait for an editor's message.
+      ["--no-sign"]
+    : // By default Git drops each line that starts like a comment, such as `#123 Fix the parser`.
+      ["-a", "--cleanup=whitespace", "-m", input.message];
   await git.raw(["tag", ...annotation, "--", input.tagName, input.commitHash]);
 }
 

@@ -44,6 +44,27 @@ describe("addTag", () => {
   });
 
   it.each([
+    ["the usual comment character", "#", "#123 Fix the login"],
+    ["another comment character", ";", "; semicolons first"]
+  ])("keeps a message that starts with %s", async (_, character, message) => {
+    git(["config", "core.commentChar", character], repo());
+
+    await expect(tag("v1.0", read(["rev-parse", "HEAD"]), message)).resolves.toBeUndefined();
+
+    expect(read(["for-each-ref", "--format=%(contents)", "refs/tags/v1.0"])).toBe(message);
+  });
+
+  it("makes a lightweight tag where tags are to be signed", async () => {
+    git(["config", "tag.gpgSign", "true"], repo());
+    // Git would ask an editor for the message of the signed tag it makes instead.
+    git(["config", "core.editor", "false"], repo());
+
+    await expect(tag("v1.0-lw", read(["rev-parse", "HEAD"]))).resolves.toBeUndefined();
+
+    expect(objectType("refs/tags/v1.0-lw")).toBe("commit");
+  });
+
+  it.each([
     ["a lightweight", ""],
     ["an annotated", "An older release"]
   ])("puts %s tag on the given commit, not on HEAD", async (_, message) => {
