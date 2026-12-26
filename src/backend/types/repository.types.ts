@@ -50,8 +50,10 @@ export type WorktreeChange = {
 export type ConflictForecastScope = "local" | "localAndRemote" | "off";
 /**
  * A branch that would not merge cleanly into HEAD. `branch` is a local branch's name, or a
- * remote-tracking branch's as `<remote>/<branch>` when `remote` is set. `committer` and `date`
- * (seconds since 1970) belong to its last commit, so the page can say whose work it is.
+ * remote-tracking branch's as `<remote>/<branch>` when `remote` is set. `files` are the conflicted
+ * files, or the folder where Git names only that. `committer` and `date` (seconds since 1970)
+ * belong to its last commit, so the page can say whose work it is; for a commit made on
+ * github.com, where the committer is always GitHub, `committer` is its author.
  */
 export type ConflictForecastEntry = {
   branch: string;
@@ -106,7 +108,10 @@ export type EditPlan = {
 export type AmendPlan = EditPlan & { staged: StagedPlan };
 /** What replaying commits would do, worked out without touching the work tree, index or refs. */
 export type ReplayForecast = {
-  /** The first commit that would stop with conflicts, and its conflicted files. */
+  /**
+   * The first commit that would stop with conflicts, and its conflicted files, or the folder
+   * where Git names only that.
+   */
   stop: { hash: string; subject: string; files: string[] } | null;
   /** How many commits would apply cleanly: all of them, or those before the stop. */
   replayed: number;

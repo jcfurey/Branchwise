@@ -5,9 +5,10 @@ import path from "node:path";
 import * as l10n from "@vscode/l10n";
 import type { SimpleGit } from "simple-git";
 
-import { gitEnvironment, gitProcessOf } from "@/backend/gitClient";
+import { gitProcessOf } from "@/backend/gitClient";
 import type { ReplayForecast, ReplayForecastQuery } from "@/backend/types";
 import { gitVersionAtLeast } from "@/backend/utils/gitVersion";
+import { MERGE_TREE, parseMergeTree, scratchObjectsEnv } from "@/backend/utils/mergeTree";
 import { readDirectory, readGitCode } from "@/backend/utils/runGit";
 import { resolveCommit } from "@/backend/utils/validation";
 
@@ -17,7 +18,10 @@ export const REPLAY_FORECAST_LIMIT = 200;
 /** Forecasts remembered at most, oldest dropped first. */
 const CACHE_SIZE = 200;
 
-/** Forecasts by their inputs. Every input is a commit ID, so an answer never goes stale. */
+/**
+ * Forecasts by their inputs. Every input is a commit ID, so an answer never goes stale, except
+ * in a shallow clone, where a fetch can reveal more history: nothing is remembered there.
+ */
 const cache = new Map<string, ReplayForecast>();
 
 /** A commit to replay. `upstream` marks one whose change the target already has. */
@@ -36,8 +40,6 @@ type Replayer = {
    */
   step(base: string | null, ours: string, theirs: string, parents: string[]): Promise<Step>;
 };
-
-const OBJECT_ID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 
 /** Fixed details for throwaway commits, which never need the user's identity. */
 const THROWAWAY_IDENTITY = {
@@ -63,14 +65,7 @@ async function withScratchObjects<T>(
   ).trim();
   const cwd = await readDirectory(git);
   const scratch = await mkdtemp(path.join(os.tmpdir(), "branchwise-forecast-"));
-  const env = {
-    ...gitEnvironment(),
-    ...THROWAWAY_IDENTITY,
-    GIT_OBJECT_DIRECTORY: scratch,
-    GIT_ALTERNATE_OBJECT_DIRECTORIES: [objects, process.env["GIT_ALTERNATE_OBJECT_DIRECTORIES"]]
-      .filter(Boolean)
-      .join(path.delimiter)
-  };
+  const env = { ...scratchObjectsEnv(scratch, objects), ...THROWAWAY_IDENTITY };
   const read = async (args: string[], codes = [0]) => {
     // Each command is short, so a cancelled request stops before its next one.
     gitProcessOf(git)?.abort?.throwIfAborted();
@@ -101,26 +96,19 @@ async function withScratchObjects<T>(
     async step(base, ours, theirs, parents) {
       const { stdout, code } = await read(
         [
-          "merge-tree",
-          "--write-tree",
-          "--name-only",
-          "--no-messages",
-          "-z",
+          ...MERGE_TREE,
           ...(base === null ? [] : [`--merge-base=${await orEmpty(base)}`]),
           ours,
           await orEmpty(theirs)
         ],
         [0, 1]
       );
-      // The new tree's ID, then each conflicted path, all ending in NUL. Git also exits with 1
-      // for some arguments it cannot use, and then prints no tree.
-      const [tree = "", ...files] = stdout.split("\0");
-      if (!OBJECT_ID.test(tree)) {
+      // Git also exits with 1 for some arguments it cannot use, and then prints no tree.
+      const { tree, files } = parseMergeTree(stdout);
+      if (tree === null) {
         throw new Error(l10n.t("Git could not forecast this replay."));
       }
-      return code === 0
-        ? { commit: await commit(tree, parents) }
-        : { files: [...new Set(files.filter(Boolean))] };
+      return code === 0 ? { commit: await commit(tree, parents) } : { files };
     }
   };
   try {
@@ -312,11 +300,19 @@ async function listedCommits(git: SimpleGit, hashes: string[]) {
   return commits;
 }
 
-function remember(key: string, forecast: ReplayForecast) {
-  if (cache.size >= CACHE_SIZE) {
-    cache.delete(cache.keys().next().value!);
+/** The remembered answer for `key`, or the one `work` gives, remembered unless it can go stale. */
+async function remembered(key: string, complete: boolean, work: () => Promise<ReplayForecast>) {
+  const known = complete ? cache.get(key) : undefined;
+  if (known !== undefined) {
+    return known;
   }
-  cache.set(key, forecast);
+  const forecast = await work();
+  if (complete) {
+    if (cache.size >= CACHE_SIZE) {
+      cache.delete(cache.keys().next().value!);
+    }
+    cache.set(key, forecast);
+  }
   return forecast;
 }
 
@@ -333,27 +329,25 @@ export async function loadReplayForecast(
   if (!(await gitVersionAtLeast(git, 2, 40))) {
     return { stop: null, replayed: 0, skipped: "unsupported" };
   }
-  const onto = await resolveCommit(git, query.onto);
+  const [onto, shallow] = await Promise.all([
+    resolveCommit(git, query.onto),
+    git.raw(["rev-parse", "--is-shallow-repository"])
+  ]);
+  const complete = shallow.trim() === "false";
   if (query.mode === "rebase") {
     const head = await resolveCommit(git, "HEAD");
-    const key = JSON.stringify(["rebase", onto, head]);
-    const known = cache.get(key);
-    if (known !== undefined) {
-      return known;
-    }
-    // A branch that already contains `onto` is up to date: Git replays nothing.
-    const { code } = await readGitCode(git, ["merge-base", "--is-ancestor", onto, head], [0, 1]);
-    if (code === 0) {
-      return remember(key, { stop: null, replayed: 0 });
-    }
-    const commits = await branchCommits(git, onto, head);
-    if (commits === null) {
-      return remember(key, { stop: null, replayed: 0, skipped: "limit" });
-    }
-    return remember(
-      key,
-      await withScratchObjects(git, (replayer) => replayBranch(replayer, onto, head, commits))
-    );
+    return remembered(JSON.stringify(["rebase", onto, head]), complete, async () => {
+      // A branch that already contains `onto` is up to date: Git replays nothing.
+      const { code } = await readGitCode(git, ["merge-base", "--is-ancestor", onto, head], [0, 1]);
+      if (code === 0) {
+        return { stop: null, replayed: 0 };
+      }
+      const commits = await branchCommits(git, onto, head);
+      if (commits === null) {
+        return { stop: null, replayed: 0, skipped: "limit" };
+      }
+      return withScratchObjects(git, (replayer) => replayBranch(replayer, onto, head, commits));
+    });
   }
   if (query.commits.length > REPLAY_FORECAST_LIMIT) {
     return { stop: null, replayed: 0, skipped: "limit" };
@@ -361,13 +355,8 @@ export async function loadReplayForecast(
   const commits = await listedCommits(git, query.commits);
   const mainline = query.mainline ?? 0;
   const key = JSON.stringify([query.mode, onto, mainline, commits.map((commit) => commit.hash)]);
-  const known = cache.get(key);
-  if (known !== undefined) {
-    return known;
-  }
-  return remember(
-    key,
-    await withScratchObjects(git, (replayer) =>
+  return remembered(key, complete, () =>
+    withScratchObjects(git, (replayer) =>
       replayList(replayer, onto, commits, query.mode === "revert", mainline)
     )
   );

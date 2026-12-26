@@ -5,9 +5,10 @@ import path from "node:path";
 
 import type { SimpleGit } from "simple-git";
 
-import { gitEnvironment, gitFolderOf, gitProcessOf } from "@/backend/gitClient";
+import { gitFolderOf, gitProcessOf } from "@/backend/gitClient";
 import type { ConflictForecastEntry, ConflictForecastScope } from "@/backend/types";
 import { gitVersionAtLeast } from "@/backend/utils/gitVersion";
+import { MERGE_TREE, parseMergeTree, scratchObjectsEnv } from "@/backend/utils/mergeTree";
 import { lacksFileContents } from "@/backend/utils/partialClone";
 import { type RemoteVisibility, remoteVisibility } from "@/backend/utils/remoteVisibility";
 import { readDirectory, readGitCode, readGitRecords } from "@/backend/utils/runGit";
@@ -33,17 +34,25 @@ const CACHE_SIZE = 1000;
 /** Completed forecasts by repository, merge settings and ordered pair of commits. */
 const cache = new Map<string, string[]>();
 
-/** Bound the number of paths read and the number of attribute files checked per forecast. */
-const PATH_LIMIT = 10_000;
-const ATTRIBUTE_LIMIT = 256;
-
-/** Remember which paths to check for the most recent sets of tips. */
-const attributeFiles = new Map<string, string[] | null>();
+/**
+ * Bound the number of paths read and the number of folders checked per forecast. Reading many
+ * paths and checking many files still takes far less time than the merges they save.
+ */
+const PATH_LIMIT = 200_000;
+const FOLDER_LIMIT = 4096;
 
 /**
- * Only files that differ between the two tips can need a merge driver. Check
- * their directories and ancestors, including attribute files yet to be created.
- * Give all comparisons to one Git process without scanning the working tree.
+ * Remember which folders to check for the most recent sets of tips, each list of them as long as
+ * the limit allows, so only a few.
+ */
+const attributeFolders = new Map<string, string[] | null>();
+const SETS_REMEMBERED = 8;
+
+/**
+ * The folders, relative to `folder`, whose attribute files can decide a merge. Only files that
+ * differ between the two tips can need a merge driver. Check their directories and ancestors,
+ * including attribute files yet to be created. Give all comparisons to one Git process without
+ * scanning the working tree. For a very wide change the answer is `null`.
  */
 async function mergeAttributes(git: SimpleGit, folder: string, head: string, tips: string[]) {
   const input = tips
@@ -51,11 +60,10 @@ async function mergeAttributes(git: SimpleGit, folder: string, head: string, tip
     .map((tip) => `${head} ${tip}\n`)
     .join("");
   const key = folder + "\0" + input;
-  const previous = attributeFiles.get(key);
+  const previous = attributeFolders.get(key);
   if (previous !== undefined) {
     return previous;
   }
-  // For a very wide change, run the forecast uncached.
   const { records, more } = await readGitRecords(
     git,
     [
@@ -71,29 +79,25 @@ async function mergeAttributes(git: SimpleGit, folder: string, head: string, tip
     PATH_LIMIT,
     { cwd: folder, input }
   );
-  const files = new Set([path.join(folder, ".gitattributes")]);
+  const folders = new Set(["."]);
   if (!more) {
     for (const record of records) {
       let dir = path.posix.dirname(record.toString());
-      while (dir !== ".") {
-        const file = path.join(folder, dir, ".gitattributes");
-        if (files.has(file)) {
-          break;
-        }
-        files.add(file);
+      while (!folders.has(dir)) {
+        folders.add(dir);
         dir = path.posix.dirname(dir);
       }
-      if (files.size > ATTRIBUTE_LIMIT) {
+      if (folders.size > FOLDER_LIMIT) {
         break;
       }
     }
   }
-  const paths = more || files.size > ATTRIBUTE_LIMIT ? null : [...files];
-  if (attributeFiles.size >= 32) {
-    attributeFiles.delete(attributeFiles.keys().next().value!);
+  const found = more || folders.size > FOLDER_LIMIT ? null : [...folders];
+  if (attributeFolders.size >= SETS_REMEMBERED) {
+    attributeFolders.delete(attributeFolders.keys().next().value!);
   }
-  attributeFiles.set(key, paths);
-  return paths;
+  attributeFolders.set(key, found);
+  return found;
 }
 
 /**
@@ -104,11 +108,12 @@ async function mergeAttributes(git: SimpleGit, folder: string, head: string, tip
 async function forecastScope(git: SimpleGit, files: string[], head: string, tips: string[]) {
   const folder = gitFolderOf(git) ?? (await readDirectory(git));
   try {
-    const attributes = await mergeAttributes(git, folder, head, tips);
-    if (attributes === null) {
+    const folders = await mergeAttributes(git, folder, head, tips);
+    if (folders === null) {
+      // For a very wide change, run the forecast uncached.
       return null;
     }
-    const inputs = [...files, ...attributes];
+    const inputs = [...files, ...folders.map((dir) => path.join(folder, dir, ".gitattributes"))];
     const stamps = await Promise.all(
       inputs.map(async (file) => {
         try {
@@ -144,16 +149,7 @@ function scratchObjects(git: SimpleGit, objects: string) {
   const make = async () => {
     const cwd = await readDirectory(git);
     const directory = await mkdtemp(path.join(os.tmpdir(), "branchwise-forecast-"));
-    const alternates = [objects, process.env["GIT_ALTERNATE_OBJECT_DIRECTORIES"]];
-    return {
-      directory,
-      cwd,
-      env: {
-        ...gitEnvironment(),
-        GIT_OBJECT_DIRECTORY: directory,
-        GIT_ALTERNATE_OBJECT_DIRECTORIES: alternates.filter(Boolean).join(path.delimiter)
-      }
-    };
+    return { directory, cwd, env: scratchObjectsEnv(directory, objects) };
   };
   return {
     /** The environment and the folder for a merge, both asked of Git once for all of them. */
@@ -164,16 +160,17 @@ function scratchObjects(git: SimpleGit, objects: string) {
     async dispose() {
       const scratch = await made?.catch(() => null);
       if (scratch) {
-        await rm(scratch.directory, { recursive: true, force: true });
+        await rm(scratch.directory, { recursive: true, force: true, maxRetries: 3 });
       }
     }
   };
 }
 
 /**
- * The files that merging `tip` into `head` would leave in conflict, from a merge Git runs
- * entirely in memory: the work tree, the index and every ref stay as they are, and what the
- * merge writes goes to `scratch`. A failed merge attempt is never cached.
+ * The files that merging `tip` into `head` would leave in conflict, or the folder where that is
+ * all Git names, from a merge Git runs entirely in memory: the work tree, the index and every ref
+ * stay as they are, and what the merge writes goes to `scratch`. A failed merge attempt is never
+ * cached.
  */
 async function conflictedFiles(
   git: SimpleGit,
@@ -189,12 +186,15 @@ async function conflictedFiles(
   try {
     const { stdout, code } = await readGitCode(
       git,
-      ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", head, tip],
+      [...MERGE_TREE, head, tip],
       [0, 1],
       await scratch.where()
     );
-    // The new tree's ID, then each conflicted path, all ending in NUL.
-    const files = code === 0 ? [] : stdout.split("\0").slice(1).filter(Boolean);
+    const merge = parseMergeTree(stdout);
+    if (merge.tree === null) {
+      return null;
+    }
+    const files = code === 0 ? [] : merge.files;
     if (key !== null) {
       if (cache.size >= CACHE_SIZE) {
         cache.delete(cache.keys().next().value!);
@@ -217,6 +217,8 @@ const FIELDS = [
   "%(objectname)",
   "%(committerdate:unix)",
   "%(committername)",
+  "%(committeremail)",
+  "%(authorname)",
   "%(upstream)",
   "%(symref)"
 ].join("%00");
@@ -230,13 +232,25 @@ type ListedRef = {
   symref: string;
 };
 
+/** The committer of every commit made on github.com, where the author is the person at work. */
+const GITHUB_EMAIL = "<noreply@github.com>";
+
 function parseRefs(output: string): ListedRef[] {
   return output
     .split("\n")
     .filter(Boolean)
     .map((line) => {
-      const [ref = "", tip = "", date = "", committer = "", upstream = "", symref = ""] =
-        line.split("\0");
+      const [
+        ref = "",
+        tip = "",
+        date = "",
+        name = "",
+        email = "",
+        author = "",
+        upstream = "",
+        symref = ""
+      ] = line.split("\0");
+      const committer = email === GITHUB_EMAIL ? author || name : name;
       return { ref, tip, date: Number(date) || 0, committer, upstream, symref };
     });
 }
@@ -388,6 +402,8 @@ export async function loadConflictForecast(
   const scratch = scratchObjects(git, objects);
   try {
     for (let start = 0; start < tips.length; start += PARALLEL) {
+      // A newer request may be running its own merges already.
+      gitProcessOf(git)?.abort?.throwIfAborted();
       // A few merges at a time, so that a repository with many branches stays responsive.
       // eslint-disable-next-line no-await-in-loop
       await Promise.all(

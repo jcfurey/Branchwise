@@ -154,7 +154,7 @@ After resolving and staging conflicts, use **Continue**. **Abort** restores the 
 
 ## Conflict forecast
 
-A local branch that would not merge cleanly into the checked-out branch shows a red collision mark and a count on its label in the graph. The tooltip names the files that would be in conflict, up to ten, and counts the rest. The forecast comes from `git merge-tree`, which tries each merge in memory: the work tree, the index and the refs are left as they are.
+A local branch that would not merge cleanly into the checked-out branch shows a red collision mark and a count on its label in the graph. The tooltip names the files that would be in conflict, up to ten, and counts the rest. A few conflicts leave no file to resolve, such as a file added to a folder that the other branch split in two; the folder is named then. The forecast comes from `git merge-tree`, which tries each merge in memory: the work tree, the index and the refs are left as they are.
 
 Only branches not yet merged into `HEAD` are tried: the 50 with the newest commits. Each result is remembered for that pair of commits, so a refresh tries again only the branches that moved, or all of them when `HEAD` does. Branches with no history in common with `HEAD`, which `git merge` refuses, get no mark. Nothing is forecast while a merge, rebase, cherry-pick or revert is under way, or with Git older than 2.38, which has no `merge-tree --write-tree`. The trees and files those merges write go to a temporary folder that is deleted afterwards, so the repository gains no objects, and a repository that cannot be written to is forecast all the same.
 
@@ -162,7 +162,7 @@ In a partial clone made without file contents (`git clone --filter=blob:none`, o
 
 ### Teammates' branches
 
-Remote branches are forecast too, so a teammate's work that would conflict with yours shows up before either of you opens a pull request. A remote branch's label in the graph, and its row in the Branches pane, carry the same mark; the tooltip names the files and says whose work it is, from its last commit: "Last commit by Alice, 2 days ago". Fetch to see the latest.
+Remote branches are forecast too, so a teammate's work that would conflict with yours shows up before either of you opens a pull request. A remote branch's label in the graph, and its row in the Branches pane, carry the same mark; the tooltip names the files and says whose work it is, from its last commit: "Last commit by Alice, 2 days ago". That is the committer, or the author of a commit made on github.com, where GitHub is the committer. Fetch to see the latest.
 
 While any remote branch would conflict, a line above the graph says how many, such as "2 teammates' branches would conflict with yours". Click it for a list of them, with the author and age of each one's last commit and the files in conflict; choosing one closes the list and focuses that branch in the graph.
 
@@ -182,7 +182,7 @@ The confirmations for **Move Current Branch onto This (Rebase)**, **Cherry-pickâ
 
 Git replays the commits in memory, one at a time, with `git merge-tree --merge-base`, as the real operation would apply them: each commit onto the result of the one before. A rebase replays what `git rebase --rebase-merges` would: commits the target already has are left out, and merges are merged again from their replayed parents. A revert merges each commit's parent into the result, from the commit itself. The first commit that would conflict is reported with its files, and the forecast stops there, since what follows depends on how you resolve it. The merged trees and the throwaway commits between steps are written to a temporary folder that is deleted afterwards: the work tree, the index, the refs and the repository's objects are left as they are.
 
-A merge picked or reverted from the commit menu has no forecast, as the result depends on the parent you choose; in the selection editors it is forecast against the parent chosen there. More than 200 commits are not forecast, and the line says so. The forecast needs Git 2.40 or later; with an older Git the line says that instead. Each answer is remembered for its exact commits, so asking again costs nothing.
+A merge picked or reverted from the commit menu has no forecast, as the result depends on the parent you choose; in the selection editors it is forecast against the parent chosen there. More than 200 commits are not forecast, and the line says so. The forecast needs Git 2.40 or later; with an older Git the line says that instead. Each answer is remembered for its exact commits, so asking again costs nothing, except in a shallow clone, where a fetch can bring in more history.
 
 ## Stashes
 

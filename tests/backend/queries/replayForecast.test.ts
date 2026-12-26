@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -84,6 +84,50 @@ describe("a rebase", () => {
     expect(gitOutput(["rev-parse", "REBASE_HEAD"], repo)).toBe(second);
     expect(realStop().files).toEqual(["f", "g h.txt"]);
     git(["rebase", "--abort"], repo);
+  });
+
+  it("names the folder when a commit conflicts without leaving a file in conflict", async () => {
+    const at = (name: string) => path.join(repo, name);
+    const lines = (name: string) =>
+      Array.from({ length: 30 }, (_, index) => `${name} ${index}\n`).join("");
+    mkdirSync(at("dir"));
+    commitFiles("two files", { "dir/a": lines("a"), "dir/b": lines("b") });
+    git(["checkout", "-q", "-b", "topic"], repo);
+    const added = commitFiles("a third", { "dir/c": "c\n" });
+    // Main moves each file to a folder of its own, so nothing says where `dir/c` belongs.
+    git(["checkout", "-q", "main"], repo);
+    mkdirSync(at("x"));
+    mkdirSync(at("y"));
+    git(["mv", "dir/a", "x"], repo);
+    git(["mv", "dir/b", "y"], repo);
+    git(["commit", "-q", "-m", "split"], repo);
+    git(["checkout", "-q", "topic"], repo);
+
+    expect(await rebaseOnto("main")).toEqual({
+      stop: { hash: added, subject: "a third", files: ["dir"] },
+      replayed: 0
+    });
+  });
+
+  it("reads a repository whose path holds the character that separates paths", async () => {
+    git(["checkout", "-q", "-b", "topic"], repo);
+    const topic = commitFiles("topic", { f: "topic\n" });
+    git(["checkout", "-q", "main"], repo);
+    commitFiles("main", { f: "main\n" });
+    git(["checkout", "-q", "topic"], repo);
+    const plain = repo;
+    repo = path.join(plain, `Q1${path.delimiter}Q2`);
+    mkdirSync(repo);
+    try {
+      renameSync(path.join(plain, ".git"), path.join(repo, ".git"));
+      git(["reset", "-q", "--hard"], repo);
+      expect(await rebaseOnto("main")).toEqual({
+        stop: { hash: topic, subject: "topic", files: ["f"] },
+        replayed: 0
+      });
+    } finally {
+      repo = plain;
+    }
   });
 
   it("drops commits the target already has, as Git does", async () => {
