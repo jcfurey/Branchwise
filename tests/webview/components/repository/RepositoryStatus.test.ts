@@ -130,3 +130,19 @@ describe("the actions beside the checked-out branch", () => {
     });
   });
 });
+
+describe("the conflicted files", () => {
+  it("scroll in a box of their own, under their heading, however many there are", () => {
+    const conflicts = Array.from({ length: 200 }, (_, index) => `src/file-${index}.ts`);
+    show(state({}, { conflicts }));
+    const box = container.querySelector<HTMLElement>("[data-conflicted-files]")!;
+    expect(box.childElementCount).toBe(200);
+    expect(box.classList.contains("overflow-auto")).toBe(true);
+    expect([...box.classList].some((name) => name.startsWith("max-h-"))).toBe(true);
+    const heading = [...container.querySelectorAll("b")].find(
+      (item) => item.textContent === "conflictedFiles"
+    )!;
+    expect(box.contains(heading)).toBe(false);
+    expect(heading.nextElementSibling).toBe(box);
+  });
+});

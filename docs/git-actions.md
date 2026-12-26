@@ -150,7 +150,7 @@ For deliberately rewritten commits, select **Force with lease** in the push dial
 
 ## Conflicts and interrupted operations
 
-The status strip identifies merges, rebases, cherry-picks and reverts in progress, including operations started outside the extension. It lists conflicted files and offers **Open Conflict** and **Stage Resolution**. Open Conflict uses VS Code's merge editor, falling back to opening the file.
+The status strip identifies merges, rebases, cherry-picks and reverts in progress, including operations started outside the extension. It lists conflicted files, in a box of its own that scrolls when there are many, and offers **Open Conflict** and **Stage Resolution** for each. Open Conflict uses VS Code's merge editor, falling back to opening the file.
 
 After resolving and staging conflicts, use **Continue**. **Abort** restores the operation's starting state. **Skip Commit** is available for rebase, cherry-pick and revert. Git's own checks still apply. Changes to the operation between displaying and submitting a confirmation require a fresh status.
 
