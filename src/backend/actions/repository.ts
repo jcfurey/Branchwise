@@ -10,8 +10,8 @@ import { runHistoryAction } from "@/backend/actions/history";
 import {
   interactiveRebase,
   rebaseBranch,
-  requireIdle,
-  withRecoveryEditor
+  recoverOperation,
+  requireIdle
 } from "@/backend/actions/rebase";
 import { manageRemote } from "@/backend/actions/remotes";
 import { undoSafetyRecord } from "@/backend/actions/safetyNet";
@@ -205,8 +205,7 @@ export async function runRepositoryAction(
       if (action.resolution === "continue" && (await git.status()).conflicted.length > 0) {
         throw new Error(l10n.t("Resolve and stage the conflicted files before continuing."));
       }
-      await withRecoveryEditor(git, [current.kind, `--${action.resolution}`], binary);
-      return;
+      return recoverOperation(git, current.kind, action.resolution, binary);
     }
     case "conflict": {
       const conflict = (await loadWorkingTree(git)).find(

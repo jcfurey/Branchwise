@@ -22,8 +22,8 @@ async function rebaseFromParent(git: SimpleGit, target: string) {
 /**
  * Give the target commit a new message. HEAD is amended with `--only`, so whatever is staged
  * stays staged; an older commit is reworded by an interactive rebase that picks everything
- * else. Either way the message is kept as typed apart from surrounding whitespace, and the
- * trees of every commit stay the same.
+ * else. Either way the message is kept as typed apart from surrounding whitespace, the trees of
+ * every commit stay the same, and nothing changes when a commit hook refuses the message.
  */
 export async function rewordCommit(
   git: SimpleGit,
@@ -50,10 +50,21 @@ export async function rewordCommit(
   try {
     const file = path.join(directory, "message");
     await writeFile(file, message + "\n", { mode: 0o600 });
-    // `--allow-empty` lets a commit that changes nothing keep doing so.
+    // `--allow-empty` lets a commit that changes nothing keep doing so. The file is in UTF-8, so
+    // the commit is too, where Git would take it for the encoding `i18n.commitEncoding` names.
     await runGit(
       git,
-      ["commit", "--amend", "--only", "--allow-empty", "--cleanup=whitespace", "--file", file],
+      [
+        "-c",
+        "i18n.commitEncoding=UTF-8",
+        "commit",
+        "--amend",
+        "--only",
+        "--allow-empty",
+        "--cleanup=whitespace",
+        "--file",
+        file
+      ],
       binary
     );
   } finally {

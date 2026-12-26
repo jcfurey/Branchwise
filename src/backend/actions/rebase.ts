@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import * as l10n from "@vscode/l10n";
@@ -12,8 +12,8 @@ import {
   loadRebasePlan,
   readOptional
 } from "@/backend/queries/repository";
-import type { RebaseEntry, RebasePlan } from "@/backend/types";
-import { runGit } from "@/backend/utils/runGit";
+import type { OperationKind, RebaseEntry, RebasePlan } from "@/backend/types";
+import { readGitWithInput, runGit } from "@/backend/utils/runGit";
 import { combinedMessage, squashGroups } from "@/backend/utils/squashGroups";
 import { protectFromChanges, protectUntrackedFiles } from "@/backend/utils/untracked";
 import { requireCurrentBranch, resolveCommit } from "@/backend/utils/validation";
@@ -41,6 +41,9 @@ function shellQuote(value: string) {
   return "'" + value.replaceAll("'", "'\\''") + "'";
 }
 
+/** The folder of the Git directory that holds a running rebase's plan and editor. */
+const HELPERS = "branchwise-rebase";
+
 const EDITOR = `const fs = require("node:fs");
 const path = require("node:path");
 const [directory, mode, argument] = process.argv.slice(2);
@@ -48,11 +51,25 @@ const plan = JSON.parse(fs.readFileSync(path.join(directory, "plan.json"), "utf8
 if (mode === "sequence") {
   fs.copyFileSync(path.join(directory, "todo"), argument);
 } else if (mode === "amend") {
-  const result = require("node:child_process").spawnSync(
-    "git",
-    ["commit", "--amend", "--only", "--allow-empty", "--no-verify", "--cleanup=whitespace", "--file=-"],
-    { input: plan.amend[argument] + "\\n", stdio: ["pipe", "inherit", "inherit"], windowsHide: true }
+  const git = (args, input) =>
+    require("node:child_process").spawnSync("git", args, { input, encoding: "utf8", windowsHide: true });
+  const message = plan.amend[argument];
+  const [parent, ...current] = git(
+    ["-c", "i18n.logOutputEncoding=UTF-8", "log", "-1", "--no-show-signature", "--no-color", "--format=%P%n%B"]
+  ).stdout.split("\\n");
+  // The run's first commit was skipped or came out empty, so HEAD is not the commit to amend.
+  if (parent !== fs.readFileSync(path.join(directory, "before"), "utf8").trim()) process.exit(0);
+  // Git kept the message itself, byte for byte.
+  if (current.join("\\n").trim() === message.trim()) process.exit(0);
+  const result = git(
+    ["-c", "i18n.commitEncoding=UTF-8", "commit", "--amend", "--only", "--allow-empty", ...(plan.hooks ? [] : ["--no-verify"]), "--cleanup=whitespace", "--file=-"],
+    message + "\\n"
   );
+  if (result.status !== 0) {
+    const reason = [result.stdout, result.stderr, result.error?.message].filter(Boolean).join("\\n");
+    fs.writeFileSync(path.join(directory, "refusal"), reason);
+    process.stderr.write(reason);
+  }
   process.exit(result.status ?? 1);
 } else {
   const done = fs.readFileSync(path.join(directory, "..", "rebase-merge", "done"), "utf8").trim().split("\\n").at(-1);
@@ -65,6 +82,11 @@ if (mode === "sequence") {
 /** The characters Git chooses a comment character from when `core.commentChar` is `auto`. */
 const AUTOMATIC_COMMENT_CHARACTERS = [..."#;@!$%^&|:"];
 
+/** The value of a Git setting, or nothing when it is not set. */
+async function setting(git: SimpleGit, key: string) {
+  return (await git.raw(["config", "--get", key]).catch(() => "")).replace(/\r?\n$/, "");
+}
+
 /**
  * What starts a comment line where Git cleans up a message that came from an editor. With
  * `auto`, Git takes the first of its candidates that no line of the message it offers starts
@@ -72,15 +94,49 @@ const AUTOMATIC_COMMENT_CHARACTERS = [..."#;@!$%^&|:"];
  * candidate counts.
  */
 async function commentPrefixes(git: SimpleGit) {
-  const setting = async (key: string) =>
-    (await git.raw(["config", "--get", key]).catch(() => "")).replace(/\r?\n$/, "");
-  const configured = (await setting("core.commentString")) || (await setting("core.commentChar"));
+  const configured =
+    (await setting(git, "core.commentString")) || (await setting(git, "core.commentChar"));
   return configured === "auto" ? AUTOMATIC_COMMENT_CHARACTERS : [configured || "#"];
 }
 
 /** Whether Git would take a line of `message` for a comment and drop it. */
 function hasCommentLine(message: string, prefixes: string[]) {
   return message.split("\n").some((line) => prefixes.some((prefix) => line.startsWith(prefix)));
+}
+
+/** Those of `hashes` that change nothing. Each has a parent, as every commit of a plan does. */
+async function emptyCommits(git: SimpleGit, hashes: string[]) {
+  if (hashes.length === 0) {
+    return new Set<string>();
+  }
+  const trees = (
+    await readGitWithInput(
+      git,
+      ["cat-file", "--batch-check=%(objectname)"],
+      hashes.map((hash) => `${hash}^{tree}\n${hash}^^{tree}\n`).join("")
+    )
+  ).split("\n");
+  return new Set(hashes.filter((_, index) => trees[2 * index] === trees[2 * index + 1]));
+}
+
+/**
+ * Whether Git's own editor step would lose something of an entry's message: a line that starts
+ * like a comment, which Git drops, also from a Pick when a Fixup into it stops on a conflict.
+ * Git also reads what an editor wrote in the encoding `i18n.commitEncoding` names, where
+ * Branchwise writes UTF-8, and it refuses to reword a commit that changes nothing.
+ */
+async function losesMessage(git: SimpleGit, entries: RebaseEntry[]) {
+  const prefixes = await commentPrefixes(git);
+  const encoding = await setting(git, "i18n.commitEncoding");
+  const ascii = encoding !== "" && !/^utf-?8$/i.test(encoding);
+  const reworded = entries.filter((entry) => entry.action === "reword");
+  const empty = await emptyCommits(
+    git,
+    reworded.map((entry) => entry.hash)
+  );
+  return ({ hash, action, message }: RebaseEntry) =>
+    hasCommentLine(message, prefixes) ||
+    (action === "reword" && (empty.has(hash) || (ascii && /\P{ASCII}/u.test(message))));
 }
 
 /**
@@ -106,27 +162,31 @@ function foldedRuns(entries: RebaseEntry[]) {
  * The messages of `entries` that Git is not left to write, by the commit each run of the plan
  * starts with. Git takes a reworded or squashed message from an editor and then drops every
  * line that starts like a comment: `#123 Fix the parser` would vanish, and a message of nothing
- * else stops the rebase. So these are set by amending the finished commit instead:
+ * else stops the rebase. Where `commit.cleanup` or `core.commentChar=auto` keeps such lines, it
+ * keeps those that Git explains a squashed message with as well. So these are set by amending
+ * the finished commit instead:
  *
- * - a squashed message the user edited, always;
- * - a squashed message left as offered, when one of its lines starts like a comment;
- * - a reworded message outside a squash, when one of its lines does.
- *
- * `prefixes` is what starts a comment line, or `null` when Git is told to trim only whitespace
- * and so drops nothing.
+ * - every squashed message: the one the user edited, or the one the editor offered, which counts
+ *   what was typed for a commit before it became a Squash;
+ * - a reworded message, or the `original` one of a Pick that Fixups fold into, when Git's way
+ *   `loses` some of it.
  */
-function amendedMessages(entries: RebaseEntry[], prefixes: string[] | null) {
+function amendedMessages(
+  entries: RebaseEntry[],
+  original: RebaseEntry[],
+  loses: (entry: RebaseEntry) => boolean
+) {
   const messages = new Map<string, string>();
+  const picked = new Map(original.map((entry) => [entry.hash, entry]));
   for (const run of foldedRuns(entries)) {
     const first = run[0]!;
-    const fragile = (message: string) => prefixes !== null && hasCommentLine(message, prefixes);
     if (run.some((entry) => entry.action === "squash")) {
-      const offered = combinedMessage(run);
-      if (first.squashMessage !== undefined || fragile(offered)) {
-        messages.set(first.hash, first.squashMessage ?? offered);
+      messages.set(first.hash, first.squashMessage ?? combinedMessage(run));
+    } else if (first.action === "reword" || run.length > 1) {
+      const kept = first.action === "reword" ? first : picked.get(first.hash)!;
+      if (loses(kept)) {
+        messages.set(first.hash, kept.message);
       }
-    } else if (first.action === "reword" && fragile(first.message)) {
-      messages.set(first.hash, first.message);
     }
   }
   return messages;
@@ -136,36 +196,39 @@ function amendedMessages(entries: RebaseEntry[], prefixes: string[] | null) {
  * The todo list for `entries`, where `amended` are the messages from `amendedMessages`. A run
  * with such a message is folded with Fixup, which keeps the first commit's message without
  * asking, and an exec line after its last commit then amends the result with the message,
- * trimming only whitespace. The amend skips the commit hooks, as Git does for a squash. The exec
- * line holds no user text, and it asks Git for the helper directory, whose path may contain
- * characters a todo line cannot. Git puts its own directory first on `PATH` for exec lines, so
- * the helper's `git` is the one running the rebase. The exec line also stays in the todo list
- * while a rebase is stopped for a conflict, so the message is set however the rebase is
- * continued. Every other message is left for Git to write.
+ * trimming only whitespace. An exec line before the run notes where it starts, so that the amend
+ * leaves the commit before it alone when the run's first commit was skipped or resolved to
+ * nothing. The amend skips the commit hooks, as Git does for a squash. The exec lines hold no
+ * user text, and they ask Git for the helper directory, whose path may contain characters a todo
+ * line cannot. Git puts its own directory first on `PATH` for exec lines, so the helper's `git`
+ * is the one running the rebase. The exec lines also stay in the todo list while a rebase is
+ * stopped for a conflict, so the message is set however the rebase is continued. Every other
+ * message is left for Git to write.
  */
 function todoList(entries: RebaseEntry[], amended: ReadonlyMap<string, string>) {
   const runs = foldedRuns(entries).filter((run) => amended.has(run[0]!.hash));
   const first = new Set(runs.map((run) => run[0]!.hash));
   const folded = new Set(runs.flatMap((run) => run.slice(1).map((entry) => entry.hash)));
   const last = new Map(runs.map((run) => [run.at(-1)!.hash, run[0]!.hash]));
-  const amend = `d="$(git rev-parse --git-path branchwise-rebase)" && ELECTRON_RUN_AS_NODE=1 ${shellQuote(process.execPath)} "$d/editor.cjs" "$d" amend`;
+  const helpers = `d="$(git rev-parse --git-path ${HELPERS})"`;
+  const mark = `${helpers} && git rev-parse HEAD > "$d/before"`;
+  const amend = `${helpers} && ELECTRON_RUN_AS_NODE=1 ${shellQuote(process.execPath)} "$d/editor.cjs" "$d" amend`;
   return entries
     .map((entry) => {
-      const action = first.has(entry.hash)
-        ? "pick"
-        : folded.has(entry.hash)
-          ? "fixup"
-          : entry.action;
+      const starts = first.has(entry.hash);
+      const action = starts ? "pick" : folded.has(entry.hash) ? "fixup" : entry.action;
       const target = last.get(entry.hash);
       return (
-        `${action} ${entry.hash}\n` + (target === undefined ? "" : `exec ${amend} ${target}\n`)
+        (starts ? `exec ${mark}\n` : "") +
+        `${action} ${entry.hash}\n` +
+        (target === undefined ? "" : `exec ${amend} ${target}\n`)
       );
     })
     .join("");
 }
 
 async function helperDirectory(git: SimpleGit) {
-  return path.join(await gitDirectory(git), "branchwise-rebase");
+  return path.join(await gitDirectory(git), HELPERS);
 }
 
 function editorEnvironment(directory: string) {
@@ -184,6 +247,24 @@ export async function finishRebaseHelpers(git: SimpleGit) {
   }
 }
 
+/** Run Git with the helper's editors, and keep the helper's own exec lines out of what it says. */
+async function runWithHelpers(
+  git: SimpleGit,
+  args: string[],
+  binary: string,
+  env: NodeJS.ProcessEnv
+) {
+  try {
+    await runGit(git, args, binary, env);
+  } catch (error) {
+    if (!(error instanceof Error) || !error.message.includes(HELPERS)) {
+      throw error;
+    }
+    const lines = error.message.split("\n").filter((line) => !line.includes(HELPERS));
+    throw new Error(lines.join("\n"), { cause: error });
+  }
+}
+
 export async function withRecoveryEditor(git: SimpleGit, args: string[], binary: string) {
   const directory = await helperDirectory(git);
   const original = await readOptional(
@@ -195,7 +276,7 @@ export async function withRecoveryEditor(git: SimpleGit, args: string[], binary:
     original !== null &&
     (JSON.parse(saved) as RebasePlan).head === original.trim();
   try {
-    await runGit(
+    await runWithHelpers(
       git,
       args,
       binary,
@@ -244,6 +325,105 @@ async function protectFromPlan(git: SimpleGit, plan: RebasePlan, original: Rebas
   );
 }
 
+/** A command that has Git write a message of several commits, with notes of its own in it. */
+const SQUASHES = /^\s*(?:s|squash|(?:f|fixup)\s+-[cC])\s/m;
+
+/**
+ * The list of conflicted files Git writes below a message in comment lines, under a line to cut
+ * the message at when `commit.cleanup` is `scissors`.
+ */
+const CONFLICT_NOTES =
+  /\n(\S+) (?:-{24} >8 -{24}\n(?:\1.*\n)*\1 )?Conflicts:\n\1\t.*\n(?:\1.*\n)*$/;
+
+/** Take the list of conflicted files out of the message in `file`. */
+async function cutConflictNotes(file: string) {
+  // One character for each byte: a message is in the encoding of its commit.
+  const message = await readFile(file, "latin1").catch(() => "");
+  const cut = message.replace(CONFLICT_NOTES, "");
+  if (cut !== message) {
+    await writeFile(file, cut, "latin1");
+  }
+}
+
+/** Commit a stopped message as it is: Git adds nothing to it, so there is nothing to clean up. */
+const AS_IS = ["-c", "commit.cleanup=verbatim", "-c", "commit.status=false"];
+
+/**
+ * Settings that have Git take its own notes out of a squashed message again, whatever
+ * `commit.cleanup` keeps. `written` is the message Git has begun, if it has: its first line is
+ * such a note. With `core.commentChar=auto`, Git writes the notes with one character and may
+ * look for them with another.
+ */
+async function withoutNotes(git: SimpleGit, written: string | null) {
+  const prefixes = await commentPrefixes(git);
+  const prefix =
+    written === null
+      ? prefixes[0]!
+      : (prefixes.find((candidate) => written.startsWith(candidate)) ?? written.slice(0, 1));
+  const kept = ["whitespace", "verbatim", "scissors"].includes(
+    await setting(git, "commit.cleanup")
+  );
+  return [
+    ...(prefixes.length > 1 || prefix !== prefixes[0] ? ["-c", `core.commentChar=${prefix}`] : []),
+    ...(kept ? ["-c", "commit.cleanup=default"] : [])
+  ];
+}
+
+/**
+ * Continue, skip or abort the operation in progress. Nobody sees a message in an editor here, so
+ * a stopped commit keeps its message as it is, where Git would drop each line that starts like a
+ * comment, or add its own notes to the commit when `commit.cleanup` keeps such lines.
+ */
+export async function recoverOperation(
+  git: SimpleGit,
+  kind: OperationKind,
+  resolution: "continue" | "skip" | "abort",
+  binary: string
+) {
+  const go = (settings: string[] = []) =>
+    withRecoveryEditor(git, [...settings, kind, `--${resolution}`], binary);
+  const directory = await gitDirectory(git);
+  if (resolution === "abort" || (resolution === "skip" && kind !== "rebase")) {
+    return go();
+  }
+  if (kind !== "rebase") {
+    const heads = { merge: "MERGE_HEAD", "cherry-pick": "CHERRY_PICK_HEAD", revert: "REVERT_HEAD" };
+    if ((await readOptional(path.join(directory, heads[kind]))) === null) {
+      // The stopped commit was committed or dropped already; only the rest is left.
+      return go();
+    }
+    // `--continue` commits the same way, but drops comment lines.
+    await cutConflictNotes(path.join(directory, "MERGE_MSG"));
+    await runGit(git, ["commit", "--no-edit", "--cleanup=verbatim"], binary);
+    return (await loadOperation(git)) === null ? undefined : go();
+  }
+  const state = path.join(directory, "rebase-merge");
+  const squash = await readOptional(path.join(state, "message-squash"));
+  const todo = path.join(state, "git-rebase-todo");
+  const rest = await readFile(todo, "latin1").catch(() => null);
+  if (resolution === "skip" || squash !== null || rest === null) {
+    return go(await withoutNotes(git, squash));
+  }
+  // Recent Git, 2.47 for one, lists the conflicted files here too.
+  await cutConflictNotes(path.join(state, "message"));
+  if (!SQUASHES.test(rest)) {
+    return go(AS_IS);
+  }
+  // A rebase begun in a terminal can still have squashes to do, whose notes Git must take out
+  // again. So Git is stopped once more after the commit, and goes on with other settings.
+  const stop = "break\n";
+  await writeFile(todo, stop + rest, "latin1");
+  try {
+    await go(AS_IS);
+  } catch (error) {
+    if ((await readFile(todo, "latin1").catch(() => "")).startsWith(stop)) {
+      await writeFile(todo, rest, "latin1");
+    }
+    throw error;
+  }
+  return go(await withoutNotes(git, null));
+}
+
 export async function rebaseBranch(
   git: SimpleGit,
   branch: string,
@@ -262,19 +442,30 @@ export async function rebaseBranch(
   );
 }
 
+/** `message` with only its whitespace cleaned up, as Git does for a message from an editor. */
+function tidy(message: string) {
+  return message
+    .replace(/[ \t\v\f\r]+$/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/^\n+|\n+$/g, "");
+}
+
 /**
  * Run `plan`. Every message the plan sets is kept as typed apart from surrounding whitespace,
- * lines that start like a comment included. `verbatim` has Git itself trim only whitespace from
- * the messages it takes from an editor, so that a Reword runs the commit hooks as Git's own
- * does; that suits only a plan without squashes, since Git explains a squashed message in
- * comment lines. Otherwise a message Git would drop lines from is set by amending the commit,
- * as `amendedMessages` describes, without the hooks.
+ * lines that start like a comment included. A Reword is Git's own where that loses nothing of
+ * the message, and runs the commit hooks; every other message is set by amending the commit, as
+ * `amendedMessages` describes, without the hooks.
+ *
+ * With `messageOnly` the plan rewords one commit and picks the rest. That message is always set
+ * by amending, with the hooks, and Git keeps the other commits' messages exactly, whatever
+ * `commit.cleanup` says. No file changes, so when the message is refused there is nothing to
+ * resolve: the rebase is aborted, and the branch is where it was.
  */
 export async function interactiveRebase(
   git: SimpleGit,
   plan: RebasePlan,
   binary: string,
-  verbatim = false
+  messageOnly = false
 ) {
   await requireIdle(git);
   await requireCurrentBranch(git, plan.branch, plan.head);
@@ -310,9 +501,9 @@ export async function interactiveRebase(
     throw new Error(l10n.t("Each reworded commit needs a nonempty message."));
   }
   if (
-    squashGroups(plan.entries).some(([entry]) => {
-      const message = entry!.squashMessage;
-      return message !== undefined && (!message.trim() || message.includes("\0"));
+    squashGroups(plan.entries).some((group) => {
+      const message = group[0]!.squashMessage ?? combinedMessage(group);
+      return !message.trim() || message.includes("\0");
     })
   ) {
     throw new Error(l10n.t("Each combined commit needs a nonempty message."));
@@ -323,22 +514,35 @@ export async function interactiveRebase(
   await protectFromPlan(git, plan, original);
   const directory = await helperDirectory(git);
   await mkdir(directory, { recursive: true });
-  const amended = amendedMessages(plan.entries, verbatim ? null : await commentPrefixes(git));
+  const amended = amendedMessages(
+    plan.entries,
+    original.entries,
+    messageOnly ? (entry) => entry.action === "reword" : await losesMessage(git, plan.entries)
+  );
   await writeFile(
     path.join(directory, "plan.json"),
-    JSON.stringify({ ...plan, amend: Object.fromEntries(amended) }),
+    JSON.stringify({
+      ...plan,
+      entries: plan.entries.map((entry) => ({ ...entry, message: tidy(entry.message) })),
+      hooks: messageOnly,
+      amend: Object.fromEntries(amended)
+    }),
     { mode: 0o600 }
   );
   await writeFile(path.join(directory, "todo"), todoList(plan.entries, amended), { mode: 0o600 });
   await writeFile(path.join(directory, "editor.cjs"), EDITOR, { mode: 0o600 });
   try {
-    await runGit(
+    await runWithHelpers(
       git,
       [
         ...ONLY_THIS_BRANCH,
         "-c",
         "rebase.abbreviateCommands=false",
-        ...(verbatim ? ["-c", "commit.cleanup=whitespace"] : []),
+        // A message whose amend failed, as when a signing key was not touched in time, is set
+        // on Continue. Git remembers this with the rebase; without it, Continue would drop it.
+        "-c",
+        "rebase.rescheduleFailedExec=true",
+        ...(messageOnly ? ["-c", "commit.cleanup=verbatim"] : []),
         "rebase",
         "--interactive",
         "--no-autostash",
@@ -349,6 +553,14 @@ export async function interactiveRebase(
       binary,
       editorEnvironment(directory)
     );
+  } catch (error) {
+    if (!messageOnly || (await loadOperation(git))?.kind !== "rebase") {
+      throw error;
+    }
+    // What the hook or the signing program said, without Git's advice to continue the rebase.
+    const refusal = await readOptional(path.join(directory, "refusal"));
+    await withRecoveryEditor(git, ["rebase", "--abort"], binary);
+    throw refusal ? new Error(refusal, { cause: error }) : error;
   } finally {
     await finishRebaseHelpers(git);
   }

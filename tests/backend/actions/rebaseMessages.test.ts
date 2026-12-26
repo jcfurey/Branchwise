@@ -1,0 +1,565 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import { runRepositoryAction } from "@/backend/actions/repository";
+import { createGit } from "@/backend/gitClient";
+import { loadBatchPlan } from "@/backend/queries/history";
+import { loadOperation, loadRebasePlan } from "@/backend/queries/repository";
+import type { RebaseEntry, RepositoryAction } from "@/backend/types";
+import { combinedMessage, squashGroups } from "@/backend/utils/squashGroups";
+
+import { freshRepo } from "@tests/backend/helpers";
+
+const repo = freshRepo((folder) => {
+  execFileSync("git", ["config", "rerere.enabled", "false"], { cwd: folder });
+});
+const git = () => createGit(repo(), "git");
+const read = (args: string[], env: Record<string, string> = {}) =>
+  execFileSync("git", args, { cwd: repo(), stdio: "pipe", env: { ...process.env, ...env } })
+    .toString()
+    .trim();
+const run = (action: RepositoryAction) => runRepositoryAction(git(), action);
+const head = () => read(["rev-parse", "HEAD"]);
+/** The message as Branchwise shows it: in UTF-8, whatever the commit is stored in. */
+const message = (revision = "HEAD") =>
+  read(["-c", "i18n.logOutputEncoding=UTF-8", "log", "-1", "--format=%B", revision]);
+/** Every message in `range`, the newest commit's first. */
+const messages = (range: string) =>
+  read(["log", "--format=%x00%B", range])
+    .split("\0")
+    .slice(1)
+    .map((text) => text.trimEnd());
+const subjects = (range = "HEAD") => read(["log", "--format=%s", range]);
+const helpers = () => path.join(repo(), ".git", "branchwise-rebase");
+
+function write(file: string, contents: string) {
+  fs.writeFileSync(path.join(repo(), file), contents);
+}
+/** Commit `contents` as `file` with exactly `text` for a message, whatever is configured. */
+function commit(file: string, contents: string, text = contents) {
+  write(file, contents);
+  read(["add", "--", file]);
+  read(["commit", "--cleanup=verbatim", "-m", text]);
+  return head();
+}
+function hook(name: string, script: string) {
+  write(path.join(".git", "hooks", name), `#!/bin/sh\n${script}\n`);
+  fs.chmodSync(path.join(repo(), ".git", "hooks", name), 0o755);
+}
+/** Configure a stand-in for gpg that signs, running `script` first. */
+function signing(script = "") {
+  write(
+    path.join(".git", "gpg.sh"),
+    `#!/bin/sh\n${script}\ncat >/dev/null\nprintf '[GNUPG:] SIG_CREATED \\n' >&2\nprintf -- '-----BEGIN PGP SIGNATURE-----\\nx\\n-----END PGP SIGNATURE-----\\n'\n`
+  );
+  fs.chmodSync(path.join(repo(), ".git", "gpg.sh"), 0o755);
+  read(["config", "gpg.program", path.join(repo(), ".git", "gpg.sh").replaceAll("\\", "/")]);
+  read(["config", "commit.gpgSign", "true"]);
+}
+/** Resolve the conflict in `file` with `contents`, or with HEAD's version, and go on. */
+async function recover(
+  resolution: "continue" | "skip" | "abort",
+  resolved?: { file?: string; contents: string | null }
+) {
+  if (resolved !== undefined) {
+    const { file = "f", contents } = resolved;
+    if (contents === null) {
+      read(["checkout", "--ours", "--", file]);
+    } else {
+      write(file, contents);
+    }
+    read(["add", "--", file]);
+  }
+  const operation = await loadOperation(git());
+  await run({ kind: "recover", operation: operation!, resolution });
+}
+/** A branch `topic` whose one commit, with message `text`, conflicts with `main`. */
+function diverge(text: string) {
+  read(["checkout", "-q", "-b", "topic"]);
+  const picked = commit("f", "topic", text);
+  read(["checkout", "-q", "main"]);
+  commit("f", "main", "main change");
+  return picked;
+}
+async function rebaseTopic() {
+  read(["checkout", "-q", "topic"]);
+  await expect(
+    run({ kind: "rebase", branch: "topic", onto: "main", expectedHead: head() })
+  ).rejects.toThrow();
+}
+async function interactive(
+  base: string,
+  change: (entries: RebaseEntry[]) => RebaseEntry[] | undefined | void
+) {
+  const plan = await loadRebasePlan(git(), base);
+  plan.entries = change(plan.entries) ?? plan.entries;
+  await run({ kind: "interactiveRebase", plan });
+}
+
+/** What people set so that Git keeps the lines it would take for comments, or some of them. */
+const SETTINGS = [
+  ["core.commentChar", ";"],
+  ["core.commentChar", "auto"],
+  ["commit.cleanup", "whitespace"],
+  ["commit.cleanup", "verbatim"],
+  ["commit.cleanup", "scissors"],
+  ["commit.cleanup", "strip"]
+] as const;
+
+describe("continuing after a conflict", () => {
+  const text = "#123 Fix the parser\n\n## Why\n; because";
+
+  it("keeps every line of a rebased commit's message", async () => {
+    diverge(text);
+    await rebaseTopic();
+    await recover("continue", { contents: "resolved" });
+    expect(await loadOperation(git())).toBeNull();
+    expect(message()).toBe(text);
+    expect(subjects()).toBe("#123 Fix the parser\nmain change\ninit");
+  });
+
+  it("can finish when the whole message is a subject that starts like a comment", async () => {
+    diverge("#123 Fix the parser");
+    await rebaseTopic();
+    await recover("continue", { contents: "resolved" });
+    expect(await loadOperation(git())).toBeNull();
+    expect(message()).toBe("#123 Fix the parser");
+  });
+
+  it("keeps a picked message in its own encoding", async () => {
+    read(["config", "i18n.commitEncoding", "ISO-8859-1"]);
+    read(["checkout", "-q", "-b", "topic"]);
+    write("f", "topic");
+    fs.writeFileSync(path.join(repo(), ".git", "text"), Buffer.from("Gr\xf6\xdfe\n", "latin1"));
+    read(["commit", "-q", "-a", "-F", path.join(repo(), ".git", "text")]);
+    const picked = head();
+    read(["checkout", "-q", "main"]);
+    commit("f", "main");
+    expect(() => read(["cherry-pick", picked])).toThrow();
+    await recover("continue", { contents: "resolved" });
+    expect(message()).toBe("Größe");
+  });
+
+  it("goes on with a sequence of cherry-picks, and leaves Git's own notes to Git", async () => {
+    read(["checkout", "-q", "-b", "topic"]);
+    const picks = [
+      commit("f", "one", "#1 one"),
+      commit("a", "a", "#2 clean"),
+      commit("f", "two", "#3 two"),
+      commit("b", "b", "last")
+    ];
+    read(["checkout", "-q", "main"]);
+    const start = commit("f", "main", "main change");
+    const plan = await loadBatchPlan(git(), picks);
+    await expect(
+      run({ kind: "batch", operation: "cherry-pick", plan, mainline: 1 })
+    ).rejects.toThrow();
+    await expect(recover("continue", { contents: "first" })).rejects.toThrow();
+    // The next stop is one another program can finish: its notes are ordinary comment lines.
+    expect(fs.readFileSync(path.join(repo(), ".git", "MERGE_MSG"), "utf8")).toBe(
+      "#3 two\n\n# Conflicts:\n#\tf\n"
+    );
+    await recover("continue", { contents: "second" });
+    expect(await loadOperation(git())).toBeNull();
+    expect(subjects(`${start}..`)).toBe("last\n#3 two\n#2 clean\n#1 one");
+  });
+
+  it("can still abort a sequence of cherry-picks after continuing it once", async () => {
+    read(["checkout", "-q", "-b", "topic"]);
+    const picks = [commit("f", "one"), commit("f", "two")];
+    read(["checkout", "-q", "main"]);
+    const start = commit("f", "main");
+    expect(() => read(["cherry-pick", ...picks])).toThrow();
+    await expect(recover("continue", { contents: "first" })).rejects.toThrow();
+    await recover("abort");
+    expect(head()).toBe(start);
+  });
+
+  it("goes on after the resolution was committed by hand", async () => {
+    read(["checkout", "-q", "-b", "topic"]);
+    const picks = [commit("f", "one"), commit("a", "a", "later")];
+    read(["checkout", "-q", "main"]);
+    commit("f", "main");
+    expect(() => read(["cherry-pick", ...picks])).toThrow();
+    write("f", "resolved");
+    read(["commit", "-q", "-a", "-m", "by hand"]);
+    await recover("continue");
+    expect(await loadOperation(git())).toBeNull();
+    expect(subjects()).toBe("later\nby hand\nmain\ninit");
+  });
+
+  it("keeps the first message where a Fixup folded into it conflicted", async () => {
+    const base = head();
+    commit("f", "one", "#12 one\n\n# heading\nbody");
+    commit("f", "two", "two");
+    commit("f", "three", "three");
+    await expect(
+      interactive(base, ([one, two, three]) => [one!, { ...three!, action: "fixup" }, two!])
+    ).rejects.toThrow();
+    await expect(recover("continue", { contents: "three" })).rejects.toThrow();
+    await recover("continue", { contents: "two" });
+    expect(await loadOperation(git())).toBeNull();
+    expect(message("HEAD^")).toBe("#12 one\n\n# heading\nbody");
+    expect(message()).toBe("two");
+  });
+
+  describe("a rebase started in a terminal that still has a squash to do", () => {
+    /** Rebase the four commits of `topic` onto a conflicting `main`, as `todo` arranges them. */
+    function start(todo: (commits: string[]) => string[]) {
+      read(["checkout", "-q", "-b", "topic"]);
+      const commits = [
+        commit("f", "a", "#1 a\n\n# why\nbody"),
+        commit("g", "g", "g"),
+        commit("g", "h", "h"),
+        commit("g", "i", "i")
+      ];
+      read(["checkout", "-q", "main"]);
+      commit("f", "main", "main change");
+      read(["checkout", "-q", "topic"]);
+      const file = path.join(repo(), ".git", "todo");
+      fs.writeFileSync(file, todo(commits).join("\n") + "\n");
+      const env = { GIT_SEQUENCE_EDITOR: `cp '${file}'`, GIT_EDITOR: "true" };
+      expect(() => read(["rebase", "-i", "main"], env)).toThrow();
+    }
+
+    it.each([
+      ["core.commentChar", "#"],
+      ["core.commentChar", "auto"],
+      ["commit.cleanup", "verbatim"],
+      ["commit.cleanup", "scissors"]
+    ])("keeps the stopped message and adds none of Git's notes with %s=%s", async (key, value) => {
+      read(["config", key, value]);
+      start(([a, g, h, i]) => [`pick ${a}`, `pick ${g}`, `squash ${i}`, `pick ${h}`]);
+      await expect(recover("continue", { contents: "resolved" })).rejects.toThrow();
+      expect(message("HEAD^")).toBe("#1 a\n\n# why\nbody");
+      await expect(recover("continue", { file: "g", contents: "i" })).rejects.toThrow();
+      await recover("continue", { file: "g", contents: "h" });
+      expect(await loadOperation(git())).toBeNull();
+      expect(messages("main..")).toEqual(["h", "g\n\ni", "#1 a\n\n# why\nbody"]);
+    });
+
+    it("puts the plan back when the stopped commit is refused", async () => {
+      start(([a, g, h, i]) => [`pick ${a}`, `pick ${g}`, `squash ${h}`, `pick ${i}`]);
+      const todo = path.join(repo(), ".git", "rebase-merge", "git-rebase-todo");
+      const before = fs.readFileSync(todo, "utf8");
+      hook("prepare-commit-msg", "echo refused >&2; exit 1");
+      await expect(recover("continue", { contents: "resolved" })).rejects.toThrow(/refused/);
+      expect(fs.readFileSync(todo, "utf8")).toBe(before);
+      fs.rmSync(path.join(repo(), ".git", "hooks", "prepare-commit-msg"));
+      await recover("continue");
+      expect(await loadOperation(git())).toBeNull();
+      expect(subjects("main..")).toBe("i\ng\n#1 a");
+    });
+  });
+
+  describe.each(SETTINGS)("with %s=%s", (key, value) => {
+    it("keeps the message of a rebased, a picked, a reverted and a merged commit", async () => {
+      read(["config", key, value]);
+      const picked = diverge(text);
+      await rebaseTopic();
+      await recover("continue", { contents: "resolved" });
+      expect(message()).toBe(text);
+
+      read(["checkout", "-q", "main"]);
+      expect(() => read(["cherry-pick", picked])).toThrow();
+      await recover("continue", { contents: "picked" });
+      expect(message()).toBe(text);
+
+      const reverted = commit("f", "first", "second change");
+      commit("f", "second");
+      expect(() => read(["revert", "--no-edit", reverted])).toThrow();
+      await recover("continue", { contents: "reverted" });
+      expect(message()).toBe(`Revert "second change"\n\nThis reverts commit ${reverted}.`);
+
+      expect(() => read(["merge", picked, "-m", text])).toThrow();
+      await recover("continue", { contents: "merged" });
+      expect(message()).toBe(text);
+      expect(await loadOperation(git())).toBeNull();
+    });
+
+    it("leaves none of Git's notes when the last Fixup of several is skipped", async () => {
+      read(["config", key, value]);
+      const base = head();
+      commit("a", "a", "a");
+      commit("b", "b", "b");
+      commit("f", "one", "one");
+      commit("f", "two", "two");
+      await expect(
+        interactive(base, ([a, b, one, two]) => [
+          a!,
+          { ...b!, action: "fixup" },
+          { ...two!, action: "fixup" },
+          { ...one!, action: "drop" }
+        ])
+      ).rejects.toThrow();
+      await recover("skip");
+      expect(await loadOperation(git())).toBeNull();
+      expect(read(["log", "--format=%B", `${base}..`])).toBe("a");
+    });
+  });
+});
+
+describe("a commit of which nothing is left to apply", () => {
+  const batch = async (operation: "cherry-pick" | "revert", commits: string[]) =>
+    run({ kind: "batch", operation, plan: await loadBatchPlan(git(), commits), mainline: 0 });
+
+  it("is passed by Continue in a revert, and by Skip in a cherry-pick", async () => {
+    commit("f", "changed", "change");
+    const change = head();
+    commit("f", "x", "undone by hand");
+    const other = commit("g", "g", "other");
+    await expect(batch("revert", [change, other])).rejects.toThrow();
+    await recover("continue");
+    expect(await loadOperation(git())).toBeNull();
+    expect(subjects()).toBe('Revert "other"\nother\nundone by hand\nchange\ninit');
+
+    read(["reset", "-q", "--hard", other]);
+    await expect(batch("cherry-pick", [other, change])).rejects.toThrow();
+    await expect(recover("continue")).rejects.toThrow(/empty/);
+    await recover("skip");
+    expect(await loadOperation(git())).toBeNull();
+    expect(subjects()).toBe("change\nother\nundone by hand\nchange\ninit");
+  });
+
+  it("is passed by Continue in a rebase, with the messages after it as they are", async () => {
+    const base = head();
+    commit("f", "changed", "change");
+    commit("f", "x", "undone by hand");
+    commit("g", "g", "#1 other");
+    await expect(
+      interactive(base, ([change, undone, other]) => [
+        { ...change!, action: "drop" },
+        undone!,
+        other!
+      ])
+    ).rejects.toThrow();
+    await recover("continue");
+    expect(await loadOperation(git())).toBeNull();
+    expect(subjects(`${base}..`)).toBe("#1 other");
+  });
+});
+
+describe("a combined message", () => {
+  it.each(SETTINGS)("holds only what was offered with %s=%s", async (key, value) => {
+    read(["config", key, value]);
+    const base = head();
+    commit("a", "a");
+    commit("b", "b");
+    await interactive(base, ([a, b]) => [a!, { ...b!, action: "squash" }]);
+    expect(messages(`${base}..`)).toEqual(["a\n\nb"]);
+  });
+
+  it("is the one shown when a message was typed before its commit became a Squash", async () => {
+    const base = head();
+    commit("a", "first");
+    commit("b", "second");
+    let shown = "";
+    await interactive(base, ([a, b]) => {
+      const entries: RebaseEntry[] = [
+        { ...a!, message: "first, explained better" },
+        { ...b!, action: "squash", message: "second, explained better" }
+      ];
+      shown = combinedMessage(squashGroups(entries)[0]!);
+      return entries;
+    });
+    expect(shown).toBe("first, explained better\n\nsecond, explained better");
+    expect(messages(`${base}..`)).toEqual([shown]);
+  });
+
+  it("leaves out the subject of a squash! commit, as Git does", async () => {
+    const texts = [
+      "first\n\nbody",
+      "squash! first\n\n#12 more",
+      "squash! first",
+      "squash! first\nwrapped\n  \nlast\n\nsquash! not a subject"
+    ];
+    const base = head();
+    texts.forEach((text, index) => commit(`f${index}`, "x", text));
+    const { entries: group } = await loadRebasePlan(git(), base);
+    group.slice(1).forEach((entry) => {
+      entry.action = "squash";
+    });
+    expect(combinedMessage(group)).toBe(
+      "first\n\nbody\n\n#12 more\n\nlast\n\nsquash! not a subject"
+    );
+    await interactive(base, () => group);
+    expect(messages(`${base}..`)).toEqual([combinedMessage(group)]);
+  });
+
+  it("is refused before anything happens when it would be empty", async () => {
+    const base = head();
+    read(["commit", "--allow-empty", "--allow-empty-message", "-m", ""]);
+    commit("a", "a", "squash! something");
+    const tip = head();
+    await expect(
+      interactive(base, ([empty, a]) => [empty!, { ...a!, action: "squash" }])
+    ).rejects.toThrow(/nonempty message/);
+    expect(head()).toBe(tip);
+    expect(await loadOperation(git())).toBeNull();
+  });
+
+  it("is set on Continue when the first try fails, as when a signing key times out", async () => {
+    const base = head();
+    commit("a", "a");
+    commit("b", "b");
+    // The folded commit is signed; the amend after it is refused once.
+    signing(
+      "n=$(cat .git/n 2>/dev/null || echo 0); n=$((n+1)); echo $n >.git/n\n[ $n = 2 ] && { echo timed out >&2; exit 1; }"
+    );
+    await expect(
+      interactive(base, ([a, b]) => [
+        { ...a!, squashMessage: "carefully written" },
+        { ...b!, action: "squash" }
+      ])
+    ).rejects.toThrow(/failed to sign/);
+    expect((await loadOperation(git()))?.kind).toBe("rebase");
+    await recover("continue");
+    expect(await loadOperation(git())).toBeNull();
+    expect(messages(`${base}..`)).toEqual(["carefully written"]);
+    expect(fs.existsSync(helpers())).toBe(false);
+  });
+});
+
+describe.each([
+  ["skipped", "skip"],
+  ["resolved to nothing", "continue"]
+] as const)("a commit with a message to set that is %s", (_, resolution) => {
+  const leave = () =>
+    resolution === "skip" ? recover("skip") : recover("continue", { contents: null });
+
+  it("leaves the message of the pushed commit before it alone", async () => {
+    const base = commit("g", "pushed", "already pushed");
+    commit("f", "one");
+    commit("f", "two");
+    commit("h", "three");
+    await expect(
+      interactive(base, ([one, two, three]) => [
+        { ...one!, action: "drop" },
+        { ...two!, action: "reword", message: "#12 two" },
+        three!
+      ])
+    ).rejects.toThrow();
+    await leave();
+    expect(await loadOperation(git())).toBeNull();
+    expect(subjects()).toBe("three\nalready pushed\ninit");
+    expect(read(["merge-base", base, "HEAD"])).toBe(base);
+  });
+
+  it("leaves the message of the commit its Squash folds into instead alone", async () => {
+    const base = head();
+    commit("k", "k", "keep me");
+    commit("f", "one");
+    commit("f", "two");
+    commit("h", "three");
+    await expect(
+      interactive(base, ([keep, one, two, three]) => [
+        keep!,
+        { ...one!, action: "drop" },
+        { ...two!, squashMessage: "two and three" },
+        { ...three!, action: "squash" }
+      ])
+    ).rejects.toThrow();
+    await leave();
+    expect(await loadOperation(git())).toBeNull();
+    expect(subjects(`${base}..`)).toBe("keep me");
+    expect(read(["show", "HEAD:h"])).toBe("three");
+  });
+
+  it("does not stop later commits from getting theirs", async () => {
+    const base = head();
+    commit("f", "one");
+    commit("f", "two");
+    commit("g", "g");
+    commit("h", "h");
+    await expect(
+      interactive(base, ([one, two, g, h]) => [
+        { ...one!, action: "drop" },
+        { ...two!, action: "reword", message: "#12 two" },
+        { ...g!, squashMessage: "#13 g and h" },
+        { ...h!, action: "squash" }
+      ])
+    ).rejects.toThrow();
+    await leave();
+    expect(subjects(`${base}..`)).toBe("#13 g and h");
+  });
+});
+
+describe("the message of a Pick", () => {
+  const raw = (revision: string) =>
+    execFileSync("git", ["cat-file", "commit", revision], { cwd: repo() })
+      .toString()
+      .split(/\n\n(.*)/s)[1];
+
+  it("stays exactly as it is when Fixups fold into it", async () => {
+    const base = head();
+    const text = "#1 a\n\nhard break  \n\n\n\n# not a comment";
+    commit("a", "a", text);
+    commit("b", "b", "fixup! #1 a");
+    await interactive(base, ([a, b]) => [a!, { ...b!, action: "fixup" }]);
+    expect(read(["rev-list", "--count", `${base}..`])).toBe("1");
+    expect(raw("HEAD")).toBe(`${text}\n`);
+  });
+
+  it("is the commit's own, whatever was typed before it went back from Reword to Pick", async () => {
+    const base = head();
+    commit("a", "a", "#1 a");
+    commit("b", "b");
+    commit("c", "c");
+    await interactive(base, ([a, b, c]) => [
+      { ...a!, message: "#2 given up" },
+      { ...b!, action: "fixup" },
+      { ...c!, message: "#3 given up" }
+    ]);
+    expect(subjects(`${base}..`)).toBe("c\n#1 a");
+  });
+});
+
+describe("a reworded message", () => {
+  it("is set on a commit that changes nothing", async () => {
+    const base = head();
+    read(["commit", "--allow-empty", "-m", "trigger CI"]);
+    commit("a", "a");
+    await interactive(base, ([empty, a]) => [
+      { ...empty!, action: "reword", message: "Trigger CI again" },
+      a!
+    ]);
+    expect(subjects(`${base}..`)).toBe("a\nTrigger CI again");
+  });
+
+  it("is kept in full on a commit that stops for a conflict", async () => {
+    const base = head();
+    commit("f", "one");
+    commit("f", "two");
+    await expect(
+      interactive(base, ([one, two]) => [
+        { ...one!, action: "drop" },
+        { ...two!, action: "reword", message: "\n two  \n\n\n\nbody\n\n" }
+      ])
+    ).rejects.toThrow();
+    await recover("continue", { contents: "two" });
+    expect(read(["cat-file", "commit", "HEAD"]).split(/\n\n(.*)/s)[1]).toBe(" two\n\nbody");
+  });
+});
+
+it("keeps typed text readable when commits are stored in another encoding", async () => {
+  read(["config", "user.name", "Jürgen Müller"]);
+  const base = head();
+  commit("a", "a");
+  commit("b", "b", "Übersicht");
+  commit("c", "c");
+  commit("d", "d", "Maß");
+  read(["config", "i18n.commitEncoding", "ISO-8859-1"]);
+  await interactive(base, ([a, b, c, d]) => [
+    { ...a!, action: "reword", message: "Größe" },
+    b!,
+    { ...c!, squashMessage: "Höhe, 高さ" },
+    { ...d!, action: "squash" }
+  ]);
+  const log = read(["-c", "i18n.logOutputEncoding=UTF-8", "log", "--format=%an: %s", `${base}..`]);
+  expect(log).toBe(
+    ["Höhe, 高さ", "Übersicht", "Größe"].map((text) => `Jürgen Müller: ${text}`).join("\n")
+  );
+});

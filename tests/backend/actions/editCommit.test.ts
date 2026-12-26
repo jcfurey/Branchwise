@@ -27,6 +27,11 @@ function stage(file: string, contents: string) {
   fs.writeFileSync(path.join(repo, file), contents);
   read(["add", "--", file]);
 }
+function hook(name: string, script: string) {
+  const file = path.join(repo, ".git", "hooks", name);
+  fs.writeFileSync(file, `#!/bin/sh\n${script}\n`);
+  fs.chmodSync(file, 0o755);
+}
 /** The tree of each commit from HEAD back to the root, which an edit of a message keeps. */
 const trees = () => read(["log", "--format=%T"]);
 const subjects = () => read(["log", "--format=%s"]);
@@ -82,6 +87,75 @@ describe("edit message", () => {
     expect(read(["log", "-1", "--format=%B", "HEAD~2"])).toBe("b reworded\n\n# not a comment");
     expect(trees()).toBe(before);
     expect(await loadOperation(git())).toBeNull();
+  });
+
+  it("rewords an older commit that changes nothing", async () => {
+    read(["commit", "--allow-empty", "-m", "trigger CI"]);
+    const target = read(["rev-parse", "HEAD"]);
+    commit("b", "b");
+    await run({ kind: "reword", plan: await loadRewordPlan(git(), target), message: "again" });
+    expect(subjects()).toBe("b\nagain\ninit");
+    expect(await loadOperation(git())).toBeNull();
+  });
+
+  it.each(["default", "strip", "whitespace"])(
+    "keeps the messages of the later commits exactly with commit.cleanup=%s",
+    async (cleanup) => {
+      const target = commit("a", "a");
+      const text = "#12 b\n\nhard break  \nnext\r\n\n\n# after two blank lines\n";
+      commit("b", "b");
+      read(["commit", "--amend", "--cleanup=verbatim", "-m", text]);
+      const body = () => {
+        const raw = execFileSync("git", ["cat-file", "commit", "HEAD"], { cwd: repo }).toString();
+        return raw.slice(raw.indexOf("\n\n") + 2);
+      };
+      expect(body()).toBe(text);
+      read(["config", "commit.cleanup", cleanup]);
+      await run({ kind: "reword", plan: await loadRewordPlan(git(), target), message: "#1 a" });
+      expect(subjects()).toBe("#12 b\n#1 a\ninit");
+      expect(body()).toBe(text);
+    }
+  );
+
+  it.each(["HEAD", "HEAD^"])(
+    "changes nothing when a hook refuses the message of %s",
+    async (at) => {
+      commit("a", "a");
+      const tip = commit("b", "b");
+      hook("commit-msg", 'grep -q "^type:" "$1" || { echo "use type: subject" >&2; exit 1; }');
+      const plan = await loadRewordPlan(git(), at);
+      // Only what the hook says: there is no rebase to continue, as Git's own advice would have it.
+      await expect(run({ kind: "reword", plan, message: "x" })).rejects.toThrow(
+        /^use type: subject\s*$/
+      );
+      expect(read(["rev-parse", "HEAD"])).toBe(tip);
+      expect(read(["branch", "--show-current"])).toBe("main");
+      expect(await loadOperation(git())).toBeNull();
+      expect(fs.existsSync(path.join(repo, ".git", "branchwise-rebase"))).toBe(false);
+      await run({ kind: "reword", plan, message: "type: x" });
+      expect(read(["log", "-1", "--format=%s", at])).toBe("type: x");
+    }
+  );
+
+  it("lets a hook change the message of an older commit", async () => {
+    const target = commit("a", "a");
+    commit("b", "b");
+    hook("commit-msg", 'echo "Change-Id: 1" >>"$1"');
+    const plan = await loadRewordPlan(git(), target);
+    await run({ kind: "reword", plan, message: "x\n\n#1 y" });
+    expect(read(["log", "-1", "--format=%B", "HEAD^"])).toBe("x\n\n#1 y\nChange-Id: 1");
+    expect(subjects()).toBe("b\nx\ninit");
+  });
+
+  it("keeps typed text readable when commits are stored in another encoding", async () => {
+    commit("a", "a");
+    commit("b", "b");
+    read(["config", "i18n.commitEncoding", "ISO-8859-1"]);
+    await run({ kind: "reword", plan: await loadRewordPlan(git(), "HEAD"), message: "Größe" });
+    await run({ kind: "reword", plan: await loadRewordPlan(git(), "HEAD^"), message: "高さ" });
+    expect(read(["-c", "i18n.logOutputEncoding=UTF-8", "log", "--format=%s"])).toBe(
+      "Größe\n高さ\ninit"
+    );
   });
 
   it("reports a commit a remote-tracking branch already contains", async () => {

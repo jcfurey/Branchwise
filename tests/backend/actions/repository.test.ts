@@ -709,7 +709,9 @@ describe("squashing selected commits", () => {
         ["a", "subject a\n\nbody of a\nsecond line"],
         ["b", "subject b"],
         ["c", "fixup! subject a"],
-        ["d", "subject d\n\n\n\nspaced body  "]
+        ["d", "subject d\n\n\n\nspaced body  "],
+        ["e", "squash! subject a\n\nmore about a"],
+        ["f", "squash! subject a"]
       ] as const) {
         fs.writeFileSync(path.join(repo, file), file);
         read(["add", "--", file]);
@@ -717,18 +719,31 @@ describe("squashing selected commits", () => {
       }
       const head = read(["rev-parse", "HEAD"]);
       const plan = await loadRebasePlan(createGit(repo, "git"), base);
-      plan.entries[1]!.action = "squash";
-      plan.entries[2]!.action = "fixup";
-      plan.entries[3]!.action = "squash";
-
-      await run({ kind: "interactiveRebase", plan });
+      plan.entries.forEach((entry, index) => {
+        entry.action = index === 0 ? "pick" : index === 2 ? "fixup" : "squash";
+      });
+      // Git itself, taking the message it offers.
+      const todo = path.join(directory(), "todo");
+      fs.writeFileSync(
+        todo,
+        plan.entries.map(({ action, hash }) => `${action} ${hash}\n`).join("")
+      );
+      execFileSync("git", ["rebase", "--interactive", base], {
+        cwd: repo,
+        stdio: "pipe",
+        env: {
+          ...process.env,
+          GIT_SEQUENCE_EDITOR: `cp '${todo.replaceAll("\\", "/")}'`,
+          GIT_EDITOR: "true"
+        }
+      });
       const git = read(["log", "-1", "--format=%B"]);
       const tree = read(["rev-parse", "HEAD^{tree}"]);
 
       read(["reset", "--hard", head]);
       const [group] = squashGroups(plan.entries);
       expect(combinedMessage(group!)).toBe(
-        "subject a\n\nbody of a\nsecond line\n\nsubject b\n\nsubject d\n\n\n\nspaced body"
+        "subject a\n\nbody of a\nsecond line\n\nsubject b\n\nsubject d\n\n\n\nspaced body\n\nmore about a"
       );
       plan.entries[0]!.squashMessage = combinedMessage(group!);
       await run({ kind: "interactiveRebase", plan });

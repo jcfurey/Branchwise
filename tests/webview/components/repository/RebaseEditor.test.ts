@@ -4,6 +4,7 @@ import { act } from "preact/test-utils";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { RebaseEntry, RebasePlan } from "@/backend/types";
+import { combinedMessage, squashGroups } from "@/backend/utils/squashGroups";
 import { RebaseEditor } from "@/webview/components/repository/RebaseEditor";
 import { selectedRepo } from "@/webview/lib/stores";
 import { holdsUnsavedWork } from "@/webview/lib/unsaved-work";
@@ -182,6 +183,22 @@ describe("the combined message of a squash", () => {
       [D, "squash", undefined],
       [E, "pick", undefined]
     ]);
+  });
+
+  it("shows what the commit gets when text was typed before the action was changed", () => {
+    const reword = (hash: string, text: string) => {
+      choose(hash, "reword");
+      type(container.querySelector<HTMLTextAreaElement>(`[data-entry="${hash}"] textarea`)!, text);
+    };
+    reword(A, "Better A");
+    choose(A, "pick");
+    reword(B, "Better B");
+    choose(B, "squash");
+    expect(message(A).value).toBe("Better A\n\nBetter B");
+    start();
+    // The rebase sets the sent message or, without one, what it combines the entries to.
+    const [group] = squashGroups(sentEntries());
+    expect(group![0]!.squashMessage ?? combinedMessage(group!)).toBe(message(A).value);
   });
 
   it("keeps an edited message while the group stays, and needs it to be nonempty", () => {
