@@ -306,8 +306,10 @@ type Change = [commit: string, base?: string];
  * - `apply` writes what each commit adds or changes, as a cherry-pick, a rebase and a stash do.
  *   A file our side stopped tracking counts too: Git writes its new version as a conflict.
  * - `revert` writes what each commit removed or changed.
- * - `visit` checks out any of the commits, so that every file they touch may be written,
- *   compared with each parent of a merge.
+ * - `visit` checks out any of the commits, so that every file one of them has may be written. The
+ *   caller asks about the files of the last commit apart. One that only an earlier commit has is
+ *   gone between two commits on the way to the last, so that only such changes are read, from
+ *   each parent of a merge. All that merges change adds up to gigabytes in a long history.
  *
  * One process reads all the commits, and a second one the index, so that only the few files
  * that are not tracked now are looked up on disk.
@@ -331,7 +333,7 @@ export async function protectFromChanges(
       "--raw",
       "--no-renames",
       "-z",
-      ...(how === "visit" ? ["-m"] : ["--diff-filter=AMT"]),
+      ...(how === "visit" ? ["-m", "--diff-filter=DT"] : ["--diff-filter=AMT"]),
       ...(how === "revert" ? ["-R"] : [])
     ],
     changes.map((change) => change.join(" ")).join("\n") + "\n"

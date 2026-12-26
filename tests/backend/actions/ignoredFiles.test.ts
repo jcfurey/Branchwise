@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -15,6 +15,7 @@ import { loadBulkSyncPlan, loadFastForwardPlan } from "@/backend/queries/workflo
 import type { RepositoryAction } from "@/backend/types";
 
 import { freshRepo, git, gitOutput } from "@tests/backend/helpers";
+import { onWindows } from "@tests/backend/sandbox";
 
 const repo = freshRepo((dir) => {
   git(["checkout", "-qb", "topic"], dir);
@@ -334,6 +335,32 @@ describe("an ignored file that commits an action replays or visits still track",
     expect(after).toMatchObject({ env: before.env, build: before.build });
     expect(after).not.toEqual(before);
   });
+
+  it.skipIf(onWindows)(
+    "bisects without reading all that the merges on the way changed",
+    async () => {
+      // Each merge differs from its second parent in everything that main changed meanwhile, which
+      // in a long history adds up to more text than one string can hold.
+      onSide("main~1", () => commit("side"));
+      mergeSide();
+      const wrapper = path.join(project(), ".git", "git-wrapper");
+      const read = path.join(project(), ".git", "read");
+      writeFileSync(read, "");
+      writeFileSync(
+        wrapper,
+        `#!/bin/sh\ncase " $* " in *" diff-tree "*) git "$@" | tee -a '${read}' ;; *) exec git "$@" ;; esac\n`
+      );
+      chmodSync(wrapper, 0o755);
+      const [good, bad] = [at("HEAD~2"), at("HEAD")];
+      await runRepositoryAction(
+        createGit(project(), wrapper),
+        { kind: "bisectStart", good, bad, expectedHead: bad },
+        wrapper
+      );
+      expect(await loadOperationKind(client())).toBe("bisect");
+      expect(readFileSync(read, "utf8")).toBe("");
+    }
+  );
 
   it("does not stop a rebase onto a commit the branch already contains", async () => {
     const before = await state();
