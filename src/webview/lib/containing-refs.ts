@@ -1,7 +1,11 @@
 import { useEffect, useState } from "preact/hooks";
 
 import type { ContainingRefs, RepositoryQuery } from "@/backend/types";
-import { repositoryRevision, requestPanelQuery } from "@/webview/lib/repository-actions";
+import {
+  noteFailedRead,
+  repositoryRevision,
+  requestPanelQuery
+} from "@/webview/lib/repository-actions";
 import { hiddenRemotes, selectedRepo, showRemoteBranch } from "@/webview/lib/stores";
 import { branchPatternScope } from "@/webview/lib/stores/hidden-branches.store";
 
@@ -62,6 +66,7 @@ export function useContainingRefs(hash: string): { refs: ContainingRefs | null; 
         } else {
           cache.delete(key);
           setFailed(read);
+          noteFailedRead(revision);
         }
         setAnswers((count) => count + 1);
       },

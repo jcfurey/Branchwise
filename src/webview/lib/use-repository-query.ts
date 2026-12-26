@@ -3,6 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 
 import type { RepositoryQuery, RepositoryQueryData } from "@/backend/types";
 import {
+  readFailedSinceRefresh,
   repositoryRevision,
   requestPanelQuery,
   workspaceRevision,
@@ -109,8 +110,11 @@ function shareRead(
  * is. The next refresh should try it again whatever changed.
  */
 export function refsReadFailed(): boolean {
-  return [...sharedReads.values()].some(
-    ({ kind, answer }) => DECIDED_BY_REFS.has(kind) && answer !== null && answer.error !== null
+  return (
+    readFailedSinceRefresh() ||
+    [...sharedReads.values()].some(
+      ({ kind, answer }) => DECIDED_BY_REFS.has(kind) && answer !== null && answer.error !== null
+    )
   );
 }
 

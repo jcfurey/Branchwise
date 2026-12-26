@@ -46,6 +46,23 @@ export const workTreeRevision = signal(0);
  */
 export const workspaceRevision = signal(0);
 
+/** The `repositoryRevision` at which a read that follows no other last failed. */
+let failedAt: number | undefined;
+
+/**
+ * Note that a read made at `revision` failed, for a read that is made again only once
+ * `repositoryRevision` has moved on. A change to files alone does not move it, so the next
+ * refresh has to read everything.
+ */
+export function noteFailedRead(revision: number): void {
+  failedAt = revision;
+}
+
+/** Whether a read noted by `noteFailedRead` has failed since the last refresh of everything. */
+export function readFailedSinceRefresh(): boolean {
+  return failedAt === repositoryRevision.peek();
+}
+
 type Answer = QueryResult<"repositoryQuery">;
 
 type PanelRead = {

@@ -7,6 +7,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { RepositoryQuery, RepositoryQueryData, RepositoryState } from "@/backend/types";
 import type { RequestMessage } from "@/types";
 import { refresh, selectRepo } from "@/webview/lib/actions";
+import { commitStatsFailed, requestCommitStats } from "@/webview/lib/commit-stats";
+import { useContainingRefs } from "@/webview/lib/containing-refs";
 import { resetGraphRequests } from "@/webview/lib/graph-requests";
 import { handleLoadBranches } from "@/webview/lib/handler/load-branches";
 import { handleLoadCommits } from "@/webview/lib/handler/load-commits";
@@ -238,6 +240,47 @@ describe("the full refresh in its place", () => {
     replyState(loaded);
     vscodeApi.postMessage.mockClear();
 
+    filesChanged();
+    expect(full()).toBe(false);
+  });
+
+  it("runs after the refs that contain a commit could not be read, to try it again", () => {
+    let shown: ReturnType<typeof useContainingRefs> | undefined;
+    function Contained() {
+      shown = useContainingRefs(HEAD);
+      return null;
+    }
+    act(() => render(h(Contained, {}), container));
+    reply(reads("containingRefs")[0]!, null, "index.lock exists");
+    expect(shown).toStrictEqual({ refs: null, loading: false });
+    vscodeApi.postMessage.mockClear();
+
+    filesChanged();
+    expect(full()).toBe(true);
+    const refs = { branches: ["main"], tags: [], follows: null };
+    reply(reads("containingRefs")[0]!, { kind: "containingRefs", ...refs });
+    expect(shown).toStrictEqual({ refs, loading: false });
+    replyState(loaded);
+    vscodeApi.postMessage.mockClear();
+
+    filesChanged();
+    expect(full()).toBe(false);
+  });
+
+  it("runs after a commit's change counts could not be read, so that they can be asked for", () => {
+    requestCommitStats(REPO, [HEAD]);
+    reply(reads("commitStats")[0]!, null, "index.lock exists");
+    expect(commitStatsFailed(REPO, HEAD)).toBe(true);
+
+    filesChanged();
+    expect(full()).toBe(true);
+    expect(commitStatsFailed(REPO, HEAD)).toBe(false);
+    replyState(loaded);
+    vscodeApi.postMessage.mockClear();
+
+    // Git answered that it has no such commit, which a change to files does not alter.
+    requestCommitStats(REPO, [HEAD]);
+    reply(reads("commitStats")[0]!, { kind: "commitStats", stats: {} });
     filesChanged();
     expect(full()).toBe(false);
   });

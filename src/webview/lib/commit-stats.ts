@@ -5,7 +5,11 @@ import { useEffect, useRef } from "preact/hooks";
 import type { CommitStats } from "@/backend/types";
 import { COMMIT_DETAILS_HEIGHT, ROW_HEIGHT, UNCOMMITTED_CHANGES } from "@/webview/constants";
 import { pageViewport } from "@/webview/lib/page-scroll";
-import { repositoryRevision, requestPanelQuery } from "@/webview/lib/repository-actions";
+import {
+  noteFailedRead,
+  repositoryRevision,
+  requestPanelQuery
+} from "@/webview/lib/repository-actions";
 import { rowHeight as currentRowHeight } from "@/webview/lib/webview-config";
 
 /** Rows above and below the window whose counts are read too, so a short scroll finds them. */
@@ -96,6 +100,9 @@ export function requestCommitStats(repo: string, hashes: readonly string[]): () 
     { kind: "commitStats", hashes: wanted },
     (data) => {
       settle();
+      if (data === null) {
+        noteFailedRead(revision);
+      }
       const stats = data?.kind === "commitStats" ? data.stats : {};
       wanted.forEach((hash, at) => {
         const answer = Object.hasOwn(stats, hash) ? stats[hash] : undefined;
