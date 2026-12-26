@@ -194,6 +194,15 @@ describe("continuing after a conflict", () => {
     expect(message()).toBe("Merge tag 'v1'\n\n#1 (à)\n\n# notes à");
   });
 
+  it("leaves out Git's request to say why a commit is reverted", async () => {
+    read(["config", "revert.reference", "true"]);
+    commit("f", "changed", "change");
+    commit("f", "changed again", "another change");
+    expect(() => read(["revert", "--no-edit", "HEAD^"])).toThrow();
+    await recover("continue", { contents: "resolved" });
+    expect(message()).toMatch(/^This reverts commit \w+ \(change, .*\)\.$/);
+  });
+
   it("knows Git's own notes by a comment string that ends in a space", async () => {
     const picked = diverge(text);
     // Git before 2.45 has no such setting and writes `#`.

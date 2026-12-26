@@ -345,6 +345,9 @@ const SQUASHES = /^\s*(?:s|squash|(?:f|fixup)\s+-[cC])\s/m;
 const CONFLICT_NOTES =
   /\n(.+?) (?:-{24} >8 -{24}\n(?:\1.*\n)*\1 )?Conflicts:\n\1\t.*\n(?:\1.*\n)*$/;
 
+/** The comment line Git starts a revert's message with where `revert.reference` is set. */
+const REVERT_REQUEST = /^.+ \*{3} SAY WHY WE ARE REVERTING ON THE TITLE LINE \*{3}\n+/;
+
 /** Replace the message in `file` with what `cut` leaves of it. */
 async function cutMessage(file: string, cut: (message: string) => string) {
   // One character for each byte: a message is in the encoding of its commit.
@@ -447,6 +450,8 @@ export async function recoverOperation(
     await cutConflictNotes(message);
     if (kind === "merge") {
       await cutSignatureNotes(git, message);
+    } else if (kind === "revert") {
+      await cutMessage(message, (text) => text.replace(REVERT_REQUEST, ""));
     }
     await runGit(git, ["commit", "--no-edit", "--no-verbose", "--cleanup=verbatim"], binary);
     return (await loadOperation(git)) === null ? undefined : go();
