@@ -308,6 +308,12 @@ describe("an ignored file that commits an action replays or visits still track",
     ["a rebase that drops the last commit", nothing, () => replay("HEAD~6", 5, "drop")],
     ["a squash into the commit after the file", nothing, () => replay("HEAD~6", 4, "squash")],
     [
+      "a squash into the commit that stopped tracking it",
+      nothing,
+      () => replay("HEAD~4", 2, "squash")
+    ],
+    ["a squash into a later commit", nothing, () => replay("HEAD~6", 5, "squash")],
+    [
       "a rebase onto a branch without the file",
       () => onSide("main~1", () => commit("side")),
       () => rebase("side")
