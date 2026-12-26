@@ -1204,6 +1204,23 @@ describe("what a reset would destroy", () => {
     }
   );
 
+  it("keeps an edit made within the second the index was written", async () => {
+    // Only the time is left to tell the edit by, and it is the one the index was written at.
+    read(["config", "core.trustctime", "false"]);
+    commit("config.json", "as committed");
+    read(["update-index", "--assume-unchanged", "config.json"]);
+    const written = 1_700_000_000;
+    fs.utimesSync(path.join(repo, "f"), written, written);
+    read(["update-index", "--refresh"]);
+    write("f", "y");
+    fs.utimesSync(path.join(repo, "f"), written, written);
+    fs.utimesSync(path.join(repo, ".git", "index"), written, written);
+    await act({ command: "resetToCommit", commitHash: hash("HEAD"), resetMode: "hard" });
+    expect(fs.readFileSync(path.join(repo, "f"), "utf8")).toBe("x");
+    await undo();
+    expect(fs.readFileSync(path.join(repo, "f"), "utf8")).toBe("y");
+  });
+
   it("refuses to undo a hard reset over new edits to an assume-unchanged file", async () => {
     commit("config.json", "as committed");
     commit("other.json", "as committed");
