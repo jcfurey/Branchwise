@@ -7,8 +7,11 @@ import { readGitWithInput } from "@/backend/utils/runGit";
 /** A history of up to this many commits is read whole. */
 export const WHOLE_HISTORY_LIMIT = 5000;
 
-/** Commits named in one command at most: Windows allows 32,767 characters, an ID up to 64. */
-const NAMED_LIMIT = 400;
+/**
+ * Commits to find the common ancestor of at most. Git walks back to the fork of each in turn, so
+ * where many branches fork from far back, reading the whole first-parent line is sooner done.
+ */
+const LOWEST_LIMIT = 100;
 
 /** A full SHA-1 or SHA-256 object ID. */
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -54,7 +57,7 @@ async function rowsInside(git: SimpleGit, tip: string, rows: string[]) {
 /** The first-parent line of `tip`, down to a commit that all of `lowest` descend from. */
 async function firstParentLine(git: SimpleGit, tip: string, lowest: string[]) {
   const base =
-    lowest.length <= NAMED_LIMIT
+    lowest.length <= LOWEST_LIMIT
       ? (await git.raw(["merge-base", "--octopus", ...lowest]).catch(() => "")).trim()
       : "";
   const end = base === "" ? [] : [`^${base}^@`];

@@ -201,7 +201,10 @@ rows are in the branch's history, and which of those are on its first-parent lin
 to 5,000 commits is still read whole. A longer one was printed whole as well, for a few hundred
 rows. Git now lists only what the rows have and the branch lacks (`rev-list <rows> ^<tip>`), and the
 first-parent line down to the common ancestor of the rows it has (`merge-base --octopus`). That is
-the common ancestor of the rows without a parent on the page, which are few however long the page.
+the common ancestor of the rows without a parent on the page, often few however long the page is.
+With more than 100 of them, as where many branches fork from far back, the first-parent line is read
+whole instead: Git looks for the ancestor one row after another, which took 2 seconds for 375 of
+them.
 
 Medians of four runs in milliseconds (before → after), for the 300 newest rows of a repository with
 300,000 commits:

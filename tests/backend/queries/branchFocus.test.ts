@@ -245,6 +245,17 @@ describe("a history over the limit", () => {
     expect(list("main").length).toBeGreaterThan(WHOLE_HISTORY_LIMIT);
   });
 
+  it("does not look for the common ancestor of hundreds of rows, each a walk of its own", async () => {
+    const page = list("main").filter((_, index) => index % 30 === 3);
+    const client = createGit(long, "git");
+    const raw = vi.spyOn(client, "raw");
+    const answer = await loadBranchFocus(client, "main", page);
+    expect(answer.direct.length + answer.merged.length).toBe(page.length);
+    expect(page.length).toBeGreaterThan(150);
+    const named = raw.mock.calls.map(([args]) => (args as unknown as string[]).length);
+    expect(Math.max(...named)).toBeLessThan(110);
+  });
+
   it.each([300, 500])("does not walk to the start of it for its last %i rows", async (rows) => {
     const page = list("--date-order", "--branches", `--max-count=${rows}`);
     const client = createGit(long, "git");
