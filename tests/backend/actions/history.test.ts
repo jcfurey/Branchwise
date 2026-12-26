@@ -238,6 +238,24 @@ describe("file restoration", () => {
     expect(fs.readFileSync(path.join(repo, "f"), "utf8")).toBe("edited after the restore");
   });
 
+  it("undoes a restore after the file was staged, and leaves the staged version alone", async () => {
+    const historical = commit("f", "historical", "historical");
+    commit("f", "later", "later");
+    fs.writeFileSync(path.join(repo, "f"), "local");
+    const plan = await loadRestorePlan(git(), historical, "f", "f");
+    const effect = await run({ kind: "restoreFile", plan });
+    if (effect?.kind !== "restored" || effect.backup === null) {
+      throw new Error("no backup");
+    }
+    read(["add", "--", "f"]);
+    fs.writeFileSync(path.join(repo, "f"), "edited after the restore");
+    await expect(run({ kind: "undoRestore", backup: effect.backup })).rejects.toThrow("changed");
+    fs.writeFileSync(path.join(repo, "f"), "historical");
+    await run({ kind: "undoRestore", backup: effect.backup });
+    expect(fs.readFileSync(path.join(repo, "f"), "utf8")).toBe("local");
+    expect(read(["show", ":f"])).toBe("historical");
+  });
+
   it("refuses stale previews and paths through a symlink or outside the repository", async () => {
     const plan = await loadRestorePlan(git(), "HEAD", "f", "f");
     fs.writeFileSync(path.join(repo, "f"), "new local edits");
@@ -439,6 +457,20 @@ describe("ordered actions and fixup", () => {
       "target change\nunrelated change"
     );
     expect(fs.readFileSync(path.join(repo, "a"), "utf8")).toBe("fixed");
+  });
+
+  it("lists a staged submodule for a fixup even when it is left out of diffs", async () => {
+    const child = makeRepo();
+    dirs.push(child);
+    read(["-c", "protocol.file.allow=always", "submodule", "add", "-q", child, "module"]);
+    read(["commit", "-q", "-m", "module"]);
+    read(["config", "submodule.module.ignore", "all"]);
+    commit("g", "g", "later", path.join(repo, "module"));
+    read(["add", "--", "module"]);
+    const plan = await loadStagedPlan(git(), "HEAD");
+    expect(plan.files).toEqual(["module"]);
+    await run({ kind: "fixup", plan });
+    expect(read(["log", "-1", "--format=%s"])).toBe("fixup! module");
   });
 
   it("rejects a fixup when the index changes after its preview", async () => {

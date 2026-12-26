@@ -513,7 +513,10 @@ export async function loadStagedPlan(git: SimpleGit, target: string): Promise<St
   if ((await git.raw(["merge-base", head, hash])).trim() !== hash) {
     throw new Error(l10n.t("Choose a commit on the current branch to fix up."));
   }
-  const files = (await git.raw(["diff", "--cached", "--name-only", "-z", "--"]))
+  // Every staged submodule is part of the commit, even one that the settings leave out of diffs.
+  const files = (
+    await git.raw(["diff", "--cached", "--name-only", "--ignore-submodules=none", "-z", "--"])
+  )
     .split("\0")
     .filter(Boolean);
   if (files.length === 0) {

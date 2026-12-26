@@ -132,7 +132,8 @@ function nestedRepositoryError() {
   );
 }
 
-export async function fileSnapshot(git: SimpleGit, file: string) {
+/** A digest of a file as it is on disk and, unless `staged` is false, of its index entry. */
+export async function fileSnapshot(git: SimpleGit, file: string, staged = true) {
   const absolute = await checkedWorktreePath(git, file);
   const digest = createHash("sha256");
   try {
@@ -148,7 +149,9 @@ export async function fileSnapshot(git: SimpleGit, file: string) {
     }
     digest.update("missing");
   }
-  digest.update(await git.raw(["ls-files", "--stage", "-z", "--", literalPath(file)]));
+  if (staged) {
+    digest.update(await git.raw(["ls-files", "--stage", "-z", "--", literalPath(file)]));
+  }
   return digest.digest("hex");
 }
 

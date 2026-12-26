@@ -242,14 +242,15 @@ export async function runHistoryAction(
         backup: backup && {
           ...backup,
           path: repoFile(plan.destination),
-          after: await fileSnapshot(git, plan.destination)
+          after: await fileSnapshot(git, plan.destination, false)
         }
       };
     }
     case "undoRestore": {
       await requireIdle(git);
       const { backup } = action;
-      if ((await fileSnapshot(git, backup.path)) !== backup.after) {
+      // Staging the file since then does not matter: Undo writes the file alone.
+      if ((await fileSnapshot(git, backup.path, false)) !== backup.after) {
         throw new Error(
           l10n.t(
             "The file changed after the restore, so Undo would lose those changes. Its previous contents are Git object {0}.",
