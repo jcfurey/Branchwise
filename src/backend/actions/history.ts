@@ -2,6 +2,7 @@ import {
   chmod,
   lstat,
   mkdtemp,
+  readdir,
   readFile,
   readlink,
   rm,
@@ -76,6 +77,38 @@ async function requireNoWorkOnDetachedHead(child: SimpleGit, entry: WorkspaceEnt
       "The submodule {0} has commits on a detached HEAD that no branch or tag keeps, and updating it would leave them behind. Create a branch there first.",
       entry.submodulePath ?? entry.path
     )
+  );
+}
+
+/**
+ * Remove the submodule clones at and below `folder` that an update began and did not finish.
+ * `before` are the submodules that were there when it started. Git tidies up after itself when
+ * it fails or is asked to stop, but not when it is killed, which is the only way to stop it on
+ * Windows. It would then refuse every later update, as it finds a submodule without a commit.
+ * What has a commit, a branch or a file is not such a clone, and stays.
+ */
+async function removeUnfinishedClones(folder: string, before: Set<string>, binary: string) {
+  const entries = await loadWorkspace([folder], binary);
+  const begun = entries.filter(
+    (entry) =>
+      entry.initialized && entry.error === null && entry.head === null && !before.has(entry.path)
+  );
+  await Promise.all(
+    begun.map(async (entry) => {
+      const child = gitClientFactory(entry.path, binary).getInstance();
+      const [directory, refs, files] = await Promise.all([
+        child.raw(["rev-parse", "--absolute-git-dir"]),
+        child.raw(["for-each-ref", "--count=1"]),
+        readdir(entry.path)
+      ]);
+      if (refs !== "" || files.join() !== ".git" || !/[\\/]modules[\\/]/.test(directory)) {
+        return;
+      }
+      // Windows can hold on to the files of a process for a moment after it has ended.
+      const options = { recursive: true, force: true, maxRetries: 8, retryDelay: 50 };
+      await rm(directory.replace(/\n$/, ""), options);
+      await rm(path.join(entry.path, ".git"), options);
+    })
   );
 }
 
@@ -179,24 +212,28 @@ export async function runHistoryAction(
         );
       }
       repoFile(selected.path);
-      if (action.operation !== "sync") {
-        const root = (await git.raw(["rev-parse", "--show-toplevel"])).replace(/\n$/, "");
-        const children = await loadWorkspace([path.join(root, selected.path)], binary);
-        await Promise.all(
-          children
-            .filter((entry) => entry.initialized)
-            .map(async (entry) => {
-              const child = gitClientFactory(entry.path, binary).getInstance();
-              await requireIdle(child);
-              await requireNoWorkOnDetachedHead(child, entry);
-            })
-        );
+      if (action.operation === "sync") {
+        await runGit(git, ["submodule", "sync", "--recursive", "--", selected.path], binary);
+        return;
       }
-      const args =
-        action.operation === "sync"
-          ? ["sync", "--recursive"]
-          : ["update", "--init", "--recursive", "--checkout"];
-      await runGit(git, ["submodule", ...args, "--", selected.path], binary);
+      const root = (await git.raw(["rev-parse", "--show-toplevel"])).replace(/\n$/, "");
+      const folder = path.join(root, selected.path);
+      const children = (await loadWorkspace([folder], binary)).filter((entry) => entry.initialized);
+      await Promise.all(
+        children.map(async (entry) => {
+          const child = gitClientFactory(entry.path, binary).getInstance();
+          await requireIdle(child);
+          await requireNoWorkOnDetachedHead(child, entry);
+        })
+      );
+      const args = ["submodule", "update", "--init", "--recursive", "--checkout"];
+      try {
+        await runGit(git, [...args, "--", selected.path], binary, gitEnvironment(), true);
+      } catch (error) {
+        const before = new Set(children.map((entry) => entry.path));
+        await removeUnfinishedClones(folder, before, binary).catch(() => {});
+        throw error;
+      }
       return;
     }
     case "restoreFile": {

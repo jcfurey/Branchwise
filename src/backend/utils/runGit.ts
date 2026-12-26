@@ -1,4 +1,5 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 
 import type { SimpleGit } from "simple-git";
 
@@ -74,6 +75,9 @@ function killTree(child: ChildProcess) {
   }
 }
 
+/** How long a stopped command may take to be gone before it is no longer waited for. */
+const GONE_WITHIN_MS = 5000;
+
 const topLevels = new WeakMap<SimpleGit, Promise<string>>();
 
 /**
@@ -103,15 +107,17 @@ export async function readDirectory(git: SimpleGit) {
 /**
  * Run Git with exact exit-code handling, for commands with editors or stdout-only failures, and
  * for network commands. Git never prompts on a terminal, which nobody can answer here; it fails
- * instead. Cancelling the client's abort signal stops the process and those it started.
+ * instead. Cancelling the client's abort signal stops the process and those it started. With
+ * `untilGone`, the answer then waits for them to end, so that the caller can tidy up after them.
  */
 export async function runGit(
   git: SimpleGit,
   args: string[],
   binary = gitProcessOf(git)?.gitPath ?? "git",
-  env: NodeJS.ProcessEnv = gitEnvironment()
+  env: NodeJS.ProcessEnv = gitEnvironment(),
+  untilGone = false
 ) {
-  return runIn(await topLevel(git), git, args, binary, env);
+  return runIn(await topLevel(git), git, args, binary, env, { untilGone });
 }
 
 /**
@@ -125,7 +131,10 @@ export async function runGit(
  */
 export async function readGit(git: SimpleGit, args: string[], input?: string) {
   const cwd = gitFolderOf(git) ?? (await readDirectory(git));
-  return runIn(cwd, git, args, gitProcessOf(git)?.gitPath ?? "git", gitEnvironment(), true, input);
+  return runIn(cwd, git, args, gitProcessOf(git)?.gitPath ?? "git", gitEnvironment(), {
+    reads: true,
+    ...(input === undefined ? {} : { input: Buffer.from(input) })
+  });
 }
 
 async function runIn(
@@ -134,15 +143,13 @@ async function runIn(
   args: string[],
   binary: string,
   env: NodeJS.ProcessEnv,
-  reads = false,
-  input?: string
+  { untilGone = false, ...options }: { input?: Uint8Array; reads?: boolean; untilGone?: boolean }
 ) {
   const signal = gitProcessOf(git)?.abort;
   signal?.throwIfAborted();
   const { child, done } = start(binary, args, cwd, env, {
-    stoppable: signal !== undefined,
-    reads,
-    ...(input === undefined ? {} : { input: Buffer.from(input) })
+    ...options,
+    stoppable: signal !== undefined
   });
   const { promise: stopped, reject } = Promise.withResolvers<never>();
   const stop = () => {
@@ -152,6 +159,11 @@ async function runIn(
   signal?.addEventListener("abort", stop, { once: true });
   try {
     return (await Promise.race([done, stopped])).stdout.toString();
+  } catch (error) {
+    if (untilGone && signal?.aborted) {
+      await Promise.race([done.catch(() => {}), delay(GONE_WITHIN_MS, null, { ref: false })]);
+    }
+    throw error;
   } finally {
     // A stopped process still settles later.
     done.catch(() => {});

@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+
 import { expect, it, vi } from "vitest";
 
 import { fetchRemote, pushBranch } from "@/backend/actions/remote";
@@ -92,10 +95,79 @@ it("stops a stalled submodule update with every process it started", async () =>
     if (!onWindows) {
       await vi.waitFor(() => expect(isRunning(ssh.pid)).toBe(false));
     }
-    // The submodule is as it was, recorded and not cloned, so the update can run again.
+    // The submodule is as it was, recorded and not cloned, so the update can run again. On
+    // Windows Git is killed and leaves a clone without commits, which it would not go on with.
     expect(run(repo, "submodule", "status")).toBe(`-${recorded} lib`);
   } finally {
     controller.abort();
     vi.unstubAllEnvs();
   }
 }, 20_000);
+
+it.skipIf(onWindows)(
+  "tidies up after a submodule update that was killed, and can repeat it",
+  async () => {
+    const [repo, lib, inner] = [box.repo(), box.repo(), box.repo()];
+    const track = (parent: string, name: string, commit: string) => {
+      run(parent, "config", "--file", ".gitmodules", `submodule.${name}.path`, name);
+      run(
+        parent,
+        "config",
+        "--file",
+        ".gitmodules",
+        `submodule.${name}.url`,
+        `ssh://x.invalid/${name}`
+      );
+      run(parent, "add", ".gitmodules");
+      run(parent, "update-index", "--add", "--cacheinfo", `160000,${commit},${name}`);
+      run(parent, "commit", "-m", `add ${name}`);
+      return run(parent, "rev-parse", "HEAD");
+    };
+    const recorded = track(lib, "inner", run(inner, "rev-parse", "HEAD"));
+    track(repo, "lib", recorded);
+    // Stands in for SSH: it serves the repositories here, but kills Git and all it has started
+    // when asked for the one that `fatal` names.
+    const fatal = path.join(repo, ".git", "fatal");
+    const ssh = path.join(repo, ".git", "ssh");
+    fs.writeFileSync(
+      ssh,
+      `#!/bin/sh
+case "$*" in *"/$(cat '${fatal}')'"*) kill -KILL 0 ;; esac
+case "$*" in
+  *"/lib'"*) exec git upload-pack '${lib}' ;;
+  *) exec git upload-pack '${inner}' ;;
+esac
+`,
+      { mode: 0o755 }
+    );
+    vi.stubEnv("GIT_SSH", ssh);
+    vi.stubEnv("GIT_SSH_VARIANT", "simple");
+    // Only a command that can be stopped has a process group of its own to kill.
+    const update = () =>
+      runRepositoryAction(createGit(repo, "git", new AbortController().signal), {
+        kind: "submodule",
+        operation: "update",
+        path: "lib",
+        recorded
+      });
+    const status = () => run(repo, "submodule", "status", "--recursive").replaceAll(/ \(.*\)/g, "");
+    try {
+      fs.writeFileSync(fatal, "lib");
+      await expect(update()).rejects.toThrow();
+      expect(status()).toBe(`-${recorded} lib`);
+
+      fs.writeFileSync(fatal, "inner");
+      await expect(update()).rejects.toThrow();
+      const [first = "", second] = status().split("\n");
+      expect(first.trim()).toBe(`${recorded} lib`);
+      expect(second).toBe(`-${run(inner, "rev-parse", "HEAD")} lib/inner`);
+
+      fs.writeFileSync(fatal, "nothing");
+      await update();
+      expect(status()).not.toMatch(/^[-+]/m);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+  30_000
+);
