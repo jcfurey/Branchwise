@@ -449,10 +449,11 @@ async function cutMessage(file: string, cut: (message: string) => string) {
 
 /**
  * Take the list of conflicted files out of the message in `file`, and the blank lines at its end:
- * a rebase that stops adds a line break of its own there.
+ * a rebase that stops adds a line break of its own there. One line break stays, also of a commit
+ * without a message: Git refuses to commit with a file that holds nothing at all.
  */
 const cutConflictNotes = (file: string) =>
-  cutMessage(file, (message) => message.replace(CONFLICT_NOTES, "").replace(/(?<!\n)\n+$/, "\n"));
+  cutMessage(file, (message) => message.replace(CONFLICT_NOTES, "\n").replace(/(?<!\n)\n+$/, "\n"));
 
 /** A pattern that matches `text` in a message read as one character for each byte. */
 const inBytes = (text: string) =>

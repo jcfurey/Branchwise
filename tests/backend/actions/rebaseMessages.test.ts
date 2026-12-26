@@ -168,6 +168,25 @@ describe("continuing after a conflict", () => {
     expect(message()).toBe("#123 Fix the parser");
   });
 
+  it("can finish a commit that has no message", async () => {
+    diverge("none");
+    read(["checkout", "-q", "topic"]);
+    read(["commit", "-q", "--amend", "--allow-empty-message", "-m", ""]);
+    const picked = head();
+    await rebaseTopic();
+    await recover("continue", { contents: "resolved" });
+    expect(await loadOperation(git())).toBeNull();
+    expect(message()).toBe("");
+    expect(read(["show", "HEAD:f"])).toBe("resolved");
+
+    read(["checkout", "-q", "main"]);
+    expect(() => read(["cherry-pick", "--allow-empty-message", picked])).toThrow();
+    await recover("continue", { contents: "picked" });
+    expect(await loadOperation(git())).toBeNull();
+    expect(message()).toBe("");
+    expect(read(["show", "HEAD:f"])).toBe("picked");
+  });
+
   it("keeps a picked message in its own encoding", async () => {
     read(["config", "i18n.commitEncoding", "ISO-8859-1"]);
     read(["checkout", "-q", "-b", "topic"]);
