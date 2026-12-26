@@ -85,7 +85,8 @@ async function requireNoWorkOnDetachedHead(child: SimpleGit, entry: WorkspaceEnt
  * `before` are the submodules that were there when it started. Git tidies up after itself when
  * it fails or is asked to stop, but not when it is killed, which is the only way to stop it on
  * Windows. It would then refuse every later update, as it finds a submodule without a commit.
- * What has a commit, a branch or a file is not such a clone, and stays.
+ * What has a commit, a branch, a reflog or a file is not such a clone, and stays. So does a
+ * repository whose `.git` is a folder: a person made it, as the clone of a submodule has a file.
  */
 async function removeUnfinishedClones(folder: string, before: Set<string>, binary: string) {
   const entries = await loadWorkspace([folder], binary);
@@ -96,18 +97,24 @@ async function removeUnfinishedClones(folder: string, before: Set<string>, binar
   await Promise.all(
     begun.map(async (entry) => {
       const child = gitClientFactory(entry.path, binary).getInstance();
-      const [directory, refs, files] = await Promise.all([
-        child.raw(["rev-parse", "--absolute-git-dir"]),
+      const link = path.join(entry.path, ".git");
+      const directory = (await child.raw(["rev-parse", "--absolute-git-dir"])).replace(/\n$/, "");
+      const [refs, kept, files, linked] = await Promise.all([
         child.raw(["for-each-ref", "--count=1"]),
-        readdir(entry.path)
+        readdir(directory),
+        readdir(entry.path),
+        lstat(link)
       ]);
-      if (refs !== "" || files.join() !== ".git" || !/[\\/]modules[\\/]/.test(directory)) {
+      if (!linked.isFile() || !/[\\/]modules[\\/]/.test(directory)) {
+        return;
+      }
+      if (refs !== "" || kept.includes("logs") || files.join() !== ".git") {
         return;
       }
       // Windows can hold on to the files of a process for a moment after it has ended.
       const options = { recursive: true, force: true, maxRetries: 8, retryDelay: 50 };
-      await rm(directory.replace(/\n$/, ""), options);
-      await rm(path.join(entry.path, ".git"), options);
+      await rm(directory, options);
+      await rm(link, options);
     })
   );
 }

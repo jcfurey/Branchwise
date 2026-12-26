@@ -622,4 +622,51 @@ describe("workspace overview", () => {
     await update();
     expect(read(["rev-parse", "HEAD"], module)).toBe(entry.recorded);
   });
+
+  it("deletes only what a failed submodule update has cloned itself", async () => {
+    vi.stubEnv("GIT_CONFIG_COUNT", "1");
+    vi.stubEnv("GIT_CONFIG_KEY_0", "protocol.file.allow");
+    vi.stubEnv("GIT_CONFIG_VALUE_0", "always");
+    const child = makeRepo();
+    dirs.push(child);
+    read(["submodule", "add", child, "modules/lib"]);
+    read(["commit", "-m", "lib"]);
+    const update = (module: string) =>
+      run({
+        kind: "submodule",
+        operation: "update",
+        path: module,
+        recorded: read(["rev-parse", ":" + module])
+      });
+    const record = (commitId: string, module: string) =>
+      read(["update-index", "--add", "--cacheinfo", `160000,${commitId},${module}`]);
+
+    // A person began a repository where the submodule's new version has a submodule of its own.
+    const own = path.join(repo, "modules", "lib", "own");
+    read(["init", "-q", own]);
+    read(["config", "my.setting", "kept"], own);
+    read(["config", "--file", ".gitmodules", "submodule.own.path", "own"], child);
+    read(["config", "--file", ".gitmodules", "submodule.own.url", child], child);
+    read(["add", ".gitmodules"], child);
+    const first = read(["rev-parse", "HEAD"], child);
+    read(["update-index", "--add", "--cacheinfo", `160000,${first},own`], child);
+    read(["commit", "-m", "own"], child);
+    record(read(["rev-parse", "HEAD"], child), "modules/lib");
+    await expect(update("modules/lib")).rejects.toThrow("modules/lib/own");
+    expect(read(["config", "my.setting"], own)).toBe("kept");
+
+    // Only the reflog still leads to the commits of a submodule that was removed from its folder.
+    const made = path.join(repo, "made");
+    read(["init", "-q", made]);
+    const work = commit("work", "work", "work", made);
+    read(["config", "--file", ".gitmodules", "submodule.made.path", "made"]);
+    read(["config", "--file", ".gitmodules", "submodule.made.url", child]);
+    record("1".repeat(work.length), "made");
+    read(["submodule", "absorbgitdirs", "made"]);
+    read(["update-ref", "-d", "refs/heads/main"], made);
+    fs.rmSync(made, { recursive: true });
+    await expect(update("made")).rejects.toThrow("made");
+    const directory = path.join(repo, ".git", "modules", "made");
+    expect(fs.readFileSync(path.join(directory, "logs", "HEAD"), "utf8")).toContain(work);
+  });
 });
