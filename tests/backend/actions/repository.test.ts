@@ -244,6 +244,25 @@ describe("stashes", () => {
     ]);
   });
 
+  it("says so when there was nothing to stash", async () => {
+    const save = (includeUntracked: boolean) =>
+      run({ kind: "saveStash", message: "mine", includeUntracked });
+    const stashes = () => loadStashes(createGit(repo, "git"));
+    await expect(save(true)).rejects.toThrow(/no changes to stash/i);
+
+    fs.writeFileSync(path.join(repo, "f"), "changed");
+    await save(false);
+    const before = await stashes();
+    fs.writeFileSync(path.join(repo, "untracked"), "new file");
+    await expect(save(false)).rejects.toThrow(/untracked/i);
+    expect(await stashes()).toEqual(before);
+    expect(fs.readFileSync(path.join(repo, "untracked"), "utf8")).toBe("new file");
+
+    await save(true);
+    expect(await stashes()).toHaveLength(2);
+    expect(read(["status", "--porcelain"])).toBe("");
+  });
+
   it("retains a stash when pop conflicts and exposes the conflicted files", async () => {
     fs.writeFileSync(path.join(repo, "f"), "stashed");
     await run({ kind: "saveStash", message: "conflict", includeUntracked: false });

@@ -121,8 +121,10 @@ export async function runRepositoryAction(
     case "setTracking":
     case "deleteRemoteRef":
       return manageRemote(git, action);
-    case "saveStash":
+    case "saveStash": {
       await requireIdle(git);
+      const newest = () => resolveCommit(git, "refs/stash").catch(() => "");
+      const before = await newest();
       await git.raw([
         "stash",
         "push",
@@ -130,7 +132,18 @@ export async function runRepositoryAction(
         "--message",
         action.message || "Branchwise stash"
       ]);
+      // With nothing to stash, Git only prints that and succeeds.
+      if ((await newest()) === before) {
+        throw new Error(
+          action.includeUntracked
+            ? l10n.t("There are no changes to stash.")
+            : l10n.t(
+                "There are no changes to stash. Choose “Include untracked files” to stash untracked files as well."
+              )
+        );
+      }
       return;
+    }
     case "stash": {
       const stash = await findStash(git, action.stash);
       if (action.operation === "inspect") {
