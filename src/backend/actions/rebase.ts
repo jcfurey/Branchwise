@@ -62,7 +62,7 @@ if (mode === "sequence") {
   // Git kept the message itself, byte for byte.
   if (current.join("\\n").trim() === message.trim()) process.exit(0);
   const result = git(
-    ["-c", "i18n.commitEncoding=UTF-8", "commit", "--amend", "--only", "--allow-empty", ...(plan.hooks ? [] : ["--no-verify"]), "--cleanup=whitespace", "--file=-"],
+    ["-c", "i18n.commitEncoding=UTF-8", "commit", "--amend", "--only", "--allow-empty", ...(plan.hooks ? [] : ["--no-verify"]), "--no-verbose", "--cleanup=whitespace", "--file=-"],
     message + "\\n"
   );
   if (result.status !== 0) {
@@ -348,8 +348,18 @@ async function cutConflictNotes(file: string) {
   }
 }
 
-/** Commit a stopped message as it is: Git adds nothing to it, so there is nothing to clean up. */
-const AS_IS = ["-c", "commit.cleanup=verbatim", "-c", "commit.status=false"];
+/**
+ * Commit a stopped message as it is: Git adds nothing to it, so there is nothing to clean up.
+ * With `commit.verbose`, Git would still cut it at a line like the one it writes above a diff.
+ */
+const AS_IS = [
+  "-c",
+  "commit.cleanup=verbatim",
+  "-c",
+  "commit.status=false",
+  "-c",
+  "commit.verbose=false"
+];
 
 /**
  * Settings that have Git take its own notes out of a squashed message again, whatever
@@ -397,7 +407,7 @@ export async function recoverOperation(
     }
     // `--continue` commits the same way, but drops comment lines.
     await cutConflictNotes(path.join(directory, "MERGE_MSG"));
-    await runGit(git, ["commit", "--no-edit", "--cleanup=verbatim"], binary);
+    await runGit(git, ["commit", "--no-edit", "--no-verbose", "--cleanup=verbatim"], binary);
     return (await loadOperation(git)) === null ? undefined : go();
   }
   const state = path.join(directory, "rebase-merge");

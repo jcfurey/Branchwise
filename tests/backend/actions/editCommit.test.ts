@@ -89,6 +89,18 @@ describe("edit message", () => {
     expect(await loadOperation(git())).toBeNull();
   });
 
+  it("keeps what follows a line that Git cuts a message at when it shows the changes", async () => {
+    read(["config", "commit.verbose", "true"]);
+    const message = "Fix\n\n# ------------------------ >8 ------------------------\nbelow";
+    commit("a", "a");
+    await run({ kind: "reword", plan: await loadRewordPlan(git(), "HEAD"), message });
+    expect(read(["log", "-1", "--format=%B"])).toBe(message);
+    commit("b", "b");
+    commit("c", "c");
+    await run({ kind: "reword", plan: await loadRewordPlan(git(), "HEAD^"), message });
+    expect(read(["log", "-1", "--format=%B", "HEAD^"])).toBe(message);
+  });
+
   it("rewords an older commit that changes nothing", async () => {
     read(["commit", "--allow-empty", "-m", "trigger CI"]);
     const target = read(["rev-parse", "HEAD"]);

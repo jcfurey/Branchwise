@@ -52,6 +52,7 @@ export async function rewordCommit(
     await writeFile(file, message + "\n", { mode: 0o600 });
     // `--allow-empty` lets a commit that changes nothing keep doing so. The file is in UTF-8, so
     // the commit is too, where Git would take it for the encoding `i18n.commitEncoding` names.
+    // With `commit.verbose`, Git would cut it at a line like the one it writes above a diff.
     await runGit(
       git,
       [
@@ -61,6 +62,7 @@ export async function rewordCommit(
         "--amend",
         "--only",
         "--allow-empty",
+        "--no-verbose",
         "--cleanup=whitespace",
         "--file",
         file

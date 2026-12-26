@@ -134,6 +134,29 @@ describe("continuing after a conflict", () => {
     expect(ending().toString()).toMatch(/\n\nFix the parser\n$/);
   });
 
+  it("keeps what follows a line that Git cuts a message at when it shows the changes", async () => {
+    const cut = "Fix\n\n# ------------------------ >8 ------------------------\nbelow";
+    const picked = diverge(cut);
+    read(["config", "commit.verbose", "true"]);
+    await rebaseTopic();
+    await recover("continue", { contents: "resolved" });
+    expect(message()).toBe(cut);
+
+    read(["checkout", "-q", "main"]);
+    expect(() => read(["cherry-pick", picked])).toThrow();
+    await recover("continue", { contents: "picked" });
+    expect(message()).toBe(cut);
+
+    const base = head();
+    commit("a", "a");
+    commit("b", "b");
+    await interactive(base, ([a, b]) => [
+      { ...a!, action: "reword", message: cut },
+      { ...b!, action: "squash", message: "b" }
+    ]);
+    expect(messages(`${base}..`)).toEqual([`${cut}\n\nb`]);
+  });
+
   it("can finish when the whole message is a subject that starts like a comment", async () => {
     diverge("#123 Fix the parser");
     await rebaseTopic();
