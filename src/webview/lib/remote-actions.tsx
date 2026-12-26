@@ -11,7 +11,6 @@ import { beginActivity, finishActivity, reportUnseenFailure } from "@/webview/li
 import { confirmRepositoryAction, requestRepositoryQuery } from "@/webview/lib/repository-actions";
 import { dialog, selectedRepo } from "@/webview/lib/stores";
 import { vscode } from "@/webview/lib/vscode";
-import { backgroundAction } from "@/webview/lib/workspace-actions";
 import type { ActionCommand, DialogState } from "@/webview/types";
 import { format } from "@/webview/utils/format";
 
@@ -96,6 +95,8 @@ function usesNetwork(command: RemoteCommand) {
       return (
         action.kind === "fetch" ||
         action.kind === "deleteRemoteRef" ||
+        // Updating a submodule clones or fetches it first.
+        (action.kind === "submodule" && action.operation !== "sync") ||
         (action.kind === "addRemote" && action.fetch) ||
         (action.kind === "sync" && action.operation === "push")
       );
@@ -125,17 +126,19 @@ export function sendRemoteAction(
     options.onComplete?.(window.l10n.unableToRunGitAction);
     return;
   }
-  const entry = beginActivity(command, repo, message);
+  // Git Activity offers the same stop, for work without a dialog or whose dialog was hidden.
+  const stop = usesNetwork(command)
+    ? {
+        onCancel: () =>
+          vscode.postMessage({ command: "cancelAction", repo, requestId: command.requestId })
+      }
+    : {};
+  const entry = beginActivity(command, repo, message, stop);
   if (!options.background) {
     openRunningDialog(entry.title, {
       detail: [repo, entry.detail].filter(Boolean).join("\n"),
       started: entry.started,
-      ...(usesNetwork(command)
-        ? {
-            onCancel: () =>
-              vscode.postMessage({ command: "cancelAction", repo, requestId: command.requestId })
-          }
-        : {})
+      ...stop
     });
   }
   pendingActions.set(command.requestId, {
@@ -398,22 +401,32 @@ export function handleLoadRemotes(message: QueryResult<"loadRemotes">) {
       ],
       action: window.l10n.previewPull,
       source,
-      onSubmit: async ([selectedRemote, destination]) => {
-        openRunningDialog(window.l10n.fetching);
-        const owner = dialog.value;
-        const error = await backgroundAction(repo, { kind: "fetch", remote: selectedRemote });
-        if (selectedRepo.value !== repo || dialog.value !== owner) {
-          return;
-        }
-        if (error) {
-          openErrorDialog(window.l10n.unableToRunGitAction, error);
-          return;
-        }
-        openSync(repo, branchName, selectedRemote, destination, {
-          operation: "pull",
-          setUpstream: false,
-          force: false
-        });
+      onSubmit: ([selectedRemote, destination]) => {
+        let running: DialogState | null = null;
+        send(
+          {
+            command: "repositoryAction",
+            requestId,
+            action: { kind: "fetch", remote: selectedRemote }
+          },
+          repo,
+          window.l10n.fetching,
+          {
+            onComplete: (error) => {
+              // Once its dialog was hidden, the fetch is all there is: no review takes the place
+              // of what the user is doing now. A failure is shown as any other action's.
+              if (error !== null || selectedRepo.value !== repo || dialog.value !== running) {
+                return;
+              }
+              openSync(repo, branchName, selectedRemote, destination, {
+                operation: "pull",
+                setUpstream: false,
+                force: false
+              });
+            }
+          }
+        );
+        running = dialog.value;
       }
     });
   }

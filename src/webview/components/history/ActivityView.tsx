@@ -42,6 +42,9 @@ function ActivityView() {
             </div>
             <p class="break-all text-xs text-muted">{entry.repo}</p>
             {entry.detail && <p class="break-all text-ui">{entry.detail}</p>}
+            {entry.finished === null && entry.onCancel && (
+              <Button onClick={entry.onCancel}>{window.l10n.cancelOperation}</Button>
+            )}
             {entry.error && (
               <>
                 <pre class="max-h-60 overflow-auto rounded bg-editor p-3 text-xs whitespace-pre-wrap select-text">

@@ -15,6 +15,8 @@ export type ActivityEntry = {
   error: string | null;
   /** Failed while its dialog was hidden or replaced, so the user has not seen the error. */
   unseen?: boolean;
+  /** Has Git stop, for an operation that talks to a server, which may never answer. */
+  onCancel?: () => void;
 };
 export const activity = signal<ActivityEntry[]>([]);
 
@@ -80,7 +82,8 @@ const titles: Record<string, keyof LocalizedStrings> = {
 export function beginActivity(
   command: ActionCommand & { requestId: string },
   repo: string,
-  fallback: string
+  fallback: string,
+  stop: Pick<ActivityEntry, "onCancel"> = {}
 ) {
   const payload = command.command === "repositoryAction" ? command.action : command;
   const kind = "kind" in payload ? payload.kind : command.command;
@@ -127,7 +130,8 @@ export function beginActivity(
     detail: details,
     started: Date.now(),
     finished: null,
-    error: null
+    error: null,
+    ...stop
   };
   activity.value = [entry, ...activity.value].slice(0, 100);
   return entry;
