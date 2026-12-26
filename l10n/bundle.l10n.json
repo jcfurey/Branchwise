@@ -976,6 +976,7 @@
   "Finish or abort the operation already in progress first.": "Finish or abort the operation already in progress first.",
   "Branchwise could not keep a backup of what this action replaces, so it did not run it: {0}": "Branchwise could not keep a backup of what this action replaces, so it did not run it: {0}",
   "Undo would overwrite uncommitted changes, so nothing was changed. Stash them first. {0}": "Undo would overwrite uncommitted changes, so nothing was changed. Stash them first. {0}",
+  "Undo would overwrite your changes to files marked assume-unchanged: {0}. Save them elsewhere and discard them first.": "Undo would overwrite your changes to files marked assume-unchanged: {0}. Save them elsewhere and discard them first.",
   "{0} is checked out in the worktree at {1}. Undo it there, or check out another branch there first.": "{0} is checked out in the worktree at {1}. Undo it there, or check out another branch there first.",
   "{0} changed after the {1}, so Undo would discard later work. Nothing was changed.": "{0} changed after the {1}, so Undo would discard later work. Nothing was changed.",
   "Check out {0} first: Undo also brings back the uncommitted changes the reset discarded.": "Check out {0} first: Undo also brings back the uncommitted changes the reset discarded.",

@@ -953,6 +953,7 @@
   "Deletion of Remote Branch {0}": "删除远程分支 {0}",
   "Branchwise could not keep a backup of what this action replaces, so it did not run it: {0}": "Branchwise 无法备份此操作将替换的内容，因此没有执行它：{0}",
   "Undo would overwrite uncommitted changes, so nothing was changed. Stash them first. {0}": "撤销会覆盖未提交的更改，因此未做任何更改。请先将这些更改存入暂存记录。{0}",
+  "Undo would overwrite your changes to files marked assume-unchanged: {0}. Save them elsewhere and discard them first.": "撤销会覆盖你对标记为 assume-unchanged 的文件所做的更改：{0}。请先将这些更改保存到别处，然后放弃这些更改。",
   "{0} is checked out in the worktree at {1}. Undo it there, or check out another branch there first.": "{0} 已在位于 {1} 的工作树中检出。请在那里撤销，或先在那里检出其他分支。",
   "{0} changed after the {1}, so Undo would discard later work. Nothing was changed.": "{0} 在{1}之后发生了变化，撤销会丢弃之后的工作。未做任何更改。",
   "Check out {0} first: Undo also brings back the uncommitted changes the reset discarded.": "请先检出 {0}：撤销还会恢复重置时丢弃的未提交更改。",

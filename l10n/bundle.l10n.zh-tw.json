@@ -953,6 +953,7 @@
   "Deletion of Remote Branch {0}": "刪除遠端分支 {0}",
   "Branchwise could not keep a backup of what this action replaces, so it did not run it: {0}": "Branchwise 無法備份此操作將取代的內容，因此沒有執行它：{0}",
   "Undo would overwrite uncommitted changes, so nothing was changed. Stash them first. {0}": "復原會覆寫未提交的變更，因此未做任何變更。請先將這些變更存入暫存紀錄。{0}",
+  "Undo would overwrite your changes to files marked assume-unchanged: {0}. Save them elsewhere and discard them first.": "復原會覆寫你對標記為 assume-unchanged 的檔案所做的變更：{0}。請先將這些變更儲存到別處，然後捨棄這些變更。",
   "{0} is checked out in the worktree at {1}. Undo it there, or check out another branch there first.": "{0} 已在位於 {1} 的工作樹中簽出。請在那裡復原，或先在那裡簽出其他分支。",
   "{0} changed after the {1}, so Undo would discard later work. Nothing was changed.": "{0} 在{1}之後發生了變化，復原會捨棄之後的工作。未做任何變更。",
   "Check out {0} first: Undo also brings back the uncommitted changes the reset discarded.": "請先簽出 {0}：復原還會恢復重設時捨棄的未提交變更。",
