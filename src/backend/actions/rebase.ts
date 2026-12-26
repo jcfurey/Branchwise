@@ -168,7 +168,9 @@ function foldedRuns(entries: RebaseEntry[]) {
  * the finished commit instead:
  *
  * - every squashed message: the one the user edited, or the one the editor offered, which counts
- *   what was typed for a commit before it became a Squash;
+ *   what was typed for a commit before it became a Squash. Git writes an offered one itself when
+ *   it holds letters that could not be read, as in a commit that names no encoding for its
+ *   Latin-1 text, which only Git still has;
  * - a reworded message, or the `original` one of a Pick that Fixups fold into, when Git's way
  *   `loses` some of it.
  */
@@ -182,7 +184,10 @@ function amendedMessages(
   for (const run of foldedRuns(entries)) {
     const first = run[0]!;
     if (run.some((entry) => entry.action === "squash")) {
-      messages.set(first.hash, first.squashMessage ?? combinedMessage(run));
+      const offered = combinedMessage(run);
+      if (first.squashMessage !== undefined || !offered.includes("\uFFFD")) {
+        messages.set(first.hash, first.squashMessage ?? offered);
+      }
     } else if (first.action === "reword" || run.length > 1) {
       const kept = first.action === "reword" ? first : picked.get(first.hash)!;
       if (loses(kept)) {
@@ -335,6 +340,46 @@ async function protectFromPlan(git: SimpleGit, { entries, base }: RebasePlan, un
   );
 }
 
+/**
+ * Leave the commit a rebase stopped at out of the message offered for the run it is a Squash of,
+ * when nothing of it goes into that commit: it is skipped, or nothing is left to commit. Git does
+ * the same in the messages it combines. A message the user wrote stays as it is.
+ */
+async function leaveOutStopped(git: SimpleGit, state: string, skipped: boolean) {
+  const file = path.join(await helperDirectory(git), "plan.json");
+  const stopped = (await readOptional(path.join(state, "stopped-sha")))?.trim();
+  const saved = stopped ? await readOptional(file) : null;
+  if (!stopped || saved === null) {
+    return;
+  }
+  const plan = JSON.parse(saved) as RebasePlan & { amend: Record<string, string> };
+  const entry = plan.entries.find(({ hash }) => hash.startsWith(stopped));
+  const run = foldedRuns(plan.entries).find((commits) => commits.includes(entry!));
+  const first = run?.[0];
+  if (
+    entry?.action !== "squash" ||
+    first === undefined ||
+    first.squashMessage !== undefined ||
+    !Object.hasOwn(plan.amend, first.hash)
+  ) {
+    return;
+  }
+  if (!skipped) {
+    // `amend` holds the commit to fold into. HEAD is another one when that was done by hand.
+    const target = (await readOptional(path.join(state, "amend")))?.trim();
+    const [head, staged] = await Promise.all([
+      git.raw(["rev-parse", "HEAD"]),
+      git.raw(["diff-index", "--cached", "--name-only", "HEAD", "--"])
+    ]);
+    if (staged !== "" || head.trim() !== target) {
+      return;
+    }
+  }
+  plan.amend[first.hash] = combinedMessage(run!.filter((commit) => commit !== entry));
+  entry.action = "drop";
+  await writeFile(file, JSON.stringify(plan), { mode: 0o600 });
+}
+
 /** A command that has Git write a message of several commits, with notes of its own in it. */
 const SQUASHES = /^\s*(?:s|squash|(?:f|fixup)\s+-[cC])\s/m;
 
@@ -460,6 +505,7 @@ export async function recoverOperation(
   const squash = await readOptional(path.join(state, "message-squash"));
   const todo = path.join(state, "git-rebase-todo");
   const rest = await readFile(todo, "latin1").catch(() => null);
+  await leaveOutStopped(git, state, resolution === "skip");
   if (resolution === "skip" || squash !== null || rest === null) {
     return go(await withoutNotes(git, squash));
   }

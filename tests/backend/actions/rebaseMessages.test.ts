@@ -478,6 +478,24 @@ describe("a combined message", () => {
     expect(messages(`${base}..`)).toEqual([combinedMessage(group)]);
   });
 
+  it("is Git's own where only Git can read the messages", async () => {
+    // Imports can leave commits with Latin-1 text that name no encoding. Git takes it for that.
+    const base = head();
+    const latin1 = (file: string, text: string) => {
+      commit(file, file);
+      const [header] = read(["cat-file", "commit", "HEAD"]).split("\n\n");
+      fs.writeFileSync(
+        path.join(repo(), ".git", "raw"),
+        Buffer.from(`${header}\n\n${text}\n`, "latin1")
+      );
+      read(["reset", "-q", "--soft", read(["hash-object", "-t", "commit", "-w", ".git/raw"])]);
+    };
+    latin1("a", "Größe");
+    latin1("b", "Länge");
+    await interactive(base, ([a, b]) => [a!, { ...b!, action: "squash" }]);
+    expect(messages(`${base}..`)).toEqual(["Größe\n\nLänge"]);
+  });
+
   it("is refused before anything happens when it would be empty", async () => {
     const base = head();
     read(["commit", "--allow-empty", "--allow-empty-message", "-m", ""]);
@@ -555,6 +573,30 @@ describe.each([
     expect(await loadOperation(git())).toBeNull();
     expect(subjects(`${base}..`)).toBe("keep me");
     expect(read(["show", "HEAD:h"])).toBe("three");
+  });
+
+  it.each([
+    ["is left out of the message offered with it", {}, "first\n\nlast"],
+    ["stays in the message the user wrote", { squashMessage: "all in one" }, "all in one"]
+  ])("%s", async (__, written, expected) => {
+    // Without its first commit, the Squash after it does not apply as it is.
+    const base = head();
+    commit("f", "first");
+    commit("f", "unwanted");
+    commit("f", "conflicts");
+    commit("g", "last");
+    await expect(
+      interactive(base, ([first, unwanted, conflicts, last]) => [
+        { ...first!, ...written },
+        { ...unwanted!, action: "drop" },
+        { ...conflicts!, action: "squash" },
+        { ...last!, action: "squash" }
+      ])
+    ).rejects.toThrow();
+    await leave();
+    expect(await loadOperation(git())).toBeNull();
+    expect(messages(`${base}..`)).toEqual([expected]);
+    expect(read(["show", "HEAD:f"])).toBe("first");
   });
 
   it("does not stop later commits from getting theirs", async () => {
