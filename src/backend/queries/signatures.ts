@@ -205,6 +205,36 @@ const UNSIGNED: SignatureCheck = {
 };
 
 /**
+ * What Git makes of the signature of `hash`, for `judge`, or `null` when that took longer than
+ * `timeout`. Git 2.39 stops with an error of its own when it is asked how far it trusts a
+ * signature it got no verdict on, as when the signing program is missing or no file names the
+ * allowed signers. Newer versions print `undefined` there, and this one is asked again without.
+ */
+async function askForVerdict(git: SimpleGit, hash: string, folder: string, timeout: number) {
+  const ask = (trust: string) =>
+    readGitWithTimeout(
+      git,
+      [
+        "log",
+        "-1",
+        "--no-walk",
+        `--format=%G?%x00%GS%x00%GK%x00%GF%x00${trust}`,
+        "--end-of-options",
+        hash,
+        "--"
+      ],
+      folder,
+      timeout
+    );
+  return ask("%GT").catch((error: unknown) => {
+    if (String(error).includes("invalid trust level")) {
+      return ask("undefined");
+    }
+    throw error;
+  });
+}
+
+/**
  * Check the signature of the commit `revision` names, with the program and keys the user's Git
  * configuration chooses. An unsigned commit starts no program. A check that has not finished
  * after `timeout` milliseconds is stopped and reported as unchecked; nothing on disk changes.
@@ -234,20 +264,7 @@ export async function verifySignature(
   if (format === null) {
     check = UNSIGNED;
   } else {
-    const output = await readGitWithTimeout(
-      git,
-      [
-        "log",
-        "-1",
-        "--no-walk",
-        "--format=%G?%x00%GS%x00%GK%x00%GF%x00%GT",
-        "--end-of-options",
-        hash,
-        "--"
-      ],
-      folder,
-      timeout
-    );
+    const output = await askForVerdict(git, hash, folder, timeout);
     check =
       output === null
         ? { ...UNSIGNED, format, state: "unchecked", reason: "timeout" }
