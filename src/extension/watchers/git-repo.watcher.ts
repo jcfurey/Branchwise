@@ -300,9 +300,11 @@ function watchRepo(repo: string, gitPath: string): RepoWatch {
       void rpcNotify.notify("repo.updated", workTree ? { path: repo, workTree } : { path: repo });
     };
     // A build that writes its output, or a server its log, would otherwise refresh the graph
-    // for as long as it runs, a round of Git processes each time, for nothing it shows.
-    const ignored =
-      files === null || files.size === 0 ? null : onlyIgnored(repo, gitPath, [...files]);
+    // for as long as it runs, a round of Git processes each time, for nothing it shows. Git reads
+    // history by its own files even where it ignores them, so those are not asked about.
+    const ask =
+      files !== null && files.size > 0 && ![...files].some((file) => HISTORY_FILES.test(file));
+    const ignored = ask ? onlyIgnored(repo, gitPath, [...files]) : null;
     if (ignored === null) {
       notify();
       return;
@@ -316,8 +318,7 @@ function watchRepo(repo: string, gitPath: string): RepoWatch {
       } else {
         // Unanswered, the refresh goes out: one too many costs less than one too few. It leaves
         // nothing out unless it is certain that nothing else changed.
-        const historyFile = [...files!].some((file) => HISTORY_FILES.test(file));
-        notify(all === false && alone && !historyFile && !gitDirExcluded());
+        notify(all === false && alone && !gitDirExcluded());
       }
     });
   };

@@ -200,6 +200,19 @@ describe("saying that only the work tree changed", () => {
     }
   );
 
+  it("is not said of one of those files either when Git ignores it, saved alone or not", async () => {
+    // Such a file can be kept out of the repository by `.git/info/exclude`. Git reads it anyway.
+    await watched();
+    git(["config", "core.excludesFile", path.join(repo, "excluded")], repo);
+    fs.writeFileSync(path.join(repo, "excluded"), ".gitattributes\n");
+    touch(".gitattributes");
+    await settled();
+    touch(".gitattributes");
+    touch("f");
+    await settled();
+    expect(host.payloads).toStrictEqual([full(), full()]);
+  });
+
   it("is not said when too many files changed to ask about them", async () => {
     await watched();
     for (let index = 0; index < 150; index++) {
