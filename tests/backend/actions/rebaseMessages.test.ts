@@ -121,6 +121,19 @@ describe("continuing after a conflict", () => {
     expect(subjects()).toBe("#123 Fix the parser\nmain change\ninit");
   });
 
+  it("adds no blank line to the end of the message", async () => {
+    const ending = () => execFileSync("git", ["cat-file", "commit", "HEAD"], { cwd: repo() });
+    const picked = diverge("Fix the parser");
+    await rebaseTopic();
+    await recover("continue", { contents: "resolved" });
+    expect(ending().toString()).toMatch(/\n\nFix the parser\n$/);
+
+    read(["checkout", "-q", "main"]);
+    expect(() => read(["cherry-pick", picked])).toThrow();
+    await recover("continue", { contents: "picked" });
+    expect(ending().toString()).toMatch(/\n\nFix the parser\n$/);
+  });
+
   it("can finish when the whole message is a subject that starts like a comment", async () => {
     diverge("#123 Fix the parser");
     await rebaseTopic();

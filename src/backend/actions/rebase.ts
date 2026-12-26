@@ -335,11 +335,14 @@ const SQUASHES = /^\s*(?:s|squash|(?:f|fixup)\s+-[cC])\s/m;
 const CONFLICT_NOTES =
   /\n(\S+) (?:-{24} >8 -{24}\n(?:\1.*\n)*\1 )?Conflicts:\n\1\t.*\n(?:\1.*\n)*$/;
 
-/** Take the list of conflicted files out of the message in `file`. */
+/**
+ * Take the list of conflicted files out of the message in `file`, and the blank lines at its end:
+ * a rebase that stops adds a line break of its own there.
+ */
 async function cutConflictNotes(file: string) {
   // One character for each byte: a message is in the encoding of its commit.
   const message = await readFile(file, "latin1").catch(() => "");
-  const cut = message.replace(CONFLICT_NOTES, "");
+  const cut = message.replace(CONFLICT_NOTES, "").replace(/(?<!\n)\n+$/, "\n");
   if (cut !== message) {
     await writeFile(file, cut, "latin1");
   }
