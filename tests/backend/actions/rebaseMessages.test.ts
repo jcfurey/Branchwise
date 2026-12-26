@@ -480,23 +480,27 @@ describe("a combined message", () => {
     expect(messages(`${base}..`)).toEqual([combinedMessage(group)]);
   });
 
-  it("is Git's own where only Git can read the messages", async () => {
-    // Imports can leave commits with Latin-1 text that name no encoding. Git takes it for that.
-    const base = head();
-    const latin1 = (file: string, text: string) => {
-      commit(file, file);
-      const [header] = read(["cat-file", "commit", "HEAD"]).split("\n\n");
-      fs.writeFileSync(
-        path.join(repo(), ".git", "raw"),
-        Buffer.from(`${header}\n\n${text}\n`, "latin1")
-      );
-      read(["reset", "-q", "--soft", read(["hash-object", "-t", "commit", "-w", ".git/raw"])]);
-    };
-    latin1("a", "Größe");
-    latin1("b", "Länge");
-    await interactive(base, ([a, b]) => [a!, { ...b!, action: "squash" }]);
-    expect(messages(`${base}..`)).toEqual(["Größe\n\nLänge"]);
-  });
+  it.each([["user.name", "T"] as const, ...SETTINGS])(
+    "is Git's own where only Git can read the messages, with %s=%s",
+    async (key, value) => {
+      // Imports can leave commits with Latin-1 text that name no encoding. Git takes it for that.
+      const base = head();
+      const latin1 = (file: string, text: string) => {
+        commit(file, file);
+        const [header] = read(["cat-file", "commit", "HEAD"]).split("\n\n");
+        fs.writeFileSync(
+          path.join(repo(), ".git", "raw"),
+          Buffer.from(`${header}\n\n${text}\n`, "latin1")
+        );
+        read(["reset", "-q", "--soft", read(["hash-object", "-t", "commit", "-w", ".git/raw"])]);
+      };
+      latin1("a", "Größe");
+      latin1("b", "Länge");
+      read(["config", key, value]);
+      await interactive(base, ([a, b]) => [a!, { ...b!, action: "squash" }]);
+      expect(messages(`${base}..`)).toEqual(["Größe\n\nLänge"]);
+    }
+  );
 
   it("is refused before anything happens when it would be empty", async () => {
     const base = head();

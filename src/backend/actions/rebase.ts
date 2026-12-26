@@ -666,6 +666,8 @@ export async function interactiveRebase(
     original.entries,
     messageOnly ? (entry) => entry.action === "reword" : await losesMessage(git, plan.entries)
   );
+  // Git combines the messages of the other groups, and writes notes of its own in them.
+  const combines = squashGroups(plan.entries).some(([first]) => !amended.has(first!.hash));
   await writeFile(
     path.join(directory, "plan.json"),
     JSON.stringify({
@@ -698,6 +700,7 @@ export async function interactiveRebase(
         "-c",
         "rebase.rescheduleFailedExec=true",
         ...(messageOnly ? ["-c", "commit.cleanup=verbatim"] : []),
+        ...(combines ? await withoutNotes(git, null) : []),
         "rebase",
         "--interactive",
         "--no-autostash",
