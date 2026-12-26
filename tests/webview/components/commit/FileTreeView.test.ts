@@ -675,6 +675,9 @@ describe("structure", () => {
     press(0);
     expect(showMore()).toBeUndefined();
     expect(document.activeElement).toBe(entry("file-3000"));
+    // Enter still held from Show more would open the entry's diff with each repeat.
+    expect(cancelled(entry("file-3000"), keyDown({ key: "Enter", repeat: true }))).toBe(true);
+    expect(cancelled(entry("file-3000"), keyDown({ key: "Enter" }))).toBe(false);
 
     // A pointer leaves the focus alone: nobody follows it there.
     show(

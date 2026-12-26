@@ -5,6 +5,16 @@ export const PAGE_SIZE = 200;
 
 const CONTROLS = "a[href], button, input, select, textarea, [tabindex]";
 
+/**
+ * A held Enter repeats on whatever has the focus, which is now the row that the last page began
+ * with. Only a fresh press may use it.
+ */
+function blockHeldEnter(event: KeyboardEvent) {
+  if (event.repeat && event.key === "Enter") {
+    event.preventDefault();
+  }
+}
+
 /** The first pages of `items`, `size` rows each, and a Show more button while more remain. */
 export function usePage<T>(items: T[], size = PAGE_SIZE) {
   const [limit, setLimit] = useState(size);
@@ -14,7 +24,9 @@ export function usePage<T>(items: T[], size = PAGE_SIZE) {
   useLayoutEffect(() => {
     // The button is gone, and the focus with it. It goes on to the first of the new rows.
     const controls = before.current ? [...document.querySelectorAll<HTMLElement>(CONTROLS)] : [];
-    controls.find((_, index) => controls[index - 1] === before.current)?.focus();
+    const next = controls.find((_, index) => controls[index - 1] === before.current);
+    next?.addEventListener("keydown", blockHeldEnter);
+    next?.focus();
     before.current = undefined;
   }, [limit]);
   const showMore = (event: MouseEvent) => {
