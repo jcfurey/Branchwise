@@ -72,18 +72,19 @@ const provider = (saved: (folder: string) => boolean = () => false) =>
 
 describe("files of previews", () => {
   test("hold the bytes Git stored, at a commit, its parent, and as an object", async () => {
-    const first = commit({ "dir/pic #?%.png": PNG });
+    // Windows allows no question mark in a name.
+    const name = process.platform === "win32" ? "dir/pic #%.png" : "dir/pic #?%.png";
+    const first = commit({ [name]: PNG });
     const later = Buffer.concat([PNG, PNG]);
-    const second = commit({ "dir/pic #?%.png": later });
+    const second = commit({ [name]: later });
     const files = provider();
     const read = async (document: Uri) => {
       const uri = asFileUri(document);
-      expect(uri.path).toBe("/dir/pic #?%.png");
+      expect(uri.path).toBe(`/${name}`);
       const contents = Buffer.from(await files.readFile(uri));
       expect(await files.stat(uri)).toEqual({ type: 1, ctime: 0, mtime: 0, size: contents.length });
       return contents;
     };
-    const name = "dir/pic #?%.png";
     expect(await read(encodeDiffDocUri(repo, name, first))).toEqual(PNG);
     expect(await read(encodeDiffDocUri(repo, name, `${second}^`))).toEqual(PNG);
     expect(await read(encodeDiffDocUri(repo, name, second))).toEqual(later);

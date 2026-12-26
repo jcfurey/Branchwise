@@ -328,7 +328,7 @@ it("reads the commits of submodules without listing the files of the whole tree"
 
   place("changed", one!);
   place("gone", one!);
-  place("dir/same [*]", one!);
+  place("dir/same [ab]", one!);
   git(["commit", "-q", "-m", "submodules"], dir);
   place("changed", two!);
   place("added é", two!);
@@ -339,7 +339,7 @@ it("reads the commits of submodules without listing the files of the whole tree"
     { path: "added é", recorded: two, committed: null },
     { path: "changed", recorded: two, committed: one },
     { path: "dir/deeper", recorded: two, committed: null },
-    { path: "dir/same [*]", recorded: one, committed: one }
+    { path: "dir/same [ab]", recorded: one, committed: one }
   ]);
   expect(trees).toHaveLength(1);
   expect(trees[0]).not.toContain("-r");
