@@ -8,7 +8,7 @@ import { runRepositoryAction } from "@/backend/actions/repository";
 import { createGit, PARSED_OUTPUT_ARGS } from "@/backend/gitClient";
 import { loadAbsorbPlan } from "@/backend/queries/absorb";
 import { loadOperation, repositoryQuery } from "@/backend/queries/repository";
-import type { AbsorbPlan, RepositoryAction } from "@/backend/types";
+import type { AbsorbPlan, RebasePlan, RepositoryAction } from "@/backend/types";
 
 import { makeRepo } from "@tests/backend/helpers";
 
@@ -377,5 +377,58 @@ describe("absorbing", () => {
     expect(read(["diff", "--name-only", "HEAD~1", "HEAD"]).split("\n")).toEqual(["x", "y"]);
     expect(read(["show", "HEAD:y"])).toBe("y1\ny2 fixed\ny3");
     expect(read(["rev-parse", "HEAD^{tree}"])).toBe(staged);
+  });
+
+  it("arranges the fixup of a commit whose subject takes two lines", async () => {
+    read(["commit", "-q", "--amend", "-m", "second\nand more\n\nbody"]);
+    stage({ y: ["y1", "y2 fixed", "y3"] });
+    const plan = await loadAbsorbPlan(git());
+    expect(plan.targets.map((target) => target.subject)).toEqual(["second and more"]);
+    await absorb(plan);
+    expect(subjects().split("\n")[0]).toBe("fixup! second and more");
+  });
+
+  /** Sign with a program of `script`, which takes the text on its standard input. */
+  function signing(script: string) {
+    const program = path.join(repo, ".git", "signer");
+    fs.writeFileSync(program, `#!/bin/sh\n${script}\n`);
+    fs.chmodSync(program, 0o755);
+    read(["config", "commit.gpgSign", "true"]);
+    read(["config", "gpg.program", program.replaceAll("\\", "/")]);
+  }
+
+  it("signs the fixups where commits are signed", async () => {
+    signing(
+      `cat >/dev/null; echo "[GNUPG:] SIG_CREATED " >&2; echo "-----BEGIN PGP SIGNATURE-----"`
+    );
+    stageFixes();
+    await absorb();
+    expect(subjects()).toBe("fixup! second\nfixup! first\nsecond\nfirst\npushed\ninit");
+    expect(read(["cat-file", "commit", "HEAD"])).toMatch(/^gpgsig -----BEGIN PGP/m);
+    expect(read(["cat-file", "commit", "HEAD^"])).toMatch(/^gpgsig -----BEGIN PGP/m);
+  });
+
+  it("changes nothing when a fixup cannot be signed", async () => {
+    signing("echo no key >&2; exit 1");
+    stageFixes();
+    const before = snapshot();
+    await expect(absorb()).rejects.toThrow(/no key|sign/);
+    expect(snapshot()).toEqual(before);
+  });
+
+  it("names a commit readably when commits are stored in another encoding", async () => {
+    read(["commit", "-q", "--amend", "-m", "Übersicht"]);
+    read(["config", "i18n.commitEncoding", "ISO-8859-1"]);
+    stage({ y: ["y1", "y2 fixed", "y3"] });
+    await absorb();
+    const { plan } = (await repositoryQuery(git(), {
+      kind: "rebasePlan",
+      base: first,
+      autosquash: true
+    })) as { plan: RebasePlan };
+    expect(plan.entries.map((entry) => [entry.action, entry.message])).toEqual([
+      ["pick", "Übersicht"],
+      ["fixup", "fixup! Übersicht"]
+    ]);
   });
 });

@@ -438,6 +438,15 @@ describe("ordered actions and fixup", () => {
     await expect(run({ kind: "batch", operation: "revert", plan, mainline: 0 })).rejects.toThrow();
   });
 
+  /** The commits after `base` as Arrange Fixup / Squash Commits puts them. */
+  async function arranged(base: string) {
+    const data = await repositoryQuery(git(), { kind: "rebasePlan", base, autosquash: true });
+    if (data.kind !== "rebasePlan") {
+      throw new Error("No plan");
+    }
+    return data.plan.entries.map((entry) => [entry.action, entry.message]);
+  }
+
   it("creates a staged fixup and autosquashes it into the selected commit", async () => {
     const base = read(["rev-parse", "HEAD"]);
     const target = commit("a", "a", "target change");
@@ -471,6 +480,51 @@ describe("ordered actions and fixup", () => {
     expect(plan.files).toEqual(["module"]);
     await run({ kind: "fixup", plan });
     expect(read(["log", "-1", "--format=%s"])).toBe("fixup! module");
+  });
+
+  it("arranges the fixup of a commit whose subject takes two lines", async () => {
+    const base = read(["rev-parse", "HEAD"]);
+    const target = commit("a", "a", "Fix the parser\nand the lexer\n\nbody");
+    commit("b", "b", "unrelated change");
+    fs.writeFileSync(path.join(repo, "a"), "fixed");
+    read(["add", "a"]);
+    await run({ kind: "fixup", plan: await loadStagedPlan(git(), target) });
+    expect(read(["log", "-1", "--format=%s"])).toBe("fixup! Fix the parser and the lexer");
+    expect(await arranged(base)).toEqual([
+      ["pick", "Fix the parser\nand the lexer\n\nbody"],
+      ["fixup", "fixup! Fix the parser and the lexer"],
+      ["pick", "unrelated change"]
+    ]);
+  });
+
+  it("arranges a fixup of a fixup, and one with text right below its subject", async () => {
+    const base = read(["rev-parse", "HEAD"]);
+    commit("a", "1", "Fix the parser");
+    commit("b", "b", "unrelated change");
+    commit("a", "2", "fixup! fixup! Fix the parser");
+    commit("a", "3", "squash! Fix the parser\nwhy it was wrong");
+    expect(await arranged(base)).toEqual([
+      ["pick", "Fix the parser"],
+      ["fixup", "fixup! fixup! Fix the parser"],
+      ["squash", "squash! Fix the parser\nwhy it was wrong"],
+      ["pick", "unrelated change"]
+    ]);
+  });
+
+  it("puts a fixup of a fixup after the one it names when that is there", async () => {
+    const base = read(["rev-parse", "HEAD"]);
+    commit("a", "1", "Fix the parser");
+    commit("b", "b", "unrelated change");
+    commit("a", "2", "fixup! Fix the parser");
+    commit("c", "c", "another change");
+    commit("a", "3", "fixup! fixup! Fix the parser");
+    expect(await arranged(base)).toEqual([
+      ["pick", "Fix the parser"],
+      ["fixup", "fixup! Fix the parser"],
+      ["fixup", "fixup! fixup! Fix the parser"],
+      ["pick", "unrelated change"],
+      ["pick", "another change"]
+    ]);
   });
 
   it("rejects a fixup when the index changes after its preview", async () => {

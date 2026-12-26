@@ -4,6 +4,7 @@ import * as l10n from "@vscode/l10n";
 import type { SimpleGit } from "simple-git";
 
 import type { AbsorbHunk, AbsorbPlan, AbsorbReason } from "@/backend/types";
+import { subjectOf } from "@/backend/utils/autosquash";
 import { loadFilePatches } from "@/backend/utils/filePatches";
 import { headBranchName } from "@/backend/utils/refs";
 import { readBlob } from "@/backend/utils/runGit";
@@ -95,10 +96,10 @@ async function loadCandidates(git: SimpleGit, branch: string, head: string) {
       break;
     }
     const hash = fields[index]!;
-    // The first line, as autosquash matches it. A blank one would make a `fixup! ` that matches
-    // nothing; autosquash also matches by ID.
-    const subject = fields[index + 2]!.split("\n")[0]!;
-    commits.push({ hash, parent: parents[0] ?? null, subject: subject.trim() ? subject : hash });
+    // As autosquash matches it. A blank one would make a `fixup! ` that matches nothing;
+    // autosquash also matches by ID.
+    const subject = subjectOf(fields[index + 2]!) || hash;
+    commits.push({ hash, parent: parents[0] ?? null, subject });
   }
   return commits;
 }

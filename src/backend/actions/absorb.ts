@@ -9,7 +9,7 @@ import { requireIdle } from "@/backend/actions/rebase";
 import { gitEnvironment } from "@/backend/gitClient";
 import { analyzeAbsorb, type StagedFile, type StagedHunk } from "@/backend/queries/absorb";
 import type { AbsorbPlan } from "@/backend/types";
-import { runGit, runGitWithInput } from "@/backend/utils/runGit";
+import { readGitCode, runGit, runGitWithInput } from "@/backend/utils/runGit";
 import { requireCurrentBranch } from "@/backend/utils/validation";
 
 const NEWLINE = Buffer.from("\n");
@@ -82,6 +82,9 @@ export async function absorbStaged(git: SimpleGit, expected: AbsorbPlan, binary:
     top,
     (await git.raw(["rev-parse", "--git-path", "index"])).replace(/\n$/, "")
   );
+  const sign = (
+    await readGitCode(git, ["config", "--type=bool", "--get", "commit.gpgSign"], [0, 1])
+  ).stdout.trim();
   const directory = await mkdtemp(path.join(os.tmpdir(), "branchwise-absorb-"));
   const env = { ...gitEnvironment(), GIT_INDEX_FILE: path.join(directory, "index") };
   /** The tree the real index holds, read from a copy so that not even its cache changes. */
@@ -113,7 +116,17 @@ export async function absorbStaged(git: SimpleGit, expected: AbsorbPlan, binary:
       const message = Buffer.from(`fixup! ${names.get(target.hash) ?? target.subject}\n`);
       const commit = await runGitWithInput(
         git,
-        ["commit-tree", tree, "-p", parent],
+        [
+          // The message is UTF-8 whatever encoding the setting names for the user's own commits.
+          "-c",
+          "i18n.commitEncoding=UTF-8",
+          "commit-tree",
+          // Plumbing does not sign by itself; signing follows the setting a commit would.
+          ...(sign === "true" ? ["-S"] : []),
+          tree,
+          "-p",
+          parent
+        ],
         message,
         gitEnvironment()
       );
