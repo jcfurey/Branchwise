@@ -5,7 +5,7 @@ import { gitProcessOf } from "@/backend/gitClient";
 import type { AppliedCommits, EquivalentCommit, SubjectedCommit } from "@/backend/types";
 import { lacksFileContents } from "@/backend/utils/partialClone";
 import { branchListRef } from "@/backend/utils/refs";
-import { readGitCode, readGitWithInput } from "@/backend/utils/runGit";
+import { readBytesWithInput, readGitCode, readGitWithInput } from "@/backend/utils/runGit";
 
 /**
  * Commits a branch may have that the checked-out commit does not, for its applied commits to be
@@ -21,7 +21,8 @@ const CACHE_SIZE = 100;
 
 /**
  * Answers by the pair of commits compared: HEAD's and the branch tip's. Both are fixed, so an
- * answer never goes stale; a branch or HEAD that moves asks about another pair.
+ * answer never goes stale; a branch or HEAD that moves asks about another pair. A shallow clone
+ * is the exception, as a fetch can reveal more of the history behind them: nothing is remembered.
  */
 const cache = new Map<string, AppliedCommits>();
 
@@ -44,7 +45,9 @@ const PATCH_OPTIONS = [
   "--dst-prefix=b/",
   "-U3",
   "--inter-hunk-context=0",
-  "--diff-algorithm=myers"
+  "--diff-algorithm=myers",
+  "--submodule=short",
+  "--ignore-submodules=none"
 ];
 
 /** Stop here when the request has been cancelled, before the next step. */
@@ -52,11 +55,14 @@ function throwIfCancelled(git: SimpleGit) {
   gitProcessOf(git)?.abort?.throwIfAborted();
 }
 
-/** HEAD's commit, or `""` when HEAD has none yet. */
+/** HEAD's commit, or `""` when HEAD has none yet, and whether Git says the clone is not shallow. */
 async function headCommit(git: SimpleGit) {
-  return (
-    await git.raw(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).catch(() => "")
-  ).trim();
+  const [shallow, head = ""] = (
+    await git
+      .raw(["rev-parse", "--is-shallow-repository", "--verify", "--quiet", "HEAD^{commit}"])
+      .catch(() => "")
+  ).split("\n");
+  return { head, complete: shallow === "false" };
 }
 
 /**
@@ -68,8 +74,9 @@ async function patchIds(git: SimpleGit, hashes: string[]): Promise<Map<string, s
   if (hashes.length === 0) {
     return ids;
   }
-  // On standard input, as any number of commits may be asked about.
-  const patches = await readGitWithInput(
+  // On standard input, as any number of commits may be asked about. The patches stay bytes, since
+  // in a string all letters of an encoding other than UTF-8 would become the same character.
+  const patches = await readBytesWithInput(
     git,
     ["log", "--no-walk=unsorted", "--stdin", ...PATCH_OPTIONS],
     hashes.join("\n") + "\n"
@@ -85,23 +92,18 @@ async function patchIds(git: SimpleGit, hashes: string[]): Promise<Map<string, s
   return ids;
 }
 
-/** `%m`, `%H` and `%s` of each commit `git log` lists, its fields separated by NUL. */
+/**
+ * `%m`, `%H` and `%s` of each commit `git rev-list` lists, its fields separated by NUL. The line
+ * it prints before each of them holds no NUL.
+ */
 function parseMarked(output: string) {
   return output
     .split("\n")
-    .filter(Boolean)
+    .filter((line) => line.includes("\0"))
     .map((line) => {
       const [mark = "", hash = "", subject = ""] = line.split("\0");
       return { mark, hash, subject };
     });
-}
-
-function remember(key: string, answer: AppliedCommits) {
-  if (cache.size >= CACHE_SIZE) {
-    cache.delete(cache.keys().next().value!);
-  }
-  cache.set(key, answer);
-  return answer;
 }
 
 /**
@@ -113,15 +115,24 @@ function remember(key: string, answer: AppliedCommits) {
  */
 export async function loadAppliedCommits(git: SimpleGit, branch: string): Promise<AppliedCommits> {
   // Exact ref lookup also rejects revision expressions such as main~1.
-  const [tip, head] = await Promise.all([
+  const [tip, { head, complete }] = await Promise.all([
     git.raw(["show-ref", "--verify", "--hash", branchListRef(branch)]).then((out) => out.trim()),
     headCommit(git)
   ]);
   const key = `${head}:${tip}`;
-  const known = cache.get(key);
+  const known = complete ? cache.get(key) : undefined;
   if (known !== undefined) {
     return known;
   }
+  const remember = (answer: AppliedCommits) => {
+    if (complete) {
+      if (cache.size >= CACHE_SIZE) {
+        cache.delete(cache.keys().next().value!);
+      }
+      cache.set(key, answer);
+    }
+    return answer;
+  };
   const none: AppliedCommits = { head, tip, skipped: false, applied: [] };
   if (head === "" || head === tip) {
     return none;
@@ -147,15 +158,17 @@ export async function loadAppliedCommits(git: SimpleGit, branch: string): Promis
     .filter(Boolean)
     .map((line) => line.split(" "));
   if (listed.length > APPLIED_COMMITS_LIMIT) {
-    return remember(key, { ...none, skipped: true });
+    return remember({ ...none, skipped: true });
   }
   const own = new Set(listed.filter((line) => line.length <= 2).map(([hash]) => hash!));
   if (own.size === 0) {
-    return remember(key, none);
+    return remember(none);
   }
+  // Not from `git log`, whose comparison sees no change in a commit that moves a submodule while
+  // `diff.ignoreSubmodules` is set.
   const marked = parseMarked(
     await git.raw([
-      "log",
+      "rev-list",
       "--cherry-mark",
       "--left-right",
       "--no-merges",
@@ -168,7 +181,7 @@ export async function loadAppliedCommits(git: SimpleGit, branch: string): Promis
   const picked = marked.filter((commit) => own.has(commit.hash));
   const theirs = marked.filter((commit) => !own.has(commit.hash));
   if (picked.length === 0) {
-    return remember(key, none);
+    return remember(none);
   }
   throwIfCancelled(git);
   // Git says only that each picked commit has an equal on HEAD's side, not which; patch IDs of
@@ -177,7 +190,7 @@ export async function loadAppliedCommits(git: SimpleGit, branch: string): Promis
     git,
     [...picked, ...theirs].map((commit) => commit.hash)
   );
-  // Newest first, as `git log` lists them, so the latest equal commit wins.
+  // Newest first, as Git lists them, so the latest equal commit wins.
   const byId = new Map<string, SubjectedCommit>();
   for (const { hash, subject } of theirs) {
     const id = ids.get(hash);
@@ -186,11 +199,13 @@ export async function loadAppliedCommits(git: SimpleGit, branch: string): Promis
     }
   }
   throwIfCancelled(git);
-  return remember(key, {
+  return remember({
     ...none,
-    applied: picked.map(({ hash }) => {
+    // Git marks every commit that changes nothing as equal to any other such commit. Those have
+    // no patch ID, and are left out.
+    applied: picked.flatMap(({ hash }) => {
       const id = ids.get(hash);
-      return { hash, equivalent: (id === undefined ? undefined : byId.get(id)) ?? null };
+      return id === undefined ? [] : [{ hash, equivalent: byId.get(id) ?? null }];
     })
   });
 }
@@ -225,14 +240,15 @@ export async function findEquivalentCommit(
   if (!OBJECT_ID.test(hash)) {
     throw new Error(l10n.t("{0} is not a full commit ID.", hash));
   }
-  const [head, parents] = await Promise.all([
+  const [{ head }, parents] = await Promise.all([
     headCommit(git),
     git.raw(["rev-list", "--no-walk", "--parents", hash, "--"]).then((out) => out.trim())
   ]);
   if (head === "") {
     throw new Error(l10n.t("There is no checked-out commit to compare with."));
   }
-  if (parents.split(" ").length > 2) {
+  const [, ...bases] = parents.split(" ");
+  if (bases.length > 1) {
     throw new Error(l10n.t("A merge commit has no single change to look for."));
   }
   const result: EquivalentCommit = { onHead: false, equivalent: null, truncated: false };
@@ -247,6 +263,9 @@ export async function findEquivalentCommit(
     // A commit that changes nothing has no patch to match.
     return result;
   }
+  // Git's own comparison marks with `=` the commits that change these files as `hash` does, which
+  // rules out nearly all of them without writing out a patch. It does not look at other files, so
+  // the patch IDs of the marked ones decide. The other side of the comparison is `hash` alone.
   // Paths with a line break cannot go one per line; leaving them out only widens the search.
   const paths = (await changedPaths(git, hash)).filter((path) => !/[\r\n]/.test(path));
   const listed = (
@@ -256,8 +275,10 @@ export async function findEquivalentCommit(
         "rev-list",
         "--no-merges",
         "--left-only",
+        "--cherry-mark",
         `--max-count=${EQUIVALENT_SEARCH_LIMIT + 1}`,
         `${head}...${hash}`,
+        ...bases.map((base) => `^${base}`),
         "--stdin"
       ],
       // After `--`, standard input names paths, each taken literally.
@@ -267,7 +288,10 @@ export async function findEquivalentCommit(
     .split("\n")
     .filter(Boolean);
   throwIfCancelled(git);
-  const candidates = listed.slice(0, EQUIVALENT_SEARCH_LIMIT);
+  const candidates = listed
+    .slice(0, EQUIVALENT_SEARCH_LIMIT)
+    .filter((line) => line.startsWith("="))
+    .map((line) => line.slice(1));
   const ids = await patchIds(git, candidates);
   const match = candidates.find((candidate) => ids.get(candidate) === own);
   const truncated = listed.length > EQUIVALENT_SEARCH_LIMIT;
