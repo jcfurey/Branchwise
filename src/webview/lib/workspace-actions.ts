@@ -9,8 +9,7 @@ import type {
   WorkspaceEntry
 } from "@/backend/types";
 import { sendRemoteAction } from "@/webview/lib/remote-actions";
-import { requestPanelQuery, workspaceRevision } from "@/webview/lib/repository-actions";
-import { selectedRepo } from "@/webview/lib/stores";
+import { requestPanelQuery } from "@/webview/lib/repository-actions";
 
 export type WorkspaceJob = {
   repo: string;
@@ -53,12 +52,7 @@ export function backgroundAction(repo: string, action: RepositoryAction): Promis
         background: true,
         otherRepo: true,
         mutates: true,
-        onComplete: (error) => {
-          if (!reaches(repo, selectedRepo.value)) {
-            workspaceRevision.value++;
-          }
-          resolve(error);
-        }
+        onComplete: resolve
       }
     );
   });

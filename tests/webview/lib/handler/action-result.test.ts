@@ -177,11 +177,14 @@ describe("the reload after a mutating action", () => {
     runAction({ command: "deleteTag", tagName: "v1" });
     const request = lastAction();
     selectRepo("/other");
+    const revision = workspaceRevision.value;
     vscodeApi.postMessage.mockClear();
 
     handleActionResult({ command: "deleteTag", status: "failed!", ...request });
 
     expect(reloads()).toEqual([]);
+    // The Workspace pane still lists the repository, which nothing watches any more.
+    expect(workspaceRevision.value).toBe(revision + 1);
     // The rest is settled as before: the activity entry finishes, marked as not seen.
     expect(activity.value[0]).toMatchObject({ error: "failed!", unseen: true });
     expect(stores.dialog.value).toBeNull();
@@ -242,11 +245,13 @@ describe("the reload after a mutating action", () => {
     const request = lastAction();
     selectRepo("/other");
     stores.selectedBranch.value = "main";
+    const revision = workspaceRevision.value;
     vscodeApi.postMessage.mockClear();
 
     handleActionResult({ command: "repositoryAction", status: null, ...request });
 
     expect(reloads()).toEqual([]);
+    expect(workspaceRevision.value).toBe(revision);
   });
 
   it("happens for an answer without a request id", () => {
