@@ -1,6 +1,7 @@
 import * as l10n from "@vscode/l10n";
 import type { SimpleGit } from "simple-git";
 
+import { writeUpstream } from "@/backend/actions/branch";
 import { requireIdle } from "@/backend/actions/rebase";
 import { fetchRemote } from "@/backend/actions/remote";
 import { gitEnvironment, writeLocalConfig } from "@/backend/gitClient";
@@ -131,12 +132,15 @@ export async function runWorkflowAction(
           `${plan.local}:refs/heads/${plan.remoteBranch}`
         ]);
         if (action.setUpstream) {
-          await git.raw([
-            "branch",
-            `--set-upstream-to=${plan.remote}/${plan.remoteBranch}`,
-            "--",
-            plan.branch
-          ]);
+          await git
+            .raw([
+              "branch",
+              // In full, since a tag or a local branch can have the same short name.
+              `--set-upstream-to=refs/remotes/${plan.remote}/${plan.remoteBranch}`,
+              "--",
+              plan.branch
+            ])
+            .catch(() => writeUpstream(git, plan.branch, plan.remote, plan.remoteBranch));
         }
       }
       return;

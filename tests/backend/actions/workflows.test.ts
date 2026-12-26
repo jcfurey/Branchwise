@@ -149,6 +149,29 @@ describe("synchronization previews", () => {
     expect(read(["rev-parse", "published"], dest)).toBe(plan.local);
     expect(read(["config", "branch.main.merge"])).toBe("refs/heads/published");
   });
+  it.each<[string, () => void]>([
+    [
+      "from a clone that fetches only one branch",
+      () => read(["config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main"])
+    ],
+    [
+      "whose fetches go to refs of another name",
+      () => read(["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/mirror/*"])
+    ],
+    ["beside a tag of the upstream's name", () => read(["tag", "origin/published"])]
+  ])("sets the upstream of a new branch pushed %s", async (_, prepare) => {
+    const dest = await remote();
+    prepare();
+    read(["checkout", "-q", "-b", "topic", "--no-track"]);
+    const pushed = commit("outgoing");
+    const plan = await loadSyncPlan(git(), "topic", "origin", "published");
+    await expect
+      .soft(run({ kind: "sync", operation: "push", plan, force: false, setUpstream: true }))
+      .resolves.toBeUndefined();
+    expect(read(["rev-parse", "published"], dest)).toBe(pushed);
+    expect(read(["config", "branch.topic.remote"])).toBe("origin");
+    expect(read(["config", "branch.topic.merge"])).toBe("refs/heads/published");
+  });
   it("keeps force-with-lease protection against an unobserved remote change", async () => {
     const dest = await remote();
     read(["config", "receive.denyCurrentBranch", "ignore"], dest);

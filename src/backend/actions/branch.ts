@@ -1,6 +1,7 @@
 import * as l10n from "@vscode/l10n";
 import type { SimpleGit } from "simple-git";
 
+import { writeLocalConfig } from "@/backend/gitClient";
 import type { ActionPayload } from "@/backend/types";
 import { refNames } from "@/backend/utils/refs";
 import { runGit } from "@/backend/utils/runGit";
@@ -49,6 +50,26 @@ async function trackedRemote(git: SimpleGit, remoteBranch: string, fetch: boolea
 }
 
 /**
+ * Make `branch` follow `remoteBranch` of `remote` by its settings alone, as `git push -u` does.
+ * `git branch` and `git checkout` ask for a remote-tracking ref that the remote's fetches
+ * update, and a clone made with `--depth` or `--single-branch` has one for a single branch.
+ */
+export async function writeUpstream(
+  git: SimpleGit,
+  branch: string,
+  remote: string,
+  remoteBranch: string
+) {
+  await writeLocalConfig(git, "--replace-all", `branch.${branch}.remote`, remote);
+  await writeLocalConfig(
+    git,
+    "--replace-all",
+    `branch.${branch}.merge`,
+    `refs/heads/${remoteBranch}`
+  );
+}
+
+/**
  * Check out a local branch. With `remoteBranch`, first bring it up to date with that
  * remote-tracking branch: create it tracking the remote, or fast-forward the existing branch.
  */
@@ -85,12 +106,23 @@ export async function checkoutBranch(git: SimpleGit, input: ActionPayload<"check
     return;
   }
   // Explicit, so that `branch.autoSetupMerge` cannot change whether the branch tracks.
-  await git.raw([
-    "checkout",
-    "--no-overwrite-ignore",
-    source === null ? "--no-track" : "--track",
-    "-b",
-    branchName,
-    trackingRef
-  ]);
+  const create = (track: "--track" | "--no-track") =>
+    git.raw(["checkout", "--no-overwrite-ignore", track, "-b", branchName, trackingRef]);
+  if (source === null) {
+    await create("--no-track");
+    return;
+  }
+  try {
+    await create("--track");
+  } catch (error) {
+    // The branch exists already when only a hook failed after the switch.
+    if (await localBranchExists(git, branchName)) {
+      throw error;
+    }
+    // Git finds out that it cannot track a ref the remote's fetches leave out only once the
+    // files are those of the new branch. This switch completes that one; whatever else stopped
+    // the first stops it too.
+    await create("--no-track");
+    await writeUpstream(git, branchName, source.remote, source.branch);
+  }
 }

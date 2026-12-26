@@ -37,6 +37,33 @@ function published() {
 const upstreamOf = (repo: string, branch: string) =>
   run(repo, "rev-parse", "--abbrev-ref", `${branch}@{upstream}`);
 
+it.each([
+  ["with", true],
+  ["without", false]
+])("tracks a branch that the remote's fetches leave out, %s a fetch", async (_, fetch) => {
+  const { origin, local } = published();
+  run(origin, "checkout", "-q", "-b", "side");
+  const tip = commitFile(origin, "side.txt", "side", "side work");
+  // As a clone made with --single-branch, in which the other branch was fetched once by name.
+  run(local, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main");
+  run(local, "fetch", "-q", "origin", "+refs/heads/side:refs/remotes/origin/side");
+  writeFile(local, "notes", "mine");
+
+  await expect(
+    checkoutBranch(createGit(local, "git"), {
+      branchName: "side",
+      remoteBranch: "origin/side",
+      fetch
+    })
+  ).resolves.toBeUndefined();
+
+  expect(run(local, "symbolic-ref", "HEAD")).toBe("refs/heads/side");
+  expect(run(local, "rev-parse", "HEAD")).toBe(tip);
+  expect(run(local, "status", "--porcelain", "--untracked-files=all")).toBe("?? notes");
+  expect(run(local, "config", "branch.side.remote")).toBe("origin");
+  expect(run(local, "config", "branch.side.merge")).toBe("refs/heads/side");
+});
+
 describe("checking out a remote branch without a fetch", () => {
   it("starts the new branch at the last fetched revision and still tracks it", async () => {
     const { local, publish, tracked } = published();
