@@ -199,14 +199,16 @@ function amendedMessages(
  * asking, and an exec line after its last commit then amends the result with the message,
  * trimming only whitespace. An exec line before the run notes where it starts, so that the amend
  * leaves the commit before it alone when the run's first commit was skipped or resolved to
- * nothing. The amend skips the commit hooks, as Git does for a squash. The exec lines hold no
- * user text, and they ask Git for the helper directory, whose path may contain characters a todo
- * line cannot. Git puts its own directory first on `PATH` for exec lines, so the helper's `git`
- * is the one running the rebase. The exec lines also stay in the todo list while a rebase is
- * stopped for a conflict, so the message is set however the rebase is continued. Every other
- * message is left for Git to write.
+ * nothing. A run that starts among the first `untouched` entries has no such line: it would have
+ * Git check out the commit before the run, whose files Git otherwise leaves alone. The amend
+ * skips the commit hooks, as Git does for a squash. The exec lines hold no user text, and they
+ * ask Git for the helper directory, whose path may contain characters a todo line cannot. Git
+ * puts its own directory first on `PATH` for exec lines, so the helper's `git` is the one running
+ * the rebase. The exec lines also stay in the todo list while a rebase is stopped for a conflict,
+ * so the message is set however the rebase is continued. Every other message is left for Git to
+ * write.
  */
-function todoList(entries: RebaseEntry[], amended: ReadonlyMap<string, string>) {
+function todoList(entries: RebaseEntry[], amended: ReadonlyMap<string, string>, untouched: number) {
   const runs = foldedRuns(entries).filter((run) => amended.has(run[0]!.hash));
   const first = new Set(runs.map((run) => run[0]!.hash));
   const folded = new Set(runs.flatMap((run) => run.slice(1).map((entry) => entry.hash)));
@@ -215,12 +217,12 @@ function todoList(entries: RebaseEntry[], amended: ReadonlyMap<string, string>) 
   const mark = `${helpers} && git rev-parse HEAD > "$d/before"`;
   const amend = `${helpers} && ELECTRON_RUN_AS_NODE=1 ${shellQuote(process.execPath)} "$d/editor.cjs" "$d" amend`;
   return entries
-    .map((entry) => {
+    .map((entry, index) => {
       const starts = first.has(entry.hash);
       const action = starts ? "pick" : folded.has(entry.hash) ? "fixup" : entry.action;
       const target = last.get(entry.hash);
       return (
-        (starts ? `exec ${mark}\n` : "") +
+        (starts && index >= untouched ? `exec ${mark}\n` : "") +
         `${action} ${entry.hash}\n` +
         (target === undefined ? "" : `exec ${amend} ${target}\n`)
       );
@@ -307,20 +309,27 @@ async function protectFromRebase(git: SimpleGit, target: string) {
   );
 }
 
-/** Refuse `plan`, made from `original`, if replaying its commits would write over local files. */
-async function protectFromPlan(git: SimpleGit, plan: RebasePlan, original: RebasePlan) {
-  // Git keeps the leading picks that stay as they are and starts at the last of them.
+/**
+ * How many picks at the start of `plan`, made from `original`, stay as they are. Git keeps those
+ * commits and starts at the last of them, so the files of the ones before are never written.
+ */
+function untouchedPicks(plan: RebasePlan, original: RebasePlan) {
   const first = plan.entries.findIndex(
     (entry, index) => entry.action !== "pick" || entry.hash !== original.entries[index]!.hash
   );
-  if (first < 0) {
+  return first < 0 ? plan.entries.length : first;
+}
+
+/** Refuse `plan`, whose first picks Git keeps, if replaying the rest would write over local files. */
+async function protectFromPlan(git: SimpleGit, { entries, base }: RebasePlan, untouched: number) {
+  if (untouched === entries.length) {
     return;
   }
-  await protectUntrackedFiles(git, [plan.entries[first - 1]?.hash ?? original.base]);
+  await protectUntrackedFiles(git, [entries[untouched - 1]?.hash ?? base]);
   await protectFromChanges(
     git,
-    plan.entries
-      .slice(first)
+    entries
+      .slice(untouched)
       .filter((entry) => entry.action !== "drop")
       .map((entry) => [entry.hash])
   );
@@ -525,7 +534,8 @@ export async function interactiveRebase(
   if (!(await git.status()).isClean()) {
     throw new Error(l10n.t("Commit or stash your changes before rebasing."));
   }
-  await protectFromPlan(git, plan, original);
+  const untouched = untouchedPicks(plan, original);
+  await protectFromPlan(git, plan, untouched);
   const directory = await helperDirectory(git);
   await mkdir(directory, { recursive: true });
   const amended = amendedMessages(
@@ -543,7 +553,15 @@ export async function interactiveRebase(
     }),
     { mode: 0o600 }
   );
-  await writeFile(path.join(directory, "todo"), todoList(plan.entries, amended), { mode: 0o600 });
+  await writeFile(path.join(directory, "todo"), todoList(plan.entries, amended, untouched), {
+    mode: 0o600
+  });
+  // Where a run starts that has no line of its own to note it: with the last commit Git keeps.
+  await writeFile(
+    path.join(directory, "before"),
+    plan.entries[untouched - 2]?.hash ?? original.base,
+    { mode: 0o600 }
+  );
   await writeFile(path.join(directory, "editor.cjs"), EDITOR, { mode: 0o600 });
   try {
     await runWithHelpers(

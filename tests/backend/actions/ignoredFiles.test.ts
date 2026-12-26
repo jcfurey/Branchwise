@@ -305,6 +305,7 @@ describe("an ignored file that commits an action replays or visits still track",
     ["a new message for a later commit", nothing, () => reword("HEAD~1")],
     ["a rebase that changes later commits only", nothing, () => replay("HEAD~6", 4, "reword")],
     ["a rebase that drops the last commit", nothing, () => replay("HEAD~6", 5, "drop")],
+    ["a squash into the commit after the file", nothing, () => replay("HEAD~6", 4, "squash")],
     [
       "a rebase onto a branch without the file",
       () => onSide("main~1", () => commit("side")),
