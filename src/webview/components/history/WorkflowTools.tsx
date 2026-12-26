@@ -454,7 +454,7 @@ function WorkspaceSyncView() {
           disabled={workspaceBusy.value || !selected.length}
           onClick={() => {
             setReview(null);
-            void fetchWorkspace(selected);
+            void fetchWorkspace(selected, entries);
           }}
         >
           {window.l10n.fetchSelected}
@@ -463,7 +463,10 @@ function WorkspaceSyncView() {
           disabled={workspaceBusy.value || !entries.length}
           onClick={() => {
             setReview(null);
-            void fetchWorkspace(entries.map((entry) => entry.path));
+            void fetchWorkspace(
+              entries.map((entry) => entry.path),
+              entries
+            );
           }}
         >
           {window.l10n.fetchAllRepos}

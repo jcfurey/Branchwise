@@ -365,11 +365,13 @@ async function readEntry(repo: string, binary: string, signal?: AbortSignal) {
       return { entry, children: [] };
     }
     entry.initialized = true;
+    const shared = path.resolve(repo, common || directory);
+    entry.common = normalizeRepoPath(shared);
     const [status, children, operation, extra] = await Promise.all([
       readStatus(git),
       mayHaveSubmodules(top).then((has) => (has ? submoduleLinks(git) : [])),
       loadOperationKind(git, directory),
-      attention(git, directory, path.resolve(repo, common || directory))
+      attention(git, directory, shared)
     ]);
     Object.assign(entry, extra, status, { operation });
     return { entry, children };

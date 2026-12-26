@@ -7,6 +7,7 @@ import { openContentDialog } from "@/webview/lib/actions";
 import {
   backgroundQuery,
   fetchWorkspace,
+  sharedRefs,
   syncWorkspace,
   workspaceBusy,
   workspaceJobs
@@ -124,7 +125,44 @@ async function readPlans(entries: WorkspaceEntry[], operation: "pull" | "push") 
     }
   }
   await Promise.all([worker(), worker(), worker(), worker()]);
+  if (operation === "push") {
+    pushOnce(entries, reviews);
+  }
   return entries.map((entry) => reviews.get(entry.path)!);
+}
+
+/** The same for a branch in every worktree of its repository. */
+const branchKey = (entry: WorkspaceEntry, branch: string) => `${sharedRefs(entry)}\0${branch}`;
+
+/**
+ * The worktrees of one repository have the same branches, so each of them plans to push them all.
+ * Leave each push to one worktree, the one that has the branch checked out or else the first: a
+ * second push of the same commits would be refused, since the first moves the remote branch.
+ */
+function pushOnce(entries: WorkspaceEntry[], reviews: Map<string, Review>) {
+  const pushers = new Map<string, string>();
+  for (const entry of entries) {
+    for (const { branch } of reviews.get(entry.path)?.plan?.syncs ?? []) {
+      if (entry.branch === branch || !pushers.has(branchKey(entry, branch))) {
+        pushers.set(branchKey(entry, branch), entry.path);
+      }
+    }
+  }
+  for (const entry of entries) {
+    const review = reviews.get(entry.path);
+    if (!review?.plan) {
+      continue;
+    }
+    const { plan } = review;
+    const syncs = plan.syncs.filter(
+      ({ branch }) => pushers.get(branchKey(entry, branch)) === entry.path
+    );
+    const skipped =
+      syncs.length === 0 && plan.skipped.length === 0
+        ? [{ branch: "", reason: "upToDate" as const }]
+        : plan.skipped;
+    reviews.set(entry.path, { ...review, plan: { ...plan, syncs, skipped } });
+  }
 }
 
 function jobState(repo: string) {
@@ -181,8 +219,14 @@ export function BulkView({
   const run = () => {
     setStarted(true);
     void (operation === "fetch"
-      ? fetchWorkspace(ready.map((review) => review.repo))
-      : syncWorkspace(ready.map((review) => ({ repo: review.repo, plan: review.plan! }))));
+      ? fetchWorkspace(
+          ready.map((review) => review.repo),
+          entries
+        )
+      : syncWorkspace(
+          ready.map((review) => ({ repo: review.repo, plan: review.plan! })),
+          entries
+        ));
   };
   const finished = started && !busy;
   const jobs = finished ? ready.map((review) => jobState(review.repo)) : [];

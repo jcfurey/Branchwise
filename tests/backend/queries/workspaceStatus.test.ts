@@ -131,6 +131,24 @@ it("reports a rebase, a cherry-pick and a bisect stopped partway", async () => {
   expect((await status(dir)).operation).toBeNull();
 });
 
+it("reports the Git directory that a repository's worktrees share", async () => {
+  const dir = repo();
+  const linked = path.join(repo(), "linked");
+  git(["worktree", "add", "-q", "-b", "feature", linked], dir);
+  const nested = path.join(dir, "nested");
+  git(["init", "-q", nested], dir);
+  const common = (await loadWorkspace([dir, linked, nested], "git")).map((entry) => [
+    entry.path,
+    entry.common
+  ]);
+  const shared = normalizeRepoPath(path.join(dir, ".git"));
+  expect(Object.fromEntries(common)).toStrictEqual({
+    [normalizeRepoPath(dir)]: shared,
+    [normalizeRepoPath(linked)]: shared,
+    [normalizeRepoPath(nested)]: normalizeRepoPath(path.join(nested, ".git"))
+  });
+});
+
 it("counts stashes", async () => {
   const dir = repo();
   for (const content of ["one", "two", "three"]) {

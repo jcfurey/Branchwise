@@ -5,7 +5,8 @@ import type {
   RepositoryAction,
   RepositoryQuery,
   RepositoryQueryData,
-  SyncPlan
+  SyncPlan,
+  WorkspaceEntry
 } from "@/backend/types";
 import { sendRemoteAction } from "@/webview/lib/remote-actions";
 import { repositoryRevision, requestPanelQuery } from "@/webview/lib/repository-actions";
@@ -69,19 +70,31 @@ export function backgroundQuery(
 }
 
 /**
+ * Where the refs of `entry` are kept, which is the same for every worktree of one repository. Of
+ * two Git commands that update the same ref at the same time, one fails.
+ */
+export function sharedRefs(entry: WorkspaceEntry): string {
+  return entry.common ?? entry.path;
+}
+
+/**
  * Run `work` in each repository, two repositories at a time to bound concurrent Git and network
- * work, and record each one's progress and outcome in `workspaceJobs`. Does nothing while
- * another workspace run is under way.
+ * work, and record each one's progress and outcome in `workspaceJobs`. Those that are worktrees
+ * of one repository, going by the workspace's `entries`, take turns. Does nothing while another
+ * workspace run is under way.
  */
 async function runWorkspaceJobs(
   repos: string[],
+  entries: readonly WorkspaceEntry[],
   work: (repo: string) => Promise<Partial<WorkspaceJob>>
 ) {
   if (workspaceBusy.value) {
     return;
   }
-  const queue = [...new Set(repos)];
-  workspaceJobs.value = queue.map((repo) => ({
+  const unique = [...new Set(repos)];
+  const refsOf = new Map(entries.map((entry) => [entry.path, sharedRefs(entry)]));
+  const queue = [...Map.groupBy(unique, (repo) => refsOf.get(repo) ?? repo).values()];
+  workspaceJobs.value = unique.map((repo) => ({
     repo,
     state: "queued",
     error: null,
@@ -94,18 +107,21 @@ async function runWorkspaceJobs(
     );
   };
   async function worker() {
-    for (let repo = queue.shift(); repo !== undefined; repo = queue.shift()) {
-      update(repo, { state: "running" });
-      // Each repository's steps run one after another.
-      // eslint-disable-next-line no-await-in-loop
-      update(repo, await work(repo));
+    for (let group = queue.shift(); group !== undefined; group = queue.shift()) {
+      for (const repo of group) {
+        update(repo, { state: "running" });
+        // Each repository's steps run one after another.
+        // eslint-disable-next-line no-await-in-loop
+        update(repo, await work(repo));
+      }
     }
   }
   await Promise.all([worker(), worker()]);
 }
 
-export function fetchWorkspace(repos: string[]) {
-  return runWorkspaceJobs(repos, async (repo) => {
+/** Fetch every remote of `repos`, which are among the workspace's `entries`. */
+export function fetchWorkspace(repos: string[], entries: readonly WorkspaceEntry[] = []) {
+  return runWorkspaceJobs(repos, entries, async (repo) => {
     const error = await backgroundAction(repo, { kind: "fetch", remote: null });
     if (error) {
       return { state: "error", error };
@@ -122,11 +138,14 @@ export function fetchWorkspace(repos: string[]) {
 /**
  * Run the reviewed syncs of each repository's pull or push plan. Each is the action a single
  * reviewed sync runs, never forced, which checks the branch and its upstream again first; the
- * first that fails stops the rest of that repository.
+ * first that fails stops the rest of that repository. `entries` lists the workspace.
  */
-export function syncWorkspace(plans: ReadonlyArray<{ repo: string; plan: BulkSyncPlan }>) {
+export function syncWorkspace(
+  plans: ReadonlyArray<{ repo: string; plan: BulkSyncPlan }>,
+  entries: readonly WorkspaceEntry[]
+) {
   const byRepo = new Map(plans.map(({ repo, plan }) => [repo, plan]));
-  return runWorkspaceJobs([...byRepo.keys()], async (repo) => {
+  return runWorkspaceJobs([...byRepo.keys()], entries, async (repo) => {
     const bulk = byRepo.get(repo)!;
     for (const plan of bulk.syncs) {
       // eslint-disable-next-line no-await-in-loop

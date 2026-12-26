@@ -103,6 +103,11 @@ export type Statistics = {
 };
 export type WorkspaceEntry = {
   path: string;
+  /**
+   * The Git directory with the refs, which a repository shares with its linked worktrees. Left
+   * out when the repository could not be read.
+   */
+  common?: string;
   parent: string | null;
   submodulePath: string | null;
   recorded: string | null;

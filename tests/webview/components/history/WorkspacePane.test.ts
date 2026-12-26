@@ -460,6 +460,74 @@ describe("bulk actions", () => {
     ]);
   });
 
+  it("lists and pushes a branch once when several worktrees of its repository plan it", async () => {
+    const common = "/ws/app/.git";
+    show([
+      repo("/ws/app", { common, ahead: 1, aheadBranches: 1 }),
+      repo("/ws/app-feature", { common, branch: "feature", ahead: 1, aheadBranches: 1 }),
+      repo("/ws/app-idle", { common, branch: "idle", aheadBranches: 2 }),
+      repo("/ws/copy", { common: "/ws/copy/.git", ahead: 1 })
+    ]);
+    click("bulkPush");
+    const shared = [sync("feature", { ahead: 2 }), sync("main", { ahead: 1 })];
+    for (const request of planQueries()) {
+      const syncs = request.repo === "/ws/copy" ? [sync("main", { ahead: 1 })] : shared;
+      const skipped: BulkSyncPlan["skipped"] = [{ branch: "new", reason: "sharedUpstream" }];
+      respond(
+        { kind: "bulkSyncPlan", plan: { operation: "push", syncs, skipped: [...skipped] } },
+        request
+      );
+    }
+    await settle();
+    // Each branch is listed where it is checked out.
+    const skip = "Skip new: shared branch of another name";
+    expect(
+      [...container.querySelectorAll<HTMLElement>("[role=dialog] li[data-repo]")].map((item) => [
+        item.dataset.repo,
+        [...item.querySelectorAll("ul li")].map((line) => line.textContent)
+      ])
+    ).toStrictEqual([
+      ["/ws/app", ["main → origin/main, 1 commit", skip]],
+      ["/ws/app-feature", ["feature → origin/feature, 2 commits", skip]],
+      ["/ws/app-idle", [skip]],
+      ["/ws/copy", ["main → origin/main, 1 commit", skip]]
+    ]);
+
+    click("Push 3 Branches");
+    const pushes = () =>
+      actions().map((request) => [request.repo, request.action.plan.branch] as const);
+    // The two worktrees take turns; the other repository does not wait for them.
+    expect(pushes()).toStrictEqual([
+      ["/ws/app", "main"],
+      ["/ws/copy", "main"]
+    ]);
+    act(() => {
+      acceptRemoteActionResult({ ...actions()[0], status: null });
+    });
+    await settle();
+    expect(pushes().slice(2)).toStrictEqual([["/ws/app-feature", "feature"]]);
+  });
+
+  it("says that a worktree whose branches another one pushes has nothing to push", async () => {
+    const common = "/ws/app/.git";
+    show([
+      repo("/ws/app", { common, ahead: 1 }),
+      repo("/ws/app-idle", { common, branch: "idle", aheadBranches: 1 })
+    ]);
+    click("bulkPush");
+    for (const request of planQueries()) {
+      const plan: BulkSyncPlan = {
+        operation: "push",
+        syncs: [sync("main", { ahead: 1 })],
+        skipped: []
+      };
+      respond({ kind: "bulkSyncPlan", plan }, request);
+    }
+    await settle();
+    expect(dialogText()).toContain("/ws/app-idleSkip: nothing to push");
+    expect(dialogText()).toContain("Push 1 Branch");
+  });
+
   it("fetches every listed repository that has a remote", () => {
     show([...workspace, repo("/ws/offline", { remotes: 0 })]);
     click("bulkFetch");

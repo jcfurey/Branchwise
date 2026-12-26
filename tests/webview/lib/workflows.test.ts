@@ -5,7 +5,11 @@ import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RepositoryQueryData, SyncPlan, WorkspaceEntry } from "@/backend/types";
-import { openSubmodule, SyncReview } from "@/webview/components/history/WorkflowTools";
+import {
+  openSubmodule,
+  openWorkspaceSync,
+  SyncReview
+} from "@/webview/components/history/WorkflowTools";
 import { WorkspacePane } from "@/webview/components/history/WorkspacePane";
 import { chooseBisectCommit } from "@/webview/components/repository/BisectView";
 import { Dialog } from "@/webview/components/ui/Dialog";
@@ -170,6 +174,72 @@ it("bounds workspace fetch concurrency and keeps results after repository switch
   expect(workspaceJobs.value[1]?.planError).toBe("No upstream");
   expect(dialog.value).toBeNull();
 });
+
+it("runs the worktrees of one repository one after another, beside other repositories", async () => {
+  const sent = () =>
+    requests()
+      .filter((request) => request.command === "repositoryAction")
+      .map((request) => request.repo);
+  const finish = async (repo: string) => {
+    acceptRemoteActionResult({
+      ...requests().find(
+        (request) => request.command === "repositoryAction" && request.repo === repo
+      ),
+      status: "network failure"
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+  };
+  const entries = [
+    { ...moduleEntry, path: "/app", common: "/app/.git" },
+    { ...moduleEntry, path: "/app-feature", common: "/app/.git" },
+    { ...moduleEntry, path: "/app-fix", common: "/app/.git" },
+    { ...moduleEntry, path: "/lib", common: "/lib/.git" },
+    { ...moduleEntry, path: "/unread" }
+  ];
+  const task = fetchWorkspace(
+    entries.map((entry) => entry.path),
+    entries
+  );
+  expect(workspaceJobs.value.map((job) => [job.repo, job.state])).toEqual([
+    ["/app", "running"],
+    ["/app-feature", "queued"],
+    ["/app-fix", "queued"],
+    ["/lib", "running"],
+    ["/unread", "queued"]
+  ]);
+  expect(sent()).toEqual(["/app", "/lib"]);
+  await finish("/lib");
+  expect(sent()).toEqual(["/app", "/lib", "/unread"]);
+  // Nothing else is left to run beside them, and still they wait for each other.
+  await finish("/unread");
+  expect(sent()).toHaveLength(3);
+  await finish("/app");
+  expect(sent().slice(3)).toEqual(["/app-feature"]);
+  await finish("/app-feature");
+  expect(sent().slice(4)).toEqual(["/app-fix"]);
+  await finish("/app-fix");
+  await task;
+  expect(workspaceJobs.value.every((job) => job.state === "error")).toBe(true);
+});
+
+it.each(["fetchSelected", "fetchAllRepos"])(
+  "fetches one worktree of a repository at a time from the workspace dialog's %s",
+  (label) => {
+    act(() => {
+      openWorkspaceSync();
+      render(h(Dialog, {}), container);
+    });
+    const entries = [
+      { ...moduleEntry, path: "/app", common: "/app/.git" },
+      { ...moduleEntry, path: "/app-feature", common: "/app/.git" }
+    ];
+    respond({ kind: "workspace", entries });
+    act(() => container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    click(label);
+    expect(workspaceJobs.value.map((job) => job.state)).toEqual(["running", "queued"]);
+  }
+);
 
 it("preserves selected bisect endpoints per repository and requires Start before checkout", () => {
   act(() => {
