@@ -231,14 +231,14 @@ function othersMessage([first, ...others]: RebaseEntry[]) {
  * trimming only whitespace. An exec line before the run notes where it starts, so that the amend
  * can tell when the run's first commit was skipped or resolved to nothing, in Branchwise or in a
  * terminal. It then leaves the commit before the run alone or, when the rest of the run folded
- * into that commit as it does in Git, adds their messages to that commit's. A run that starts among the first `untouched` entries has no such line: it would have
- * Git check out the commit before the run, whose files Git otherwise leaves alone. The amend
- * skips the commit hooks, as Git does for a squash. The exec lines hold no user text, and they
- * ask Git for the helper directory, whose path may contain characters a todo line cannot. Git
- * puts its own directory first on `PATH` for exec lines, so the helper's `git` is the one running
- * the rebase. The exec lines also stay in the todo list while a rebase is stopped for a conflict,
- * so the message is set however the rebase is continued. Every other message is left for Git to
- * write.
+ * into that commit as it does in Git, adds their messages to that commit's. A run that starts
+ * among the first `untouched` entries has no such line: it would have Git check out the commit
+ * before the run, whose files Git otherwise leaves alone. The amend skips the commit hooks, as Git
+ * does for a squash. The exec lines hold no user text, and they ask Git for the helper directory,
+ * whose path may contain characters a todo line cannot. Git puts its own directory first on `PATH`
+ * for exec lines, so the helper's `git` is the one running the rebase. The exec lines also stay in
+ * the todo list while a rebase is stopped for a conflict, so the message is set however the rebase
+ * is continued. Every other message is left for Git to write.
  */
 function todoList(
   entries: RebaseEntry[],
