@@ -156,8 +156,14 @@ async function textOf(bytes: Buffer, file: string, revision: Revision) {
 /** The most documents one Git process reads, which holds all of them in memory until it is done. */
 const BATCH_LIMIT = 100;
 
+/** Makes a Git client for a repository folder, or promises one where it cannot be made yet. */
+export type ClientFor = (repo: string) => SimpleGit | Promise<SimpleGit>;
+
 /** A document to read, and where its contents go: null for one there is nothing to read of. */
 type Waiting = { revision: Revision; resolve: (contents: Buffer | null) => void };
+
+/** What is still to be read from one repository, and the client that reads it. */
+type Queue = { client: SimpleGit | Promise<SimpleGit>; waiting: Waiting[] };
 
 /**
  * Serves `branchwise:` documents from Git. Anything it refuses, and anything that fails, is an
@@ -166,14 +172,14 @@ type Waiting = { revision: Revision; resolve: (contents: Buffer | null) => void 
 export class DiffDocProvider implements vscode.TextDocumentContentProvider {
   static scheme = "branchwise";
 
-  private readonly forRepo: (repo: string) => SimpleGit;
+  private readonly forRepo: ClientFor;
   private readonly isSavedRepo: (repo: string) => boolean;
   /** What Git printed for each open document, by the URI's string form. */
   private readonly contents = new Map<string, string>();
   /** Git runs still going, by the same key, so that a repeated request joins the first. */
   private readonly running = new Map<string, Promise<string>>();
   /** The repositories being read, by the folder as written, with what is still to be read. */
-  private readonly queues = new Map<string, { git: SimpleGit; waiting: Waiting[] }>();
+  private readonly queues = new Map<string, Queue>();
   // Documents never change, so this never fires; VS Code subscribes to it all the same.
   private readonly changes = new vscode.EventEmitter<vscode.Uri>();
   private readonly closeListener: vscode.Disposable;
@@ -184,7 +190,7 @@ export class DiffDocProvider implements vscode.TextDocumentContentProvider {
    * says whether the extension saved state for a repository key; it lets editors restored from
    * an earlier session load repositories that no URI was built for yet in this one.
    */
-  constructor(forRepo: (repo: string) => SimpleGit, isSavedRepo: (repo: string) => boolean) {
+  constructor(forRepo: ClientFor, isSavedRepo: (repo: string) => boolean) {
     this.forRepo = forRepo;
     this.isSavedRepo = isSavedRepo;
     this.closeListener = vscode.workspace.onDidCloseTextDocument((document) =>
@@ -245,7 +251,7 @@ export class DiffDocProvider implements vscode.TextDocumentContentProvider {
   private read(repo: string, revision: Revision): Promise<Buffer | null> {
     let queue = this.queues.get(repo);
     if (queue === undefined) {
-      const started = { git: this.forRepo(repo), waiting: [] };
+      const started = { client: this.forRepo(repo), waiting: [] };
       this.queues.set(repo, started);
       setTimeout(() => void this.drain(repo, started), 0);
       queue = started;
@@ -255,7 +261,13 @@ export class DiffDocProvider implements vscode.TextDocumentContentProvider {
   }
 
   /** Read what is waiting in `queue`, and what joins it meanwhile. Nothing here rejects. */
-  private async drain(repo: string, { git, waiting }: { git: SimpleGit; waiting: Waiting[] }) {
+  private async drain(repo: string, { client, waiting }: Queue) {
+    const git = await Promise.resolve(client).catch(() => null);
+    if (git === null) {
+      this.queues.delete(repo);
+      waiting.forEach(({ resolve }) => resolve(null));
+      return;
+    }
     if (await lacksFileContents(git).catch(() => false)) {
       // Each of these can be a download, which takes long and may never end. So each is answered
       // by itself, and what is asked for from now on does not wait for them.

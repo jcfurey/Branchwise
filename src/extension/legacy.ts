@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 
 import { gitClientFactory } from "@/backend/gitClient";
-import { extConfig } from "@/extension/config";
+import { extConfig, gitPathSettled } from "@/extension/config";
 import { setGraphVisible } from "@/extension/watchers/git-repo.watcher";
 import { DiffDocProvider } from "@/old-extension/diffDocProvider";
 import { DiffFileProvider } from "@/old-extension/diffFileProvider";
@@ -10,8 +10,14 @@ import { registerMessageHandlers } from "@/old-extension/messageHandler";
 import { createRepoManager } from "@/old-extension/repoManager";
 import { webviewBridgeFactory } from "@/old-extension/webviewBridge";
 
-/** Reads the Git path anew for each client, so a changed setting applies to the next diff. */
-const clientFor = (repo: string) => gitClientFactory(repo, extConfig.gitPath()).getInstance();
+/**
+ * Reads the Git path anew for each client, so a changed setting applies to the next diff. VS Code
+ * asks for the diffs it restores with a window while it may still be looking for Git itself.
+ */
+function clientFor(repo: string) {
+  const make = () => gitClientFactory(repo, extConfig.gitPath()).getInstance();
+  return gitPathSettled()?.then(make) ?? make();
+}
 
 /**
  * The `{ command }` message protocol that drives graph queries and Git actions. Created once per

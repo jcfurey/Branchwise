@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { extConfig } from "@/extension/config";
+import { extConfig, resolveBuiltInGitPath } from "@/extension/config";
 import { createMessageProtocol } from "@/extension/legacy";
 import { DiffDocProvider } from "@/old-extension/diffDocProvider";
 import { DiffFileProvider } from "@/old-extension/diffFileProvider";
@@ -13,6 +13,8 @@ type Listener<T> = (event: T) => void;
 
 const fake = vi.hoisted(() => ({
   gitPath: undefined as unknown,
+  /** VS Code's own Git extension, where it has one. */
+  gitExtension: undefined as { isActive: boolean; activate: () => Promise<unknown> } | undefined,
   /** Every `dispose` the code under test makes on the fakes, in order. */
   disposed: [] as string[],
   registrations: [] as { scheme: string; provider: unknown }[],
@@ -27,6 +29,7 @@ const fake = vi.hoisted(() => ({
 const tracked = (name: string) => ({ dispose: () => fake.disposed.push(name) });
 
 vi.mock("vscode", () => ({
+  extensions: { getExtension: () => fake.gitExtension },
   workspace: {
     getConfiguration: (section: string) => ({
       get: (key: string, fallback?: unknown) =>
@@ -75,6 +78,7 @@ let storage: string;
 beforeEach(() => {
   storage = mkdtempSync(join(tmpdir(), "branchwise protocol "));
   fake.gitPath = undefined;
+  fake.gitExtension = undefined;
   fake.disposed.length = 0;
   fake.registrations.length = 0;
   fake.fileRegistrations.length = 0;
@@ -188,6 +192,36 @@ describe("creating the protocol", () => {
     fake.gitPath = "/opt/other/git";
     await provider.provideTextDocumentContent(documentUri("/repo/a", "3"));
     expect(fake.gitClientFactory).toHaveBeenLastCalledWith("/repo/a", "/opt/other/git");
+  });
+});
+
+describe("a diff restored with the window", () => {
+  test("is read by the Git that VS Code found, once it has", async () => {
+    // Restoring it starts the extension while VS Code still looks for Git, which may be in no
+    // folder of the PATH, as on Windows. An empty document would stay until its tab is closed.
+    const { promise, resolve } = Promise.withResolvers<unknown>();
+    fake.gitExtension = { isActive: false, activate: () => promise };
+    const lookup = resolveBuiltInGitPath();
+    start({ "/repo/a": { columnWidths: null } });
+    const documents = fake.registrations[0]!.provider as DiffDocProvider;
+    const files = fake.fileRegistrations[0]!.provider as DiffFileProvider;
+    const text = documents.provideTextDocumentContent(documentUri("/repo/a", "restored"));
+    const bytes = files.readFile(documentUri("/repo/a", "restored picture"));
+    await new Promise((settled) => setTimeout(settled, 20));
+
+    resolve({ getAPI: () => ({ git: { path: "/program files/git" } }) });
+    try {
+      expect(await text).toBe("content");
+      expect(Buffer.from(await bytes).toString()).toBe("content");
+      expect(fake.gitClientFactory.mock.calls).toEqual([
+        ["/repo/a", "/program files/git"],
+        ["/repo/a", "/program files/git"]
+      ]);
+    } finally {
+      await lookup;
+      fake.gitExtension = undefined;
+      await resolveBuiltInGitPath();
+    }
   });
 });
 

@@ -1,9 +1,9 @@
-import type { SimpleGit } from "simple-git";
 import * as vscode from "vscode";
 
 import { readRevisions, revisionSize } from "@/backend/queries/revisions";
 import { LFS_POINTER_LIMIT, lfsPointer, readLfsFile } from "@/backend/utils/lfs";
 import { requestOf } from "@/old-extension/diffDocProvider";
+import type { ClientFor } from "@/old-extension/diffDocProvider";
 
 /**
  * The file behind `document`, a `branchwise:` URI, for editors that need its bytes, such as VS
@@ -27,13 +27,13 @@ export function asFileUri(document: vscode.Uri): vscode.Uri {
 export class DiffFileProvider implements vscode.FileSystemProvider {
   static scheme = "branchwise-file";
 
-  private readonly forRepo: (repo: string) => SimpleGit;
+  private readonly forRepo: ClientFor;
   private readonly isSavedRepo: (repo: string) => boolean;
   // Files never change, so this never fires; VS Code subscribes to it all the same.
   readonly onDidChangeFile: vscode.Event<vscode.FileChangeEvent[]> = () => ({ dispose() {} });
 
   /** The arguments are those of `DiffDocProvider`. */
-  constructor(forRepo: (repo: string) => SimpleGit, isSavedRepo: (repo: string) => boolean) {
+  constructor(forRepo: ClientFor, isSavedRepo: (repo: string) => boolean) {
     this.forRepo = forRepo;
     this.isSavedRepo = isSavedRepo;
   }
@@ -43,7 +43,7 @@ export class DiffFileProvider implements vscode.FileSystemProvider {
   }
 
   async stat(uri: vscode.Uri): Promise<vscode.FileStat> {
-    const { git, revision } = this.open(uri);
+    const { git, revision } = await this.open(uri);
     const stored = await revisionSize(git, revision);
     if (stored === null) {
       throw vscode.FileSystemError.FileNotFound(uri);
@@ -54,7 +54,7 @@ export class DiffFileProvider implements vscode.FileSystemProvider {
   }
 
   async readFile(uri: vscode.Uri): Promise<Uint8Array> {
-    const { git, repo, revision } = this.open(uri);
+    const { git, repo, revision } = await this.open(uri);
     const [contents = null] = await readRevisions(git, repo, [revision]);
     if (contents === null) {
       throw vscode.FileSystemError.FileNotFound(uri);
@@ -84,12 +84,12 @@ export class DiffFileProvider implements vscode.FileSystemProvider {
   }
 
   /** What `uri` names, and a Git client for its repository. */
-  private open(uri: vscode.Uri) {
+  private async open(uri: vscode.Uri) {
     const { path, query } = uri;
     const request = requestOf({ path: path.replace(/^\//, ""), query }, this.isSavedRepo);
     if (request === undefined) {
       throw vscode.FileSystemError.FileNotFound(uri);
     }
-    return { ...request, git: this.forRepo(request.repo) };
+    return { ...request, git: await this.forRepo(request.repo) };
   }
 }
