@@ -562,6 +562,20 @@ describe("choosing a repository in the pane", () => {
     expect(container.querySelector("aside [role=status]")).toBeNull();
   });
 
+  it("shows that it reads again below the listing, which stays where it is", () => {
+    show();
+    const listed = rowOf("/ws/app");
+    act(() => {
+      repositoryRevision.value++;
+    });
+    const status = container.querySelector("aside [role=status]")!;
+    // The rows keep their place under the pointer: what comes and goes is after the last of them.
+    expect(rowOf("/ws/app")).toBe(listed);
+    expect(
+      rowOf("/ws/tools").compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+
   it("shows the newly selected repository's error rather than the earlier listing", () => {
     show();
     choose("/ws/docs");

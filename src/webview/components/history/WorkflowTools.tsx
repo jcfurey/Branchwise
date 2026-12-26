@@ -71,20 +71,25 @@ function CommitRange({
   return (
     <section class="min-w-0 rounded border border-line-soft p-2">
       <h3 class="font-semibold">{title}</h3>
-      <QueryStatus {...query} />
+      <QueryStatus loading={query.loading && !current} error={query.error} />
       {current && (
         <>
           {offset === 0 && current.entries.length === 0 && (
             <p class="text-muted">{window.l10n.none}</p>
           )}
           <CommitPage page={current} repo={repo} />
-          <PageControls
-            offset={offset}
-            count={current.entries.length}
-            more={current.more}
-            change={setOffset}
-          />
         </>
+      )}
+      {/* The first page comes with the review. Any other is read once it is turned to, and its
+          controls are there before it is. */}
+      {(current || offset > 0) && (
+        <PageControls
+          offset={offset}
+          count={current?.entries.length ?? 0}
+          more={current?.more ?? false}
+          loading={query.loading && !current}
+          change={setOffset}
+        />
       )}
     </section>
   );
@@ -113,7 +118,7 @@ function SubmoduleView({
         checked={staged}
         onInput={(event) => setStaged(event.currentTarget.checked)}
       />
-      <QueryStatus {...query} />
+      <QueryStatus loading={query.loading && data === null} error={query.error} />
       {data && (
         <>
           <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-2 text-xs">
@@ -127,7 +132,8 @@ function SubmoduleView({
           <p class="text-muted">{window.l10n.pointerHint}</p>
           <div class="flex flex-wrap gap-2">
             <Button
-              disabled={query.loading || data.plan.head === data.plan.recorded}
+              busy={query.loading}
+              disabled={data.plan.head === data.plan.recorded}
               onClick={() =>
                 sendRepositoryAction(
                   { kind: "submodulePointer", operation: "stage", plan: data.plan },
@@ -138,7 +144,8 @@ function SubmoduleView({
               {window.l10n.stagePointer}
             </Button>
             <Button
-              disabled={query.loading || data.plan.committed === data.plan.recorded}
+              busy={query.loading}
+              disabled={data.plan.committed === data.plan.recorded}
               onClick={() =>
                 sendRepositoryAction(
                   { kind: "submodulePointer", operation: "unstage", plan: data.plan },
@@ -424,7 +431,7 @@ function WorkspaceSyncView() {
   return (
     <div class="space-y-3 text-left">
       <p class="text-muted">{window.l10n.workspaceSyncHint}</p>
-      <QueryStatus {...query} />
+      <QueryStatus loading={query.loading && query.data === null} error={query.error} />
       <Checkbox
         label={window.l10n.selectAllRepos}
         checked={entries.length > 0 && selected.length === entries.length}
@@ -544,7 +551,7 @@ function CleanupView() {
   return (
     <div class="space-y-3 text-left">
       <p>{window.l10n.cleanupHint}</p>
-      <QueryStatus {...query} />
+      <QueryStatus loading={query.loading && plan === undefined} error={query.error} />
       {plan && (
         <>
           {/* What "merged" was checked against, in short; the whole ID is in its tooltip. */}
@@ -571,9 +578,8 @@ function CleanupView() {
             ))}
           </ul>
           <Button
-            disabled={
-              query.loading || !plan.branches.some((branch) => selected.includes(branch.name))
-            }
+            busy={query.loading}
+            disabled={!plan.branches.some((branch) => selected.includes(branch.name))}
             onClick={() => {
               const branches = plan.branches.filter((branch) => selected.includes(branch.name));
               confirmRepositoryAction(
@@ -688,7 +694,8 @@ function FastForwardView({ repo }: { repo: string }) {
           )}
           <Button
             variant="primary"
-            disabled={busy || query.loading || chosen.length === 0}
+            busy={busy || query.loading}
+            disabled={chosen.length === 0}
             onClick={() => run({ kind: "fastForward", branches: chosen }, chosen.length)}
           >
             {counted(chosen.length, l10n.fastForwardRunOne, l10n.fastForwardRun)}

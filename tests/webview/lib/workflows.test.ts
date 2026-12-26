@@ -6,12 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RepositoryQueryData, SyncPlan, WorkspaceEntry } from "@/backend/types";
 import {
+  openCleanup,
+  openFastForward,
   openSubmodule,
   openWorkspaceSync,
   SyncReview
 } from "@/webview/components/history/WorkflowTools";
 import { WorkspacePane } from "@/webview/components/history/WorkspacePane";
-import { chooseBisectCommit } from "@/webview/components/repository/BisectView";
+import { chooseBisectCommit, openBisect } from "@/webview/components/repository/BisectView";
 import { Dialog } from "@/webview/components/ui/Dialog";
 import {
   closeContextMenu,
@@ -21,7 +23,11 @@ import {
 } from "@/webview/lib/actions";
 import { focusedCommit, historyFilter } from "@/webview/lib/navigation";
 import { acceptRemoteActionResult } from "@/webview/lib/remote-actions";
-import { handleRepositoryQuery, requestPanelQuery } from "@/webview/lib/repository-actions";
+import {
+  handleRepositoryQuery,
+  repositoryRevision,
+  requestPanelQuery
+} from "@/webview/lib/repository-actions";
 import { contextMenu, dialog, selectedRepo } from "@/webview/lib/stores";
 import { fetchWorkspace, workspaceBusy, workspaceJobs } from "@/webview/lib/workspace-actions";
 
@@ -394,5 +400,190 @@ describe("the Workspace tree", () => {
     });
     act(() => container.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
     expect(labels()).toHaveLength(5);
+  });
+});
+
+describe("a refresh while a dialog is open", () => {
+  const A = "a".repeat(40);
+  const B = "b".repeat(40);
+  const button = (label: string) =>
+    [...container.querySelectorAll("button")].find((item) => item.textContent === label)!;
+  const loading = () => container.querySelector("[role=status]") !== null;
+  /** Another change of the repository, which every open view reads again. */
+  const refresh = () =>
+    act(() => {
+      repositoryRevision.value++;
+    });
+  const show = (open: () => void) =>
+    act(() => {
+      open();
+      render(h(Dialog, {}), container);
+    });
+  const actions = () => requests().filter((request) => request.command === "repositoryAction");
+  const commits = (from: number) =>
+    Array.from({ length: 100 }, (_, at) => ({
+      hash: String(from + at).padStart(40, "0"),
+      parentHashes: [],
+      author: "T",
+      email: "t@t",
+      date: 1,
+      message: `commit ${from + at}`,
+      refs: []
+    }));
+
+  /** Read the plan again with `focused` in use: it keeps the keyboard and does nothing until then. */
+  function keepsButton(label: string, answer: RepositoryQueryData) {
+    const focused = button(label);
+    focused.focus();
+    const sent = actions().length;
+    refresh();
+    expect(loading()).toBe(false);
+    expect(button(label)).toBe(focused);
+    // A disabled button would lose the keyboard to the page.
+    expect(focused.disabled).toBe(false);
+    expect(focused.getAttribute("aria-disabled")).toBe("true");
+    act(() => focused.click());
+    expect(actions()).toHaveLength(sent);
+
+    respond(answer);
+    expect(document.activeElement).toBe(focused);
+    expect(focused.hasAttribute("aria-disabled")).toBe(false);
+    act(() => focused.click());
+    return actions().slice(sent);
+  }
+
+  it("keeps the merged branches and the focused delete button in place", () => {
+    show(openCleanup);
+    expect(loading()).toBe(true);
+    const answer = {
+      kind: "cleanupPlan",
+      plan: {
+        base: A,
+        branches: [
+          { name: "done", hash: A },
+          { name: "old", hash: B }
+        ]
+      }
+    } as const;
+    respond({ ...answer, plan: { ...answer.plan, branches: [...answer.plan.branches] } });
+    const [box] = container.querySelectorAll<HTMLInputElement>("li input[type=checkbox]");
+    act(() => box!.click());
+    keepsButton("deleteSelectedBranches", {
+      ...answer,
+      plan: { ...answer.plan, branches: [...answer.plan.branches] }
+    });
+    expect(dialog.value).toMatchObject({ kind: "form", action: "deleteSelectedBranches" });
+  });
+
+  it("keeps the repositories of the workspace review in place", () => {
+    show(openWorkspaceSync);
+    expect(loading()).toBe(true);
+    respond({ kind: "workspace", entries: [moduleEntry] });
+    refresh();
+    expect(loading()).toBe(false);
+    expect(container.textContent).toContain("/repo/module");
+  });
+
+  it("keeps a submodule's review in place, and turns its commits' pages with the keyboard", () => {
+    show(() => openSubmodule(moduleEntry));
+    expect(loading()).toBe(true);
+    const answer: RepositoryQueryData = {
+      kind: "submodulePlan",
+      plan: {
+        path: "module",
+        child: "/repo/module",
+        parentHead: "c".repeat(40),
+        recorded: A,
+        committed: A,
+        head: B
+      },
+      comparison: {
+        left: A,
+        right: B,
+        base: A,
+        files: [],
+        leftOnly: { entries: commits(0), more: true },
+        rightOnly: { entries: [], more: false }
+      }
+    };
+    respond(answer);
+    button("nextPage").focus();
+    click("nextPage");
+    expect(last()).toMatchObject({ repo: "/repo/module", query: { kind: "compareCommits" } });
+    expect(loading()).toBe(true);
+    expect(document.activeElement).toBe(button("nextPage"));
+    respond({ kind: "compareCommits", page: { entries: commits(100), more: true } });
+    expect(document.activeElement).toBe(button("nextPage"));
+
+    refresh();
+    expect(loading()).toBe(false);
+    expect(container.textContent).toContain("101–200");
+  });
+
+  it("keeps the focused button that stages a submodule's pointer", () => {
+    show(() => openSubmodule(moduleEntry));
+    const answer: RepositoryQueryData = {
+      kind: "submodulePlan",
+      plan: {
+        path: "module",
+        child: "/repo/module",
+        parentHead: "c".repeat(40),
+        recorded: A,
+        committed: A,
+        head: B
+      },
+      comparison: null
+    };
+    respond(answer);
+    expect(keepsButton("stagePointer", answer)).toMatchObject([
+      { action: { kind: "submodulePointer", operation: "stage" } }
+    ]);
+  });
+
+  it("keeps a bisect and its focused button in place", () => {
+    show(openBisect);
+    expect(loading()).toBe(true);
+    const state = {
+      id: "1",
+      original: "main",
+      head: B,
+      subject: "middle",
+      good: [A],
+      bad: "c".repeat(40),
+      skipped: [],
+      remaining: 3,
+      firstBad: null,
+      ambiguous: false,
+      terms: { good: "good", bad: "bad" }
+    };
+    const answer: RepositoryQueryData = { kind: "bisect", state, head: B };
+    respond(answer);
+    expect(keepsButton("bisectMarkGood", answer)).toMatchObject([
+      { action: { kind: "bisectMark", mark: "good" } }
+    ]);
+  });
+
+  it("starts a bisect only once the commit it leaves is known", () => {
+    show(() => chooseBisectCommit("good", A));
+    const answer: RepositoryQueryData = { kind: "bisect", state: null, head: B };
+    respond(answer);
+    expect(keepsButton("bisectStart", answer)).toMatchObject([{ action: { kind: "bisectStart" } }]);
+  });
+
+  it("keeps the focused button that fast-forwards the chosen branches", () => {
+    show(openFastForward);
+    const answer: RepositoryQueryData = {
+      kind: "fastForwardPlan",
+      plan: {
+        branches: [
+          { name: "topic", upstream: "origin/topic", from: A, to: B, behind: 1, current: false }
+        ],
+        skipped: []
+      }
+    };
+    respond(answer);
+    expect(keepsButton("fastForwardRunOne", answer)).toMatchObject([
+      { action: { kind: "fastForward" } }
+    ]);
   });
 });

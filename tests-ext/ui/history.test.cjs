@@ -433,7 +433,7 @@ async function button(text, scope = '(document.querySelector("[role=dialog]") ||
   await until(
     () =>
       graph.evaluate(
-        `(() => { const root = ${scope}; const button = [...root.querySelectorAll('button')].find(b => (b.textContent.trim() === ${JSON.stringify(text)} || b.getAttribute('aria-label') === ${JSON.stringify(text)}) && !b.disabled); if (!button) return false; button.click(); return true; })()`
+        `(() => { const root = ${scope}; const button = [...root.querySelectorAll('button')].find(b => (b.textContent.trim() === ${JSON.stringify(text)} || b.getAttribute('aria-label') === ${JSON.stringify(text)}) && !b.disabled && b.getAttribute('aria-disabled') !== 'true'); if (!button) return false; button.click(); return true; })()`
       ),
     "button " + text
   );

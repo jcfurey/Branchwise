@@ -4,7 +4,7 @@ import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { HistoryEntry, RepositoryQueryData } from "@/backend/types";
+import type { Comparison, HistoryEntry, RepositoryQueryData } from "@/backend/types";
 import { CommitRow } from "@/webview/components/commit/CommitRow";
 import { CompareView, openBatch, openRestoreFile } from "@/webview/components/history/HistoryTools";
 import { SearchBar } from "@/webview/components/history/SearchBar";
@@ -28,6 +28,7 @@ import {
 } from "@/webview/lib/navigation";
 import {
   handleRepositoryQuery,
+  repositoryRevision,
   requestPanelQuery,
   sendRepositoryAction
 } from "@/webview/lib/repository-actions";
@@ -349,6 +350,119 @@ describe("previews, background actions and progress", () => {
       command: "repositoryAction",
       repo: "/history-test",
       action: { kind: "viewRangeChanges", base: "b".repeat(40), right: "r".repeat(40), files }
+    });
+  });
+
+  describe("a comparison", () => {
+    const LEFT = "1".repeat(40);
+    const RIGHT = "2".repeat(40);
+    const commits = (from: number, count = 100) =>
+      Array.from({ length: count }, (_, at) => ({
+        ...row("d"),
+        hash: String(from + at).padStart(40, "0")
+      }));
+    const comparison = (patch: Partial<Comparison> = {}): Comparison => ({
+      left: LEFT,
+      right: RIGHT,
+      base: LEFT,
+      files: [{ status: "M", before: "a.txt", after: "a.txt" }],
+      leftOnly: { entries: [], more: false },
+      rightOnly: { entries: commits(0), more: true },
+      ...patch
+    });
+    const loading = () => container.querySelector("[role=status]") !== null;
+    const button = (label: string) =>
+      [...container.querySelectorAll("button")].find((item) => item.textContent === label)!;
+    const files = () =>
+      [...container.querySelectorAll("li")].filter((item) => item.querySelector("code + span"));
+    const fileNames = () =>
+      files()
+        .map((item) => item.textContent)
+        .filter((text) => text!.startsWith("M"));
+    const type = (label: string, value: string) => {
+      const field = [...container.querySelectorAll("label")]
+        .find((item) => item.textContent === label)!
+        .querySelector("input")!;
+      act(() => {
+        field.value = value;
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+
+    beforeEach(() => {
+      act(() => render(h(CompareView, { left: "main", right: "topic" }), container));
+    });
+
+    it("shows that it is read the first time and for other revisions, but not over a refresh", () => {
+      expect(loading()).toBe(true);
+      respond({ kind: "compare", comparison: comparison() });
+      expect(loading()).toBe(false);
+
+      const file = files()[0];
+      act(() => {
+        repositoryRevision.value++;
+      });
+      expect(loading()).toBe(false);
+      expect(files()[0]).toBe(file);
+      respond({ kind: "compare", comparison: comparison() });
+
+      type("comparisonLeft", "v1");
+      click("compareSubmit");
+      expect(lastRequest().query).toMatchObject({ kind: "compare", left: "v1" });
+      expect(loading()).toBe(true);
+    });
+
+    it("turns the page of one side's commits without losing the keyboard", () => {
+      respond({ kind: "compare", comparison: comparison() });
+      button("nextPage").focus();
+      click("nextPage");
+      expect(lastRequest().query).toMatchObject({ kind: "compareCommits", offset: 100 });
+      expect(loading()).toBe(true);
+      expect(document.activeElement).toBe(button("nextPage"));
+      respond({ kind: "compareCommits", page: { entries: commits(100), more: true } });
+      expect(document.activeElement).toBe(button("nextPage"));
+
+      // The page stays as it is while it is read again after a refresh.
+      act(() => {
+        repositoryRevision.value++;
+      });
+      expect(loading()).toBe(false);
+      expect(container.textContent).toContain("101–200");
+
+      // The first page came with the comparison, so it is there at once.
+      button("previousPage").focus();
+      click("previousPage");
+      expect(container.textContent).toContain("1–100");
+      expect(document.activeElement).toBe(button("nextPage"));
+    });
+
+    it("lists 200 of many files at first, and opens all of them", () => {
+      const changed = Array.from({ length: 450 }, (_, at) => ({
+        status: "M",
+        before: `src/${at}.ts`,
+        after: `src/${at}.ts`
+      }));
+      respond({ kind: "compare", comparison: comparison({ files: changed }) });
+      expect(fileNames()).toHaveLength(200);
+      expect(container.querySelector("h3")!.textContent).toBe("comparedFiles (450)");
+      click("showMoreRefs");
+      expect(fileNames()).toHaveLength(400);
+      click("openAllChanges");
+      expect(lastRequest().action.files).toHaveLength(450);
+    });
+
+    it("does not draw the files again for each key typed in a revision field", () => {
+      const status = vi.fn(() => "M");
+      const file = { before: "a.txt", after: "a.txt" } as Comparison["files"][number];
+      Object.defineProperty(file, "status", { get: status });
+      respond({ kind: "compare", comparison: comparison({ files: [file] }) });
+      expect(status).toHaveBeenCalled();
+      status.mockClear();
+      type("comparisonLeft", "v");
+      type("comparisonLeft", "v1");
+      type("comparisonRight", "v2");
+      expect(status).not.toHaveBeenCalled();
+      expect(files()).not.toHaveLength(0);
     });
   });
 

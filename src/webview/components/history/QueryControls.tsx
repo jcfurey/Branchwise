@@ -1,4 +1,5 @@
 import type { ComponentChildren } from "preact";
+import { useLayoutEffect, useRef } from "preact/hooks";
 
 import { Button } from "@/webview/components/ui/Button";
 import { INPUT_CLASS } from "@/webview/components/ui/Input";
@@ -56,31 +57,55 @@ export function QueryStatus({ loading, error }: { loading: boolean; error: strin
   );
 }
 
+/**
+ * What part of a paged list is on show, and the way to the pages beside it. A list that is
+ * emptied while another page loads keeps these on screen with `loading`, so that the button
+ * pressed keeps the keyboard; until the page is there, it turns no further one.
+ */
 export function PageControls({
   offset,
   count,
   more,
+  loading = false,
   change
 }: {
   offset: number;
   count: number;
   more: boolean;
+  /** Whether the page at `offset` is still being read, so that `count` and `more` say nothing. */
+  loading?: boolean;
   change: (offset: number) => void;
 }) {
+  const buttons = useRef<HTMLDivElement>(null);
+  // At either end one button is disabled, and would lose the keyboard: the other one gets it.
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (active instanceof HTMLButtonElement && active.disabled) {
+      const group = buttons.current;
+      if (group?.contains(active)) {
+        group.querySelector<HTMLElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+      }
+    }
+  });
   // One page needs no way to another, and an empty one nothing at all: the list says so itself.
-  const only = offset === 0 && !more;
+  const only = offset === 0 && !more && !loading;
   if (only && count === 0) {
     return null;
   }
+  const last = loading ? "…" : offset + count;
   return (
     <div class="flex items-center justify-between gap-3 py-3 text-ui">
-      <span class="text-muted">{count === 0 ? "0" : `${offset + 1}–${offset + count}`}</span>
+      <span class="text-muted">{count === 0 && !loading ? "0" : `${offset + 1}–${last}`}</span>
       {!only && (
-        <div class="flex gap-2">
-          <Button disabled={offset === 0} onClick={() => change(Math.max(0, offset - 100))}>
+        <div ref={buttons} class="flex gap-2">
+          <Button
+            busy={loading}
+            disabled={offset === 0}
+            onClick={() => change(Math.max(0, offset - 100))}
+          >
             {window.l10n.previousPage}
           </Button>
-          <Button disabled={!more} onClick={() => change(offset + 100)}>
+          <Button busy={loading} disabled={!more && !loading} onClick={() => change(offset + 100)}>
             {window.l10n.nextPage}
           </Button>
         </div>

@@ -159,3 +159,61 @@ describe("the reflog view", () => {
     expect(sentQueries("reflog")).toHaveLength(1);
   });
 });
+
+describe("turning the page of the reflog", () => {
+  const button = (label: string) =>
+    [...host.querySelectorAll("button")].find((item) => item.textContent === label);
+  const turn = (label: string) => {
+    button(label)!.focus();
+    act(() => button(label)!.click());
+  };
+  const page = (from: number) =>
+    Array.from({ length: 100 }, (_, at) => entry("e", { selector: `HEAD@{${from + at}}` }));
+
+  it("keeps the keyboard on Next while the page loads and once it is there", () => {
+    answer(page(0), true);
+    turn("nextPage");
+    expect(lastQuery("reflog").query).toMatchObject({ offset: 100 });
+    // The old entries go at once, so the new page starts at its top.
+    expect(rows()).toHaveLength(0);
+    expect(host.querySelector("[role=status]")).not.toBeNull();
+    expect(document.activeElement).toBe(button("nextPage"));
+
+    answer(page(100), true);
+    expect(rows()).toHaveLength(100);
+    expect(document.activeElement).toBe(button("nextPage"));
+  });
+
+  it("hands the keyboard to the other button on the last page and back on the first", () => {
+    answer(page(0), true);
+    turn("nextPage");
+    answer(page(100).slice(0, 5));
+    expect(button("nextPage")!.disabled).toBe(true);
+    expect(document.activeElement).toBe(button("previousPage"));
+
+    turn("previousPage");
+    expect(lastQuery("reflog").query).toMatchObject({ offset: 0 });
+    expect(document.activeElement).toBe(button("nextPage"));
+    answer(page(0), true);
+    expect(document.activeElement).toBe(button("nextPage"));
+  });
+
+  it("offers the way back from a page that could not be read", () => {
+    answer(page(0), true);
+    turn("nextPage");
+    reply(lastQuery("reflog"), { error: "fatal: bad reflog" });
+    expect(host.querySelector("[role=alert]")!.textContent).toBe("fatal: bad reflog");
+    turn("previousPage");
+    expect(lastQuery("reflog").query).toMatchObject({ offset: 0 });
+  });
+
+  it("shows no page buttons before the first page, nor while a changed filter loads", () => {
+    expect(button("nextPage")).toBeUndefined();
+    answer(page(0), true);
+    turn("nextPage");
+    answer(page(100), true);
+    act(() => host.querySelector<HTMLInputElement>("label input[type=checkbox]")!.click());
+    expect(lastQuery("reflog").query).toMatchObject({ offset: 0, lostOnly: true });
+    expect(button("nextPage")).toBeUndefined();
+  });
+});

@@ -6,6 +6,7 @@ import { Select } from "@/webview/components/ui/Select";
 import { emptyFilter, setHistoryFilter } from "@/webview/lib/navigation";
 import { hiddenRemotes, showRemoteBranch } from "@/webview/lib/stores";
 import { branchPatternScope, visibleBranchList } from "@/webview/lib/stores/hidden-branches.store";
+import { usePage } from "@/webview/lib/use-page";
 import { useSettledRepositoryQuery } from "@/webview/lib/use-repository-query";
 import { getWebviewConfig } from "@/webview/lib/webview-config";
 import { getFullDate } from "@/webview/utils/date";
@@ -194,6 +195,7 @@ function Contributors({ statistics }: { statistics: Statistics }) {
   const share = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 });
   const head = "px-3 py-1.5 text-left font-semibold";
   const cell = "px-3 py-1.5";
+  const page = usePage(statistics.contributors);
   return (
     <div class="relative overflow-x-auto">
       <table class="w-full border-collapse">
@@ -211,7 +213,7 @@ function Contributors({ statistics }: { statistics: Statistics }) {
           </tr>
         </thead>
         <tbody>
-          {statistics.contributors.map((person: Contributor) => (
+          {page.shown.map((person: Contributor) => (
             <tr key={person.email + person.name} class="border-b border-line-soft">
               <td class={cell}>
                 <button
@@ -268,6 +270,7 @@ function Contributors({ statistics }: { statistics: Statistics }) {
           ))}
         </tbody>
       </table>
+      {page.more}
     </div>
   );
 }
@@ -331,7 +334,7 @@ export function StatisticsView() {
           onInput={(event) => setLines(event.currentTarget.checked)}
         />
       </div>
-      <QueryStatus loading={query.loading} error={query.error} />
+      <QueryStatus loading={query.loading && statistics === null} error={query.error} />
       {statistics !== null &&
         (statistics.commits === 0 ? (
           <p class="text-muted">{l10n.statsNoCommits}</p>

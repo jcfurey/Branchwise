@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useMemo, useState } from "preact/hooks";
 
 import type {
   BatchPlan,
@@ -38,6 +38,7 @@ import {
 } from "@/webview/lib/repository-actions";
 import { dialog, selectedRepo } from "@/webview/lib/stores";
 import { moveButton, useListMove } from "@/webview/lib/use-list-move";
+import { usePage } from "@/webview/lib/use-page";
 import { useRepositoryQuery } from "@/webview/lib/use-repository-query";
 import { format } from "@/webview/utils/format";
 
@@ -84,22 +85,68 @@ function UniqueCommits({ comparison, side }: { comparison: Comparison; side: "le
       <h3 class="mb-2 font-semibold">
         {side === "left" ? window.l10n.onlyOnLeft : window.l10n.onlyOnRight}
       </h3>
-      <QueryStatus {...query} />
+      <QueryStatus loading={query.loading && !page} error={query.error} />
       {page && (
         <>
           {offset === 0 && page.entries.length === 0 && (
             <p class="px-2 text-muted">{window.l10n.none}</p>
           )}
           <HistoryRows entries={page.entries} />
-          <PageControls
-            offset={offset}
-            count={page.entries.length}
-            more={page.more}
-            change={setOffset}
-          />
         </>
       )}
+      {/* The first page comes with the comparison. Any other is read once it is turned to, and its
+          controls are there before it is. */}
+      {(page || offset > 0) && (
+        <PageControls
+          offset={offset}
+          count={page?.entries.length ?? 0}
+          more={page?.more ?? false}
+          loading={query.loading && !page}
+          change={setOffset}
+        />
+      )}
     </section>
+  );
+}
+
+/** The files that differ. Each opens its changes. */
+function ComparedFiles({ comparison }: { comparison: Comparison }) {
+  const page = usePage(comparison.files);
+  return (
+    <ul class="max-h-72 overflow-auto rounded border border-line-soft">
+      {page.shown.map((file) => (
+        <li key={file.after}>
+          <button
+            class="flex w-full cursor-pointer gap-3 px-3 py-1.5 text-left hover:bg-row-hover focus:outline-1 focus:outline-focus"
+            onClick={() =>
+              sendRepositoryAction({
+                kind: "viewRangeFile",
+                left: file.status === "A" ? null : comparison.base,
+                right: file.status === "D" ? null : comparison.right,
+                before: file.before,
+                after: file.after
+              })
+            }
+          >
+            <code
+              class={
+                file.status === "A"
+                  ? "text-git-added"
+                  : file.status === "D"
+                    ? "text-git-deleted"
+                    : "text-git-modified"
+              }
+            >
+              {file.status}
+            </code>
+            <span class="min-w-0 break-all">
+              {file.before !== file.after ? `${file.before} → ${file.after}` : file.after}
+            </span>
+          </button>
+        </li>
+      ))}
+      {page.more && <li>{page.more}</li>}
+    </ul>
   );
 }
 
@@ -121,6 +168,11 @@ export function CompareView({
   });
   const query = useRepositoryQuery<"compare">(request);
   const comparison = query.data?.comparison;
+  // Kept until the next answer: typing a revision above must not draw a long list again.
+  const files = useMemo(
+    () => comparison && <ComparedFiles comparison={comparison} />,
+    [comparison]
+  );
   return (
     <div class="space-y-4 text-left">
       <form
@@ -145,7 +197,7 @@ export function CompareView({
           </Button>
         </div>
       </form>
-      <QueryStatus {...query} />
+      <QueryStatus loading={query.loading && !comparison} error={query.error} />
       {comparison && (
         <>
           <section>
@@ -173,39 +225,7 @@ export function CompareView({
               {comparison.base.slice(0, 12)} ↔ {comparison.right.slice(0, 12)}
             </p>
             {comparison.files.length === 0 && <p>{window.l10n.identicalFiles}</p>}
-            <ul class="max-h-72 overflow-auto rounded border border-line-soft">
-              {comparison.files.map((file) => (
-                <li key={file.after}>
-                  <button
-                    class="flex w-full cursor-pointer gap-3 px-3 py-1.5 text-left hover:bg-row-hover focus:outline-1 focus:outline-focus"
-                    onClick={() =>
-                      sendRepositoryAction({
-                        kind: "viewRangeFile",
-                        left: file.status === "A" ? null : comparison.base,
-                        right: file.status === "D" ? null : comparison.right,
-                        before: file.before,
-                        after: file.after
-                      })
-                    }
-                  >
-                    <code
-                      class={
-                        file.status === "A"
-                          ? "text-git-added"
-                          : file.status === "D"
-                            ? "text-git-deleted"
-                            : "text-git-modified"
-                      }
-                    >
-                      {file.status}
-                    </code>
-                    <span class="min-w-0 break-all">
-                      {file.before !== file.after ? `${file.before} → ${file.after}` : file.after}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            {files}
           </section>
           <div class="grid gap-3 md:grid-cols-2">
             <UniqueCommits

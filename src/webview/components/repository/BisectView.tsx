@@ -20,7 +20,7 @@ function BisectView({ repo }: { repo: string }) {
   return (
     <div class="space-y-3 text-left">
       <p class="text-muted">{window.l10n.bisectHint}</p>
-      <QueryStatus {...query} />
+      <QueryStatus loading={query.loading && query.data === null} error={query.error} />
       {state ? (
         <>
           <p class="break-all">
@@ -58,7 +58,7 @@ function BisectView({ repo }: { repo: string }) {
               (["good", "bad", "skip"] as const).map((mark) => (
                 <Button
                   key={mark}
-                  disabled={query.loading}
+                  busy={query.loading}
                   onClick={() => sendRepositoryAction({ kind: "bisectMark", state, mark }, repo)}
                 >
                   {
@@ -73,7 +73,7 @@ function BisectView({ repo }: { repo: string }) {
                 </Button>
               ))}
             <Button
-              disabled={query.loading}
+              busy={query.loading}
               onClick={() =>
                 confirmRepositoryAction(
                   window.l10n.bisectResetConfirm.replace("{0}", state.original),
@@ -120,7 +120,8 @@ function BisectView({ repo }: { repo: string }) {
             />
             <Button
               type="submit"
-              disabled={query.loading || !query.data.head || !good.trim() || !bad.trim()}
+              busy={query.loading}
+              disabled={!query.data.head || !good.trim() || !bad.trim()}
             >
               {window.l10n.bisectStart}
             </Button>

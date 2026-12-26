@@ -12,6 +12,7 @@ import {
 } from "@/webview/components/history/StatisticsView";
 import { refresh } from "@/webview/lib/actions";
 import { activeTab, historyFilter, showTab } from "@/webview/lib/navigation";
+import { repositoryRevision } from "@/webview/lib/repository-actions";
 import * as stores from "@/webview/lib/stores";
 
 import {
@@ -193,6 +194,64 @@ describe("the statistics view", () => {
     );
     expect(host.querySelector("thead")!.textContent).toContain("statsLines");
     expect(host.querySelector("tbody tr")!.textContent).toContain("+12 −3");
+  });
+
+  it("shows that it is read the first time and for another choice, but not over a refresh", () => {
+    const loading = () => host.querySelector("[role=status]") !== null;
+    const refresh = () =>
+      act(() => {
+        repositoryRevision.value++;
+      });
+    expect(loading()).toBe(true);
+    answer(statistics());
+    expect(loading()).toBe(false);
+
+    // The figures stay where they are while they are read again, so nothing moves.
+    const row = host.querySelector("tbody tr");
+    refresh();
+    expect(loading()).toBe(false);
+    expect(host.querySelector("tbody tr")).toBe(row);
+    answer(statistics({ commits: 5 }));
+    expect(host.querySelector('[data-statistic="statsCommits"]')!.textContent).toBe("5");
+
+    // An error leaves nothing on show, so the next read is visible again.
+    refresh();
+    reply(lastQuery("statistics"), { error: "fatal: bad object" });
+    expect(host.querySelector("[role=alert]")!.textContent).toBe("fatal: bad object");
+    refresh();
+    expect(loading()).toBe(true);
+    answer(statistics());
+
+    act(() => host.querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
+    expect(loading()).toBe(true);
+  });
+
+  it("lists the first 200 contributors, and the rest a page at a time", () => {
+    const contributors = Array.from({ length: 450 }, (_, index) => ({
+      name: `Person ${index}`,
+      email: `person${index}@x.test`,
+      commits: 450 - index,
+      first: 1_700_000_000,
+      last: 1_700_500_000
+    }));
+    const listed = () => host.querySelectorAll("tbody tr").length;
+    const more = () =>
+      [...host.querySelectorAll("button")].find((button) => button.textContent === "showMoreRefs");
+    answer(statistics({ commits: 1000, contributors }));
+    expect(listed()).toBe(200);
+    expect(host.querySelector('[data-statistic="statsContributors"]')!.textContent).toBe("450");
+
+    act(() => more()!.click());
+    expect(listed()).toBe(400);
+    // A refresh keeps as many on show.
+    act(() => {
+      repositoryRevision.value++;
+    });
+    answer(statistics({ commits: 1001, contributors: [...contributors] }));
+    expect(listed()).toBe(400);
+    act(() => more()!.click());
+    expect(listed()).toBe(450);
+    expect(more()).toBeUndefined();
   });
 
   it("searches a contributor's commits in the graph", () => {

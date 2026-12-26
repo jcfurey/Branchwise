@@ -141,11 +141,19 @@ export function ReflogView() {
   const [text, setText] = useState("");
   const [lostOnly, setLostOnly] = useState(false);
   const [offset, setOffset] = useState(0);
+  // Whether the page was reached with the page buttons, which then stay on screen, and keep the
+  // keyboard, while it loads.
+  const [turned, setTurned] = useState(false);
+
+  function firstPage() {
+    setOffset(0);
+    setTurned(false);
+  }
 
   useEffect(() => {
     const timer = setTimeout(() => {
       setText(draft.trim());
-      setOffset(0);
+      firstPage();
     }, FILTER_DELAY);
     return () => clearTimeout(timer);
   }, [draft]);
@@ -174,7 +182,7 @@ export function ReflogView() {
   function filtered<T>(set: (value: T) => void) {
     return (value: T) => {
       set(value);
-      setOffset(0);
+      firstPage();
     };
   }
 
@@ -248,13 +256,19 @@ export function ReflogView() {
               </table>
             </div>
           )}
-          <PageControls
-            offset={offset}
-            count={data.entries.length}
-            more={data.more}
-            change={setOffset}
-          />
         </>
+      )}
+      {(data !== null || turned) && (
+        <PageControls
+          offset={offset}
+          count={data?.entries.length ?? 0}
+          more={data?.more ?? false}
+          loading={query.loading && data === null}
+          change={(next) => {
+            setOffset(next);
+            setTurned(true);
+          }}
+        />
       )}
     </main>
   );
