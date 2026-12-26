@@ -965,6 +965,38 @@ async function hasChanges(git: SimpleGit, staged: boolean) {
     .some((line) => (staged ? line[0] !== " " : true));
 }
 
+/**
+ * Refuse while a file marked assume-unchanged has edits where the saved changes `saved` differ
+ * from the commit `base` they were made on. Status hides such edits, and Git refuses to write
+ * over them only once the branch has moved back.
+ */
+async function requireNoHiddenChanges(git: SimpleGit, base: string, saved: string) {
+  const assumed = await assumedUnchanged(git);
+  if (assumed.length === 0) {
+    return;
+  }
+  const names = ["--name-only", "--no-renames", "-z"];
+  const restored = new Set((await git.raw(["diff", ...names, base, saved, "--"])).split("\0"));
+  const files = assumed.filter((file) => restored.has(file));
+  if (files.length === 0) {
+    return;
+  }
+  const edited = new Set(
+    (
+      await withIndexCopy(git, files, (env) => runGit(git, ["diff", ...names], undefined, env))
+    ).split("\0")
+  );
+  const inTheWay = files.filter((file) => edited.has(file));
+  if (inTheWay.length > 0) {
+    throw new Error(
+      l10n.t(
+        "Undo would overwrite your changes to files marked assume-unchanged: {0}. Save them elsewhere and discard them first.",
+        inTheWay.join(", ")
+      )
+    );
+  }
+}
+
 /** Refuse when a branch to restore is checked out in another worktree, whose files would not follow. */
 async function requireNotCheckedOutElsewhere(git: SimpleGit, refs: string[]) {
   // A bare repository has no work tree of its own.
@@ -1049,6 +1081,9 @@ async function restoreRefs(git: SimpleGit, record: SafetyRecord, title: string) 
       throw new Error(
         l10n.t("Stash your changes first: Undo brings back the changes the reset discarded.")
       );
+    }
+    if (record.saved !== null && record.mode === "keep") {
+      await requireNoHiddenChanges(git, checkedOut.old, record.saved);
     }
     if (record.mode === "keep") {
       // Both reset --keep and stash apply --index may overwrite ignored files. Check

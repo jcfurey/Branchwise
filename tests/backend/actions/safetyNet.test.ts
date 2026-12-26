@@ -1204,6 +1204,32 @@ describe("what a reset would destroy", () => {
     }
   );
 
+  it("refuses to undo a hard reset over new edits to an assume-unchanged file", async () => {
+    commit("config.json", "as committed");
+    commit("other.json", "as committed");
+    const tip = commit("g", "later");
+    read(["update-index", "--assume-unchanged", "config.json", "other.json"]);
+    write("config.json", "my own settings");
+    write("f", "edited");
+    await act({ command: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" });
+
+    // Git hides these edits, and refuses to write over them only once the branch is back.
+    write("config.json", "typed again");
+    write("other.json", "not in the way");
+    const before = hash("HEAD");
+    await expect(undo()).rejects.toThrow(/marked assume-unchanged.*: config\.json\. /);
+    expect(hash("HEAD")).toBe(before);
+    expect(fs.readFileSync(path.join(repo, "config.json"), "utf8")).toBe("typed again");
+    expect(fs.readFileSync(path.join(repo, "f"), "utf8")).toBe("x");
+
+    read(["checkout", "--", "config.json"]);
+    await undo();
+    expect(hash("HEAD")).toBe(tip);
+    expect(fs.readFileSync(path.join(repo, "config.json"), "utf8")).toBe("my own settings");
+    expect(fs.readFileSync(path.join(repo, "other.json"), "utf8")).toBe("not in the way");
+    expect(fs.readFileSync(path.join(repo, "f"), "utf8")).toBe("edited");
+  });
+
   it("keeps edits to an assume-unchanged file while the index holds conflicts", async () => {
     commit("config.json", "as committed");
     write("f", "stashed edit");
