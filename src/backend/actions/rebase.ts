@@ -52,24 +52,35 @@ const plan = JSON.parse(fs.readFileSync(path.join(directory, "plan.json"), "utf8
 if (mode === "sequence") {
   fs.copyFileSync(path.join(directory, "todo"), argument);
 } else if (mode === "amend") {
+  // One character for each byte: a message may name no encoding for what it holds.
   const git = (args, input) =>
-    require("node:child_process").spawnSync("git", args, { input, encoding: "utf8", windowsHide: true });
-  const message = plan.amend[argument];
-  const [parent, id, ...current] = git(
-    ["-c", "i18n.logOutputEncoding=UTF-8", "log", "-1", "--no-show-signature", "--no-color", "--format=%P%n%H%n%B"]
-  ).stdout.split("\\n");
-  // The run's first commit was skipped or came out empty, so HEAD is not the commit to amend.
-  if (parent !== fs.readFileSync(path.join(directory, "before"), "utf8").trim()) process.exit(0);
-  // Nothing of the run's other commits went into the commit before it either.
-  if (id === plan.foldsInto) process.exit(0);
+    require("node:child_process").spawnSync("git", args, { input, encoding: "latin1", windowsHide: true });
+  const read = (revision) => {
+    const [parents, id, ...lines] = git(
+      ["-c", "i18n.logOutputEncoding=UTF-8", "log", "-1", "--no-show-signature", "--no-color", "--format=%P%n%H%n%B", revision, "--"]
+    ).stdout.split("\\n");
+    return { parents, id, message: trim(lines.join("\\n")) };
+  };
+  const trim = (text) => text.replace(/^[ \\t\\r\\n]+|[ \\t\\r\\n]+$/g, "");
+  const bytes = (text) => trim(Buffer.from(text).toString("latin1"));
+  const [head, start] = ["HEAD", fs.readFileSync(path.join(directory, "before"), "utf8").trim()].map(read);
+  // A Pick keeps its own message, which only Git has to the letter.
+  let message = plan.amend[argument] === null ? read(argument).message : bytes(plan.amend[argument]);
+  if (head.parents !== start.id) {
+    // The run's first commit was skipped or came out empty, so HEAD is not the commit to amend,
+    // unless the others went into the commit before the run instead.
+    if (head.id === start.id || head.parents !== start.parents) process.exit(0);
+    message = [start.message, bytes(plan.others[argument])].filter(Boolean).join("\\n\\n");
+  }
   // Git kept the message itself, byte for byte.
-  if (current.join("\\n").trim() === message.trim()) process.exit(0);
+  if (head.message === message) process.exit(0);
   const result = git(
-    ["-c", "i18n.commitEncoding=UTF-8", "commit", "--amend", "--only", "--allow-empty", ...(plan.hooks ? [] : ["--no-verify"]), "--no-verbose", "--cleanup=whitespace", "--file=-"],
-    message + "\\n"
+    ["-c", "i18n.commitEncoding=UTF-8", "commit", "--amend", "--only", "--allow-empty", "--allow-empty-message", ...(plan.hooks ? [] : ["--no-verify"]), "--no-verbose", "--cleanup=whitespace", "--file=-"],
+    Buffer.from(message + "\\n", "latin1")
   );
   if (result.status !== 0) {
-    const reason = [result.stdout, result.stderr, result.error?.message].filter(Boolean).join("\\n");
+    const said = [result.stdout, result.stderr].map((text) => Buffer.from(text ?? "", "latin1").toString());
+    const reason = [...said, result.error?.message].filter(Boolean).join("\\n");
     fs.writeFileSync(path.join(directory, "refusal"), reason);
     process.stderr.write(reason);
   }
@@ -174,14 +185,14 @@ function foldedRuns(entries: RebaseEntry[]) {
  *   it holds letters that could not be read, as in a commit that names no encoding for its
  *   Latin-1 text, which only Git still has;
  * - a reworded message, or the `original` one of a Pick that Fixups fold into, when Git's way
- *   `loses` some of it.
+ *   `loses` some of it. The Pick's is `null`, for the commit's own.
  */
 function amendedMessages(
   entries: RebaseEntry[],
   original: RebaseEntry[],
   loses: (entry: RebaseEntry) => boolean
 ) {
-  const messages = new Map<string, string>();
+  const messages = new Map<string, string | null>();
   const picked = new Map(original.map((entry) => [entry.hash, entry]));
   for (const run of foldedRuns(entries)) {
     const first = run[0]!;
@@ -193,11 +204,16 @@ function amendedMessages(
     } else if (first.action === "reword" || run.length > 1) {
       const kept = first.action === "reword" ? first : picked.get(first.hash)!;
       if (loses(kept)) {
-        messages.set(first.hash, kept.message);
+        messages.set(first.hash, first.action === "reword" ? first.message : null);
       }
     }
   }
   return messages;
+}
+
+/** What the commits after the first of `run` add to the message of the commit they fold into. */
+function othersMessage([first, ...others]: RebaseEntry[]) {
+  return combinedMessage([{ ...first!, message: "" }, ...others]);
 }
 
 /**
@@ -205,8 +221,9 @@ function amendedMessages(
  * with such a message is folded with Fixup, which keeps the first commit's message without
  * asking, and an exec line after its last commit then amends the result with the message,
  * trimming only whitespace. An exec line before the run notes where it starts, so that the amend
- * leaves the commit before it alone when the run's first commit was skipped or resolved to
- * nothing. A run that starts among the first `untouched` entries has no such line: it would have
+ * can tell when the run's first commit was skipped or resolved to nothing, in Branchwise or in a
+ * terminal. It then leaves the commit before the run alone or, when the rest of the run folded
+ * into that commit as it does in Git, adds their messages to that commit's. A run that starts among the first `untouched` entries has no such line: it would have
  * Git check out the commit before the run, whose files Git otherwise leaves alone. The amend
  * skips the commit hooks, as Git does for a squash. The exec lines hold no user text, and they
  * ask Git for the helper directory, whose path may contain characters a todo line cannot. Git
@@ -215,7 +232,11 @@ function amendedMessages(
  * so the message is set however the rebase is continued. Every other message is left for Git to
  * write.
  */
-function todoList(entries: RebaseEntry[], amended: ReadonlyMap<string, string>, untouched: number) {
+function todoList(
+  entries: RebaseEntry[],
+  amended: ReadonlyMap<string, unknown>,
+  untouched: number
+) {
   const runs = foldedRuns(entries).filter((run) => amended.has(run[0]!.hash));
   const first = new Set(runs.map((run) => run[0]!.hash));
   const folded = new Set(runs.flatMap((run) => run.slice(1).map((entry) => entry.hash)));
@@ -343,17 +364,15 @@ async function protectFromPlan(git: SimpleGit, { entries, base }: RebasePlan, un
 }
 
 /**
- * Leave the commit a rebase stopped at out of the message offered for the run it belongs to, when
- * nothing of it goes into the combined commit: it is skipped, or nothing is left to commit. Git
- * does the same in the messages it combines. Without its first commit, a run folds into the commit
- * before it, whose message then comes first. A message the user wrote stays as it is.
+ * Leave the Squash a rebase stopped at out of the message offered for its group, when nothing of
+ * it goes into the combined commit: it is skipped, or nothing is left to commit. Git does the
+ * same in the messages it combines. A message the user wrote stays as it is.
  *
  * Returns what puts the commit back in when Git then stays at the same stop, as it does while
  * there are changes that are not staged: the commit may still get something.
  */
 async function leaveOutStopped(git: SimpleGit, state: string, skipped: boolean) {
-  const helpers = await helperDirectory(git);
-  const [file, before] = [path.join(helpers, "plan.json"), path.join(helpers, "before")];
+  const file = path.join(await helperDirectory(git), "plan.json");
   const stop = async () => (await readOptional(path.join(state, "stopped-sha")))?.trim();
   const stopped = await stop();
   const saved = stopped ? await readOptional(file) : null;
@@ -361,25 +380,18 @@ async function leaveOutStopped(git: SimpleGit, state: string, skipped: boolean) 
     return undefined;
   }
   const plan = JSON.parse(saved) as RebasePlan & {
-    amend: Record<string, string>;
-    foldsInto?: string;
+    amend: Record<string, string | null>;
+    others: Record<string, string>;
   };
   const entry = plan.entries.find(({ hash }) => hash.startsWith(stopped));
   const run = foldedRuns(plan.entries).find((commits) => commits.includes(entry!));
   const first = run?.[0];
-  if (
-    entry === undefined ||
-    entry.action === "fixup" ||
-    first === undefined ||
-    first.squashMessage !== undefined ||
-    !Object.hasOwn(plan.amend, first.hash) ||
-    !run!.some(({ action }) => action === "squash")
-  ) {
+  if (entry?.action !== "squash" || first === undefined || !Object.hasOwn(plan.amend, first.hash)) {
     return undefined;
   }
   // The commit that HEAD was at when Git stopped. It is another one when the stopped commit was
   // committed by hand. Git notes none when a hook or the signing program refused a Squash.
-  const start = await readOptional(entry === first ? before : path.join(state, "amend"));
+  const start = await readOptional(path.join(state, "amend"));
   const [head, staged] = await Promise.all([
     git.raw(["rev-parse", "HEAD"]),
     git.raw(["diff-index", "--cached", "--name-only", "HEAD", "--"])
@@ -387,29 +399,16 @@ async function leaveOutStopped(git: SimpleGit, state: string, skipped: boolean) 
   if (start === null ? !skipped : head.trim() !== start.trim() || (!skipped && staged !== "")) {
     return undefined;
   }
-  if (entry === first) {
-    const utf8 = ["-c", "i18n.logOutputEncoding=UTF-8"];
-    const format = ["--no-show-signature", "--no-color", "--format=%P%n%B"];
-    const [parents = "", ...message] = (
-      await git.raw([...utf8, "log", "-1", ...format, "HEAD", "--"])
-    ).split("\n");
-    first.message = message.join("\n").trim();
-    if (first.message.includes("\uFFFD")) {
-      return undefined;
-    }
-    plan.foldsInto = head.trim();
-    await writeFile(before, parents, { mode: 0o600 });
-  } else {
-    entry.action = "drop";
+  entry.action = "drop";
+  const kept = run!.filter(({ action }) => action !== "drop");
+  if (first.squashMessage === undefined) {
+    plan.amend[first.hash] = combinedMessage(kept);
   }
-  plan.amend[first.hash] = combinedMessage(run!.filter(({ action }) => action !== "drop"));
+  plan.others = { ...plan.others, [first.hash]: othersMessage(kept) };
   await writeFile(file, JSON.stringify(plan), { mode: 0o600 });
   return async () => {
     if ((await stop()) === stopped) {
       await writeFile(file, saved, { mode: 0o600 });
-      if (entry === first) {
-        await writeFile(before, start!, { mode: 0o600 });
-      }
     }
   };
 }
@@ -683,7 +682,10 @@ export async function interactiveRebase(
       ...plan,
       entries: plan.entries.map((entry) => ({ ...entry, message: tidy(entry.message) })),
       hooks: messageOnly,
-      amend: Object.fromEntries(amended)
+      amend: Object.fromEntries(amended),
+      others: Object.fromEntries(
+        foldedRuns(plan.entries).map((run) => [run[0]!.hash, othersMessage(run)])
+      )
     }),
     { mode: 0o600 }
   );

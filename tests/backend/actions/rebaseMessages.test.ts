@@ -612,7 +612,7 @@ describe.each([
     expect(read(["merge-base", base, "HEAD"])).toBe(base);
   });
 
-  it("leaves the message of the commit its Squash folds into instead alone", async () => {
+  it("leaves the message the user wrote out of the commit its Squash folds into", async () => {
     const base = head();
     commit("k", "k", "keep me");
     commit("f", "one");
@@ -628,7 +628,7 @@ describe.each([
     ).rejects.toThrow();
     await leave();
     expect(await loadOperation(git())).toBeNull();
-    expect(subjects(`${base}..`)).toBe("keep me");
+    expect(messages(`${base}..`)).toEqual(["keep me\n\nthree"]);
     expect(read(["show", "HEAD:h"])).toBe("three");
   });
 
@@ -748,6 +748,61 @@ describe.each([
     ).rejects.toThrow();
     await leave();
     expect(subjects(`${base}..`)).toBe("#13 g and h");
+  });
+});
+
+describe("the group of a commit that was skipped in a terminal", () => {
+  /** Stops at `two`, which `three` and `four` are squashed into. Only `four` conflicts then. */
+  async function stopped(text = "already pushed") {
+    commit("g", "pushed", text);
+    const base = head();
+    commit("f", "one");
+    commit("f", "two");
+    commit("h", "three");
+    commit("f", "four");
+    await expect(
+      interactive(base, ([one, two, three, four]) => [
+        { ...one!, action: "drop" },
+        two!,
+        { ...three!, action: "squash" },
+        { ...four!, action: "squash" }
+      ])
+    ).rejects.toThrow();
+    expect(() => read(["rebase", "--skip"])).toThrow();
+  }
+
+  it.each([
+    ["resolved", "continue", "\n\nfour"],
+    ["skipped", "skip", ""]
+  ] as const)("keeps its other messages when the next stop is %s", async (_, how, last) => {
+    await stopped("already pushed\n\n#12 body");
+    await recover(how, how === "skip" ? undefined : { contents: "resolved" });
+    expect(await loadOperation(git())).toBeNull();
+    expect(message()).toBe(`already pushed\n\n#12 body\n\nthree${last}`);
+    expect(message("HEAD^")).toBe("init");
+  });
+
+  it("keeps letters that name no encoding in the message they are added to", async () => {
+    const [header] = read(["cat-file", "commit", "HEAD"]).split("\n\n");
+    const latin = Buffer.concat([
+      Buffer.from(`${header}\n\n`),
+      Buffer.from("Gr\u00f6\u00dfe", "latin1")
+    ]);
+    const store = ["hash-object", "-t", "commit", "-w", "--stdin"];
+    const id = execFileSync("git", store, { cwd: repo(), input: latin }).toString().trim();
+    read(["reset", "-q", "--hard", id]);
+    commit("f", "one");
+    commit("f", "two");
+    commit("h", "three", "Maß");
+    await expect(
+      interactive(id, ([one, two, three]) => [
+        { ...one!, action: "drop" },
+        two!,
+        { ...three!, action: "squash" }
+      ])
+    ).rejects.toThrow();
+    await recover("skip");
+    expect(message()).toBe("Größe\n\nMaß");
   });
 });
 
