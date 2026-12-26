@@ -79,7 +79,6 @@ export async function loadBranchFocus(
     // The page also has rows that are no commit, such as the uncommitted changes.
     const rows = [...new Set(hashes)].filter((hash) => OBJECT_ID.test(hash));
     ancestors = rows.length > 0 ? await rowsInside(git, tip, rows) : [];
-    // Reading what was asked for on standard input does not stop when the request is cancelled.
     gitProcessOf(git)?.abort?.throwIfAborted();
     line = ancestors.length > 0 ? await firstParentLine(git, tip, ancestors) : [];
   }

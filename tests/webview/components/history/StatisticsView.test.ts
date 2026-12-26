@@ -198,7 +198,7 @@ describe("the statistics view", () => {
 
   it("shows that it is read the first time and for another choice, but not over a refresh", () => {
     const loading = () => host.querySelector("[role=status]") !== null;
-    const refresh = () =>
+    const readAgain = () =>
       act(() => {
         repositoryRevision.value++;
       });
@@ -208,17 +208,17 @@ describe("the statistics view", () => {
 
     // The figures stay where they are while they are read again, so nothing moves.
     const row = host.querySelector("tbody tr");
-    refresh();
+    readAgain();
     expect(loading()).toBe(false);
     expect(host.querySelector("tbody tr")).toBe(row);
     answer(statistics({ commits: 5 }));
     expect(host.querySelector('[data-statistic="statsCommits"]')!.textContent).toBe("5");
 
     // An error leaves nothing on show, so the next read is visible again.
-    refresh();
+    readAgain();
     reply(lastQuery("statistics"), { error: "fatal: bad object" });
     expect(host.querySelector("[role=alert]")!.textContent).toBe("fatal: bad object");
-    refresh();
+    readAgain();
     expect(loading()).toBe(true);
     answer(statistics());
 
