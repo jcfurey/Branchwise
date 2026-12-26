@@ -90,6 +90,10 @@ async function showRevision(git: SimpleGit, revision: Revision): Promise<Answer>
   }
 }
 
+/** Whether `answer` starts as `git show` prints a commit. */
+const showsCommit = (answer: Answer) =>
+  Buffer.isBuffer(answer) && /^commit [0-9a-f]{40}/.test(answer.toString("latin1", 0, 47));
+
 /**
  * The contents of every one of `wanted`, in their order, or null for one that does not exist or
  * cannot be read. Files come from one Git process, whatever their number, and exactly as stored:
@@ -121,13 +125,21 @@ export async function readRevisions(
   await Promise.all(
     unanswered.map(async (revision) => answers.set(revision, await showRevision(git, revision)))
   );
-  // Before Git 2.51 a submodule reads as missing, like a file that is not there.
-  const missing = Map.groupBy(
-    wanted.filter((revision) => revision.path !== null && answers.get(revision) === "missing"),
+  // Before Git 2.51 a submodule reads as missing, like a file that is not there. Read by itself,
+  // one whose commit this repository holds too reads as that commit, as a file of that text does.
+  const shown = new Set(unanswered);
+  const unclear = Map.groupBy(
+    wanted.filter((revision) => {
+      const answer = answers.get(revision);
+      return (
+        revision.path !== null &&
+        (answer === "missing" || (shown.has(revision) && showsCommit(answer)))
+      );
+    }),
     ({ id }) => id
   );
   await Promise.all(
-    [...missing].map(async ([id, revisions]) => {
+    [...unclear].map(async ([id, revisions]) => {
       const paths = revisions.map(({ path }) => path!);
       const commits = await submodulesAt(git, cwd, id, paths).catch(() => null);
       for (const revision of revisions) {

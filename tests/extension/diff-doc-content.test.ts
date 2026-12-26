@@ -390,6 +390,34 @@ describe("many documents at once", () => {
     }
   );
 
+  test("name a submodule's commit wherever this repository has it as well", async () => {
+    const own = makeRepo();
+    temporary.push(own);
+    const pages = run(own, ["rev-parse", "HEAD"]);
+    // A file that looks like a commit as Git shows one is still a file.
+    const log = `commit ${pages}\nAuthor: someone\n`;
+    const cut = Array.from({ length: 5000 }, (_, index) => index).join();
+    const commit = commitEntries(own, "submodule", { pages: { gitlink: pages }, log, cut });
+    const wanted: Expected[] = [
+      [encodeDiffDocUri(own, "pages", commit), `Subproject commit ${pages}\n`],
+      [encodeDiffDocUri(own, "log", commit), log]
+    ];
+    expect(await answers(wanted)).toEqual(wanted.map(([, text]) => text));
+
+    // One object that cannot be read has each of the others read by itself.
+    const blob = run(own, ["rev-parse", `${commit}:cut`]);
+    const object = path.join(own, ".git", "objects", blob.slice(0, 2), blob.slice(2));
+    fs.chmodSync(object, 0o644);
+    fs.truncateSync(object, 2000);
+    const all: Expected[] = [...wanted, [encodeDiffDocUri(own, "cut", commit), ""]];
+    expect(await answers(all)).toEqual(all.map(([, text]) => text));
+
+    // So does a partial clone.
+    run(own, ["config", "remote.origin.promisor", "true"]);
+    run(own, ["config", "remote.origin.partialclonefilter", "blob:none"]);
+    expect(await answers(wanted)).toEqual(wanted.map(([, text]) => text));
+  });
+
   test.skipIf(process.platform === "win32")(
     "do not wait in a partial clone for one whose download hangs, which is tried once",
     async () => {
