@@ -4,6 +4,8 @@ import path from "node:path";
 import * as l10n from "@vscode/l10n";
 import type { SimpleGit } from "simple-git";
 
+import { readGitWithInput } from "@/backend/utils/runGit";
+
 /** How many paths one `git ls-files` is asked about, which keeps its command line short. */
 const CHUNK = 100;
 
@@ -15,6 +17,14 @@ function chunks<T>(values: T[], size: number) {
   }
   return runs;
 }
+
+/** What stands where Git would write a file, as paths from the repository's root. */
+type Standing = {
+  path: string;
+  folder: boolean;
+  /** The folder of the submodule or nested clone that `path` is in, or is itself. */
+  repository: string | null;
+};
 
 /**
  * Visit each parent before its children. An untracked symlink can point at a directory
@@ -30,8 +40,17 @@ function checkPath(root: string) {
       throw error;
     });
   const parents = new Map<string, ReturnType<typeof lookup>>();
-  return async (file: string) => {
+  const repositories = new Map<string, Promise<boolean>>();
+  /** `.git` is a folder in a clone and a file in a submodule. */
+  const holdsRepository = (folder: string) => {
+    const request =
+      repositories.get(folder) ?? lookup(folder + "/.git").then((found) => found !== null);
+    repositories.set(folder, request);
+    return request;
+  };
+  const standsAt = async (file: string): Promise<Standing | null> => {
     let candidate = "";
+    let repository: string | null = null;
     for (const part of file.split("/")) {
       candidate = candidate ? candidate + "/" + part : part;
       const request = parents.get(candidate) ?? lookup(candidate);
@@ -44,12 +63,18 @@ function checkPath(root: string) {
       if (found === null) {
         return null;
       }
-      if (candidate === file || !found.isDirectory()) {
-        return candidate;
+      const folder = found.isDirectory();
+      // eslint-disable-next-line no-await-in-loop
+      if (repository === null && folder && (await holdsRepository(candidate))) {
+        repository = candidate;
+      }
+      if (candidate === file || !folder) {
+        return { path: candidate, folder, repository };
       }
     }
     return null;
   };
+  return { standsAt, holdsRepository };
 }
 
 /**
@@ -155,38 +180,68 @@ export async function untrackedInTheWay(
       }
     }
   }
+  return untrackedAt(git, written, limit);
+}
+
+/**
+ * The untracked files, ignored ones included, that stand where Git would write the files
+ * `written`: at most `limit` of them. A submodule or nested clone in the way is named by its
+ * folder with a slash at the end. Git does not look inside another repository, so nothing it
+ * lists here would tell of the files there.
+ */
+async function untrackedAt(git: SimpleGit, written: string[], limit: number) {
   if (written.length === 0) {
     return [];
   }
   const root = (await git.raw(["rev-parse", "--show-toplevel"])).replace(/\n$/, "");
-  const standsAt = checkPath(root);
-  const standing = new Set<string>();
+  const { standsAt, holdsRepository } = checkPath(root);
+  const standing = new Map<string, Standing>();
+  const repositories = new Set<string>();
   for (const run of chunks(written, CHUNK)) {
     // eslint-disable-next-line no-await-in-loop
     for (const found of await Promise.all(run.map(standsAt))) {
-      if (found !== null) {
-        standing.add(found);
+      if (found?.repository) {
+        repositories.add(found.repository + "/");
+      } else if (found) {
+        standing.set(found.path, found);
       }
     }
   }
   // A case-only rename of a tracked file is safe. Ask Git about the names on disk,
   // including all the untracked contents of a directory that would become a file.
   const spelling = onDisk(root);
-  const inTheWay: string[] = [];
-  for (const run of chunks([...standing], CHUNK)) {
+  const inTheWay = [...repositories];
+  for (const run of chunks([...standing.values()], CHUNK)) {
     if (inTheWay.length >= limit) {
       break;
     }
     // eslint-disable-next-line no-await-in-loop
-    const names = await Promise.all(run.map(spelling));
+    const names = await Promise.all(run.map((found) => spelling(found.path)));
     const literal: string[] = [];
+    const folders: string[] = [];
     names.forEach((name, at) => {
       if (name === null) {
-        inTheWay.push(run[at]!);
+        inTheWay.push(run[at]!.path);
       } else {
         literal.push(":(literal)" + name);
+        if (run[at]!.folder) {
+          folders.push(":(literal)" + name);
+        }
       }
     });
+    if (folders.length > 0) {
+      // A folder that becomes a file goes with everything in it, submodules included, which
+      // count as tracked.
+      // eslint-disable-next-line no-await-in-loop
+      const tracked = await git.raw(["ls-files", "--stage", "-z", "--", ...folders]);
+      for (const entry of tracked.split("\0")) {
+        const submodule = entry.slice(entry.indexOf("\t") + 1);
+        // eslint-disable-next-line no-await-in-loop
+        if (entry.startsWith("160000 ") && (await holdsRepository(submodule))) {
+          inTheWay.push(submodule + "/");
+        }
+      }
+    }
     if (literal.length > 0) {
       // eslint-disable-next-line no-await-in-loop
       const listed = await git.raw(["ls-files", "--others", "-z", "--", ...literal]);
@@ -194,6 +249,37 @@ export async function untrackedInTheWay(
     }
   }
   return inTheWay.slice(0, limit);
+}
+
+/**
+ * Refuse while another repository is among `files`, the obstructions found. Committing or
+ * stashing there would not move its folder out of the way.
+ */
+export function refuseRepositories(files: string[]) {
+  const repositories = files.filter((file) => file.endsWith("/"));
+  if (repositories.length > 0) {
+    throw new Error(
+      l10n.t(
+        "A submodule or another repository is in a folder where Git would write files: {0}. Move or delete that folder first.",
+        repositories.join(", ")
+      )
+    );
+  }
+}
+
+/** How many files in the way a refusal names. */
+const NAMED_FILES = 5;
+
+function refuse(files: string[]) {
+  if (files.length > 0) {
+    refuseRepositories(files);
+    throw new Error(
+      l10n.t(
+        "These files could be overwritten. Stash untracked files and move ignored files first. {0}",
+        files.join(", ")
+      )
+    );
+  }
 }
 
 /** Refuse before moving a ref if a target tree could cover local files. */
@@ -205,14 +291,65 @@ export async function protectUntrackedFiles(
   for (const target of new Set(targets)) {
     // Check one tree at a time, stopping at the first obstruction.
     // eslint-disable-next-line no-await-in-loop
-    const files = await untrackedInTheWay(git, target, 5, operation);
-    if (files.length > 0) {
-      throw new Error(
-        l10n.t(
-          "These files could be overwritten. Commit or stash untracked files and move ignored files first. {0}",
-          files.join(", ")
-        )
-      );
+    refuse(await untrackedInTheWay(git, target, NAMED_FILES, operation));
+  }
+}
+
+/** A commit's full ID, with the ID of the commit to compare it with where that is not its parent. */
+type Change = [commit: string, base?: string];
+
+/**
+ * Refuse before Git works through `changes` one after the other, when a file that one of them
+ * writes would replace a local one. Git has no option to spare ignored files while it applies
+ * commits, and one that a commit adds and a later one removes is gone at the end.
+ *
+ * - `apply` writes what each commit adds or changes, as a cherry-pick, a rebase and a stash do.
+ *   A file our side stopped tracking counts too: Git writes its new version as a conflict.
+ * - `revert` writes what each commit removed or changed.
+ * - `visit` checks out any of the commits, so that every file they touch may be written,
+ *   compared with each parent of a merge.
+ *
+ * One process reads all the commits, and a second one the index, so that only the few files
+ * that are not tracked now are looked up on disk.
+ */
+export async function protectFromChanges(
+  git: SimpleGit,
+  changes: Change[],
+  how: "apply" | "revert" | "visit" = "apply"
+) {
+  if (changes.length === 0) {
+    return;
+  }
+  const output = await readGitWithInput(
+    git,
+    [
+      "diff-tree",
+      "--stdin",
+      "-r",
+      "--root",
+      "--no-commit-id",
+      "--raw",
+      "--no-renames",
+      "-z",
+      ...(how === "visit" ? ["-m"] : ["--diff-filter=AMT"]),
+      ...(how === "revert" ? ["-R"] : [])
+    ],
+    changes.map((change) => change.join(" ")).join("\n") + "\n"
+  );
+  const fields = output.split("\0");
+  const written = new Set<string>();
+  const replaced = new Set<string>();
+  for (let index = 0; index + 1 < fields.length; index += 2) {
+    const modes = fields[index]!.slice(1).split(" ", 2);
+    // A submodule is a folder Git leaves alone, whatever it holds, unless a file replaces it.
+    if ((how === "visit" ? modes : modes.slice(1)).some((mode) => !/^(?:00|16)0000$/.test(mode))) {
+      (modes.includes("160000") ? replaced : written).add(fields[index + 1]!);
     }
   }
+  if (written.size > 0) {
+    for (const file of (await git.raw(["ls-files", "-z"])).split("\0")) {
+      written.delete(file);
+    }
+  }
+  refuse(await untrackedAt(git, [...replaced, ...written], NAMED_FILES));
 }

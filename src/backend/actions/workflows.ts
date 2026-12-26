@@ -16,6 +16,7 @@ import {
 } from "@/backend/queries/workflows";
 import type { WorkflowAction } from "@/backend/types";
 import { readGitCode, runGit } from "@/backend/utils/runGit";
+import { protectFromChanges, protectUntrackedFiles } from "@/backend/utils/untracked";
 import { requireCurrentBranch, resolveCommit } from "@/backend/utils/validation";
 
 /** The first `completed` branches of a reviewed batch were written before Git stopped. */
@@ -257,6 +258,17 @@ export async function runWorkflowAction(
       if (good === bad) {
         throw new Error(l10n.t("Choose different good and bad commits."));
       }
+      // The bisect may check out any commit of the range, and files that all of them have.
+      await protectUntrackedFiles(git, [bad]);
+      const range = await git.raw(["rev-list", bad, `^${good}`, "--"]);
+      await protectFromChanges(
+        git,
+        range
+          .split("\n")
+          .filter(Boolean)
+          .map((commit) => [commit]),
+        "visit"
+      );
       await runGit(git, ["bisect", "start", bad, good, "--"], binary, {
         ...gitEnvironment(),
         LC_ALL: "C"

@@ -15,6 +15,7 @@ import {
 import type { RebaseEntry, RebasePlan } from "@/backend/types";
 import { runGit } from "@/backend/utils/runGit";
 import { combinedMessage, squashGroups } from "@/backend/utils/squashGroups";
+import { protectFromChanges, protectUntrackedFiles } from "@/backend/utils/untracked";
 import { requireCurrentBranch, resolveCommit } from "@/backend/utils/validation";
 
 /**
@@ -205,6 +206,44 @@ export async function withRecoveryEditor(git: SimpleGit, args: string[], binary:
   }
 }
 
+/**
+ * Refuse a rebase of HEAD onto `target` that would write over local files, in the target's tree
+ * or in a commit it replays. Git leaves a linear branch that already contains the target alone.
+ */
+async function protectFromRebase(git: SimpleGit, target: string) {
+  const replayed = (await git.raw(["rev-list", "--parents", `${target}..HEAD`, "--"]))
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => line.split(" "));
+  if (replayed.at(-1)?.[1] === target && replayed.every((commit) => commit.length === 2)) {
+    return;
+  }
+  await protectUntrackedFiles(git, [target]);
+  await protectFromChanges(
+    git,
+    replayed.map(([commit]) => [commit!])
+  );
+}
+
+/** Refuse `plan`, made from `original`, if replaying its commits would write over local files. */
+async function protectFromPlan(git: SimpleGit, plan: RebasePlan, original: RebasePlan) {
+  // Git keeps the leading picks that stay as they are and starts at the last of them.
+  const first = plan.entries.findIndex(
+    (entry, index) => entry.action !== "pick" || entry.hash !== original.entries[index]!.hash
+  );
+  if (first < 0) {
+    return;
+  }
+  await protectUntrackedFiles(git, [plan.entries[first - 1]?.hash ?? original.base]);
+  await protectFromChanges(
+    git,
+    plan.entries
+      .slice(first)
+      .filter((entry) => entry.action !== "drop")
+      .map((entry) => [entry.hash])
+  );
+}
+
 export async function rebaseBranch(
   git: SimpleGit,
   branch: string,
@@ -215,6 +254,7 @@ export async function rebaseBranch(
   await requireIdle(git);
   await requireCurrentBranch(git, branch, expectedHead);
   const target = await resolveCommit(git, onto);
+  await protectFromRebase(git, target);
   await withRecoveryEditor(
     git,
     [...ONLY_THIS_BRANCH, "rebase", "--rebase-merges", "--no-autostash", target],
@@ -280,6 +320,7 @@ export async function interactiveRebase(
   if (!(await git.status()).isClean()) {
     throw new Error(l10n.t("Commit or stash your changes before rebasing."));
   }
+  await protectFromPlan(git, plan, original);
   const directory = await helperDirectory(git);
   await mkdir(directory, { recursive: true });
   const amended = amendedMessages(plan.entries, verbatim ? null : await commentPrefixes(git));

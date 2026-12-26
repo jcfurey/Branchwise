@@ -26,6 +26,7 @@ import { keptOnlyByHead } from "@/backend/utils/keptCommits";
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
 import { runGit } from "@/backend/utils/runGit";
 import { abbrevCommit } from "@/backend/utils/string";
+import { protectFromChanges } from "@/backend/utils/untracked";
 import { requireBranchName, resolveCommit } from "@/backend/utils/validation";
 
 export type RepositoryEffect =
@@ -162,6 +163,8 @@ export async function runRepositoryAction(
       }
       if (action.operation !== "drop") {
         await requireIdle(git);
+        // Git itself refuses over the untracked files a stash holds, but not over its tracked ones.
+        await protectFromChanges(git, [[stash.hash, await resolveCommit(git, `${stash.hash}^1`)]]);
         await runGit(
           git,
           ["stash", "apply", ...(action.reinstateIndex ? ["--index"] : []), stash.hash],

@@ -463,7 +463,7 @@ describe("Undo's safeguards", () => {
     await act({ command: "resetToCommit", commitHash: base, resetMode: "hard" });
     write("a", "new work in a file the undo would bring back");
     const before = snapshot();
-    await expect(undo()).rejects.toThrow(/Commit or stash/);
+    await expect(undo()).rejects.toThrow(/Stash untracked files/);
     expect(snapshot()).toEqual(before);
   });
 

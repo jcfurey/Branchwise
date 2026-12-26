@@ -1,14 +1,18 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
 import { checkoutBranch } from "@/backend/actions/branch";
-import { checkoutCommit } from "@/backend/actions/commit";
+import { checkoutCommit, cherrypickCommit, revertCommit } from "@/backend/actions/commit";
 import { mergeBranch } from "@/backend/actions/merge";
 import { runRepositoryAction } from "@/backend/actions/repository";
 import { createGit } from "@/backend/gitClient";
+import { loadAmendPlan, loadRewordPlan } from "@/backend/queries/editCommit";
+import { loadBatchPlan } from "@/backend/queries/history";
+import { loadOperationKind, loadRebasePlan, loadStashes } from "@/backend/queries/repository";
 import { loadBulkSyncPlan, loadFastForwardPlan } from "@/backend/queries/workflows";
+import type { RepositoryAction } from "@/backend/types";
 
 import { freshRepo, git, gitOutput } from "@tests/backend/helpers";
 
@@ -92,5 +96,247 @@ describe("ignored files in the path of an incoming tracked file", () => {
     await expect.soft(change()).rejects.toThrow(/local.txt/);
     expect.soft(head()).toBe(start);
     expect(readFileSync(path.join(repo(), "local.txt"), "utf8")).toBe("private local changes");
+  });
+});
+
+describe("ignored files that a merge finds inside another repository", () => {
+  const clone = freshRepo((dir) => {
+    git(["checkout", "-qb", "topic"], dir);
+    mkdirSync(path.join(dir, "lib"));
+    writeFileSync(path.join(dir, "lib", "f"), "incoming");
+    writeFileSync(path.join(dir, "lib", "new"), "incoming");
+    git(["add", "lib"], dir);
+    git(["commit", "-qm", "incoming folder"], dir);
+    git(["checkout", "-q", "main"], dir);
+    writeFileSync(path.join(dir, ".git", "info", "exclude"), "lib\n");
+    mkdirSync(path.join(dir, "lib"));
+    git(["init", "-q"], path.join(dir, "lib"));
+  });
+  const merge = () =>
+    mergeBranch(createGit(clone(), "git"), { branchName: "topic", createNewCommit: true }, "git");
+
+  it("refuses to merge over a file of an ignored clone, and names its folder", async () => {
+    writeFileSync(path.join(clone(), "lib", "f"), "nested work");
+    const start = gitOutput(["rev-parse", "HEAD"], clone());
+    await expect(merge()).rejects.toThrow(/repository.*: lib\/\. Move/);
+    expect(gitOutput(["rev-parse", "HEAD"], clone())).toBe(start);
+    expect(readFileSync(path.join(clone(), "lib", "f"), "utf8")).toBe("nested work");
+  });
+
+  it("merges beside the files of an ignored clone", async () => {
+    writeFileSync(path.join(clone(), "lib", "own"), "nested work");
+    await merge();
+    expect(readFileSync(path.join(clone(), "lib", "own"), "utf8")).toBe("nested work");
+    expect(readFileSync(path.join(clone(), "lib", "f"), "utf8")).toBe("incoming");
+  });
+});
+
+/** Local settings that were committed once, and which a later commit stopped tracking. */
+describe("an ignored file that commits an action replays or visits still track", () => {
+  const at = (revision: string) => gitOutput(["rev-parse", revision], project());
+  const write = (file: string, text: string) => writeFileSync(path.join(project(), file), text);
+  const commit = (file: string, text = file, message = file, dir = project()) => {
+    writeFileSync(path.join(dir, file), text);
+    git(["add", "--force", "--", file], dir);
+    git(["commit", "-qm", message], dir);
+  };
+  const untrack = (dir = project()) => {
+    git(["rm", "-q", "--cached", ".env"], dir);
+    git(["commit", "-qm", "stop tracking .env"], dir);
+  };
+  // main: init, zero, .env, one, stop tracking .env, two, three
+  const project = freshRepo((dir) => {
+    writeFileSync(path.join(dir, ".git", "info", "exclude"), ".env\nbuild\n");
+    commit("zero", "zero", "zero", dir);
+    commit(".env", "SECRET=1", "commit .env by mistake", dir);
+    commit("one", "one", "one", dir);
+    untrack(dir);
+    commit("two", "two", "two", dir);
+    commit("three", "three", "three", dir);
+    writeFileSync(path.join(dir, ".env"), "my local secrets");
+    mkdirSync(path.join(dir, "build"));
+    writeFileSync(path.join(dir, "build", "output"), "built");
+  });
+  const client = () => createGit(project(), "git");
+  const run = (action: RepositoryAction) => runRepositoryAction(client(), action, "git");
+  const batch = async (operation: "cherry-pick" | "revert", ...revisions: string[]) =>
+    run({
+      kind: "batch",
+      operation,
+      plan: await loadBatchPlan(client(), revisions.map(at)),
+      mainline: 1
+    });
+  const cherryPick = (revision: string, parentIndex = 0) =>
+    cherrypickCommit(client(), { commitHash: at(revision), parentIndex });
+  const revert = (revision: string) =>
+    revertCommit(client(), { commitHash: at(revision), parentIndex: 0 });
+  const reword = async (revision: string) =>
+    run({
+      kind: "reword",
+      plan: await loadRewordPlan(client(), at(revision)),
+      message: "a better message"
+    });
+  /** An interactive rebase that gives the `index`th commit after `base` another action. */
+  const replay = async (base: string, index: number, action: "squash" | "reword" | "drop") => {
+    const plan = await loadRebasePlan(client(), base);
+    plan.entries[index]!.action = action;
+    plan.entries[index]!.message += ", in other words";
+    return run({ kind: "interactiveRebase", plan });
+  };
+  const rebase = (onto: string) =>
+    run({ kind: "rebase", branch: "main", onto, expectedHead: at("main") });
+  const bisect = (good: string, bad: string) =>
+    run({ kind: "bisectStart", good: at(good), bad: at(bad), expectedHead: at("HEAD") });
+  const pop = async () => {
+    const [newest] = await loadStashes(client());
+    return run({ kind: "stash", operation: "pop", stash: newest!, reinstateIndex: false });
+  };
+  /** Make commits on a new branch `side` from `start`, and go back to main and its local file. */
+  const onSide = (start: string, make: () => void) => {
+    git(["checkout", "-q", "-b", "side", start], project());
+    make();
+    git(["checkout", "-q", "main"], project());
+    write(".env", "my local secrets");
+  };
+  const mergeSide = () => {
+    git(["merge", "-q", "--no-ff", "--no-edit", "side"], project());
+    write(".env", "my local secrets");
+  };
+  const nothing = () => {};
+  const state = async () => ({
+    main: at("main"),
+    head: gitOutput(["rev-parse", "--symbolic-full-name", "HEAD"], project()),
+    status: gitOutput(["status", "--porcelain"], project()),
+    stashes: gitOutput(["stash", "list"], project()),
+    operation: await loadOperationKind(client()),
+    env: readFileSync(path.join(project(), ".env"), "utf8"),
+    build: readFileSync(path.join(project(), "build", "output"), "utf8")
+  });
+
+  it.each<[name: string, setup: () => void, act: () => Promise<unknown>]>([
+    ["a new message for an older commit", nothing, () => reword("HEAD~3")],
+    [
+      "an amend of an older commit",
+      () => {
+        write("one", "one, amended");
+        git(["add", "one"], project());
+      },
+      async () => run({ kind: "amendCommit", plan: await loadAmendPlan(client(), at("HEAD~3")) })
+    ],
+    ["a squash of older commits", nothing, () => replay("HEAD~6", 2, "squash")],
+    ["a rebase that drops the commit in between", nothing, () => replay("HEAD~6", 3, "drop")],
+    [
+      "a rebase onto a branch with the file",
+      () => onSide("main~6", () => commit(".env", "SECRET=2")),
+      () => rebase("side")
+    ],
+    [
+      "a rebase of commits that add the file and remove it again",
+      () => onSide("main~6", () => commit("side")),
+      () => rebase("side")
+    ],
+    [
+      "a rebase in place that makes a merge again",
+      () => {
+        onSide("main~1", () => commit("side"));
+        mergeSide();
+      },
+      () => rebase("HEAD~5")
+    ],
+    ["a cherry-pick of a commit that adds the file", nothing, () => cherryPick("HEAD~4")],
+    [
+      "a cherry-pick of a commit that changes the file",
+      () => onSide("main~3", () => commit(".env", "SECRET=2")),
+      () => cherryPick("side")
+    ],
+    [
+      "a cherry-pick of a merge that brings the file",
+      () =>
+        onSide("main~6", () => {
+          commit(".env", "SECRET=2");
+          git(["checkout", "-q", "-b", "merged", "main~6"], project());
+          git(["merge", "-q", "--no-ff", "--no-edit", "side"], project());
+        }),
+      () => cherryPick("merged", 1)
+    ],
+    [
+      "a cherry-pick of several commits",
+      () =>
+        onSide("main~6", () => {
+          commit("side");
+          commit(".env", "SECRET=2");
+          untrack();
+        }),
+      () => batch("cherry-pick", "side~2", "side~1", "side")
+    ],
+    ["a revert of the commit that stopped tracking it", nothing, () => revert("HEAD~2")],
+    ["a revert of several commits", nothing, () => batch("revert", "HEAD", "HEAD~2")],
+    [
+      "a stash that holds the file",
+      () => {
+        git(["add", "--force", ".env"], project());
+        git(["stash", "push", "-q"], project());
+        write(".env", "my local secrets");
+      },
+      pop
+    ],
+    ["a bisect across the commits that track the file", nothing, () => bisect("HEAD~6", "HEAD")],
+    [
+      "a bisect among commits that all track the file",
+      () => onSide("main~3", () => commit("later")),
+      () => bisect("HEAD~4", "side")
+    ],
+    [
+      "a bisect across a branch from before the file was ignored",
+      () => {
+        onSide("main~3", () => commit("later"));
+        mergeSide();
+      },
+      () => bisect("HEAD^1", "HEAD")
+    ]
+  ])("is kept by %s", async (_, setup, act) => {
+    setup();
+    const before = await state();
+    await expect.soft(act()).rejects.toThrow(/could be overwritten.* \.env$/);
+    expect(await state()).toEqual(before);
+  });
+
+  it.each<[name: string, setup: () => void, act: () => Promise<unknown>]>([
+    ["a new message for a later commit", nothing, () => reword("HEAD~1")],
+    ["a rebase that changes later commits only", nothing, () => replay("HEAD~6", 4, "reword")],
+    ["a rebase that drops the last commit", nothing, () => replay("HEAD~6", 5, "drop")],
+    [
+      "a rebase onto a branch without the file",
+      () => onSide("main~1", () => commit("side")),
+      () => rebase("side")
+    ],
+    [
+      "a cherry-pick of another commit",
+      () => onSide("main", () => commit("side")),
+      () => cherryPick("side")
+    ],
+    ["a revert of another commit", nothing, () => revert("HEAD~1")],
+    [
+      "a stash of another file",
+      () => {
+        write("one", "one, edited");
+        git(["stash", "push", "-q"], project());
+      },
+      pop
+    ],
+    ["a bisect of later commits", nothing, () => bisect("HEAD~2", "HEAD")]
+  ])("does not stop %s", async (_, setup, act) => {
+    setup();
+    const before = await state();
+    await act();
+    const after = await state();
+    expect(after).toMatchObject({ env: before.env, build: before.build });
+    expect(after).not.toEqual(before);
+  });
+
+  it("does not stop a rebase onto a commit the branch already contains", async () => {
+    const before = await state();
+    await rebase("HEAD~5");
+    expect(await state()).toEqual(before);
   });
 });

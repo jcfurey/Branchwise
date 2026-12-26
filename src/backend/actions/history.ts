@@ -26,6 +26,7 @@ import { checkedWorktreePath, fileSnapshot, repoFile } from "@/backend/utils/his
 import { keptOnlyByHead } from "@/backend/utils/keptCommits";
 import { readBlob, runGit, writeBlob } from "@/backend/utils/runGit";
 import { abbrevCommit } from "@/backend/utils/string";
+import { protectFromChanges } from "@/backend/utils/untracked";
 import { requireBranchName, requireCurrentBranch, resolveCommit } from "@/backend/utils/validation";
 
 /**
@@ -302,6 +303,13 @@ export async function runHistoryAction(
       ) {
         throw new Error(l10n.t("Choose a valid mainline parent for the selected merge commits."));
       }
+      await protectFromChanges(
+        git,
+        current.entries.map(({ hash, parentHashes }) =>
+          parentHashes.length > 1 ? [hash, parentHashes[action.mainline - 1]!] : [hash]
+        ),
+        action.operation === "revert" ? "revert" : "apply"
+      );
       await withRecoveryEditor(
         git,
         [
