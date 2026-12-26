@@ -226,6 +226,47 @@ describe("pushing across the workspace", () => {
     );
   });
 
+  it("leaves out a branch whose upstream is a shared branch with another name", async () => {
+    const dir = clone("started");
+    git(["push", "-q", "origin", "main:topic", "main:develop", "main:other"], dir);
+    git(["fetch", "-q", "origin"], dir);
+    // As `git checkout -b feature origin/main` does unless told otherwise.
+    git(["checkout", "-q", "-b", "feature", "--track", "origin/main"], dir);
+    commit(dir, "f", "unreviewed feature");
+    git(["checkout", "-q", "-b", "topic", "--track", "origin/topic"], dir);
+    git(["checkout", "-q", "-b", "topic-2", "--track", "origin/topic"], dir);
+    commit(dir, "f", "unreviewed topic");
+    git(["checkout", "-q", "-b", "fix", "--track", "origin/develop"], dir);
+    commit(dir, "f", "unreviewed fix");
+    git(["checkout", "-q", "-b", "renamed", "--track", "origin/other"], dir);
+    const pushed = commit(dir, "f", "to a branch only this one follows");
+    git(["remote", "set-head", "origin", "develop"], dir);
+
+    const bulk = await plan(dir, "push");
+    expect(bulk.syncs.map((sync) => [sync.branch, sync.remoteBranch])).toStrictEqual([
+      ["renamed", "other"]
+    ]);
+    expect(bulk.skipped).toStrictEqual([
+      { branch: "feature", reason: "sharedUpstream" },
+      { branch: "fix", reason: "sharedUpstream" },
+      { branch: "topic-2", reason: "sharedUpstream" }
+    ]);
+    const shared = ["for-each-ref", "refs/heads/main", "refs/heads/topic", "refs/heads/develop"];
+    const before = gitOutput(shared, origin);
+    await apply(dir, bulk);
+    expect(gitOutput(shared, origin)).toBe(before);
+    expect(gitOutput(["rev-parse", "other"], origin)).toBe(pushed);
+  });
+
+  it("still pushes a branch to the remote's branch of the same name when others follow it", async () => {
+    const dir = clone("both");
+    git(["branch", "-q", "--track", "feature", "origin/main"], dir);
+    commit(dir, "f", "work on main");
+    const bulk = await plan(dir, "push");
+    expect(bulk.syncs.map((sync) => sync.branch)).toStrictEqual(["main"]);
+    expect(bulk.skipped).toStrictEqual([]);
+  });
+
   it("skips a repository whose branches have no upstream, and changes nothing there", async () => {
     const lone = makeRepo();
     try {
@@ -269,11 +310,13 @@ describe("pushing across the workspace", () => {
 it("reads many outgoing branches without loading either side's history or starting Git per branch", async () => {
   const dir = clone("many");
   const remoteHead = gitOutput(["rev-parse", "HEAD"], dir);
+  const names = Array.from({ length: 12 }, (_, index) => `wip/${index}`);
+  git(["push", "-q", "origin", ...names.map((name) => `main:refs/heads/${name}`)], dir);
   const local = commit(dir, "f", "one outgoing commit");
   // The local tips coincide, as after several branches were created from the same commit.
-  for (let i = 0; i < 12; i++) {
-    git(["branch", `wip/${i}`, "HEAD"], dir);
-    git(["branch", "--set-upstream-to=origin/main", `wip/${i}`], dir);
+  for (const name of names) {
+    git(["branch", name, "HEAD"], dir);
+    git(["branch", `--set-upstream-to=origin/${name}`, name], dir);
   }
   const client = createGit(dir, "git");
   const raw = vi.spyOn(client, "raw");
@@ -287,7 +330,7 @@ it("reads many outgoing branches without loading either side's history or starti
   for (const sync of result.plan.syncs) {
     expect(sync).toMatchObject({
       remote: "origin",
-      remoteBranch: "main",
+      remoteBranch: sync.branch,
       local,
       remoteHead,
       ahead: 1,

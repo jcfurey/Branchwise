@@ -53,6 +53,8 @@ function reasonText(reason: BulkSkipReason, operation: "pull" | "push") {
       return window.l10n.bulkSkipUpstreamGone;
     case "diverged":
       return window.l10n.bulkSkipDiverged;
+    case "sharedUpstream":
+      return window.l10n.bulkSkipSharedUpstream;
     case "upToDate":
       return operation === "pull"
         ? window.l10n.bulkSkipUpToDate

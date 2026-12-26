@@ -195,10 +195,10 @@ export function hasTrackedChanges(status: StatusResult) {
 
 /**
  * What a pull or push across the workspace would do here, and what it leaves alone and why.
- * Nothing is forced and nothing merges: a pull only fast-forwards the checked-out branch, on a
- * clean work tree, to the upstream already fetched; a push only sends the branches whose
- * remote upstream they are strictly ahead of. A merge, rebase, pick or bisect stopped partway
- * skips the whole repository.
+ * Nothing is forced and nothing merges: a pull only fast-forwards the checked-out branch, without
+ * uncommitted changes to tracked files, to the upstream already fetched; a push only sends the
+ * branches whose remote upstream they are strictly ahead of, and none to a shared branch with
+ * another name. A merge, rebase, pick or bisect stopped partway skips the whole repository.
  */
 export async function loadBulkSyncPlan(
   git: SimpleGit,
@@ -213,7 +213,7 @@ export async function loadBulkSyncPlan(
     loadOperationKind(git),
     git.raw([
       "for-each-ref",
-      `--format=${SYNC_REF}%00%(upstream:track)%00%(HEAD)`,
+      `--format=${SYNC_REF}%00%(upstream:track)%00%(HEAD)%00%(symref)`,
       "refs/heads/",
       "refs/remotes/"
     ])
@@ -224,13 +224,18 @@ export async function loadBulkSyncPlan(
     return plan;
   };
   const tips = new Map<string, string>();
+  /** The remotes' default branches, by their remote-tracking refs. */
+  const defaults = new Set<string>();
   const branches: ReturnType<typeof syncBranch>[] = [];
   for (const line of refs.split("\n")) {
     if (line.startsWith("refs/heads/")) {
       branches.push(syncBranch(line));
     } else if (line.startsWith("refs/remotes/")) {
-      const [ref, tip] = line.split("\0", 2);
-      tips.set(ref!, tip!);
+      const fields = line.split("\0");
+      tips.set(fields[0]!, fields[1]!);
+      if (fields[0]!.endsWith("/HEAD") && fields[7]) {
+        defaults.add(fields[7]);
+      }
     }
   }
   const here = branches.find((branch) => branch.current);
@@ -279,6 +284,17 @@ export async function loadBulkSyncPlan(
   if (current !== "" && here !== undefined && !here.upstream) {
     skip(current, "noUpstream");
   }
+  const followers = Map.groupBy(branches, (branch) => branch.upstream);
+  /**
+   * Whether the branch follows a remote branch that is not its own, as one does that was started
+   * with `git checkout -b feature origin/main`. A plain `git push` refuses to send it there. A
+   * branch that is merely published under another name has that remote branch to itself.
+   */
+  const followsShared = ({ name, remoteBranch, upstream }: (typeof branches)[number]) =>
+    name !== remoteBranch &&
+    (defaults.has(upstream) ||
+      ["main", "master"].includes(remoteBranch) ||
+      followers.get(upstream)!.length > 1);
   for (const branch of branches) {
     if (!branch.upstream) {
       continue;
@@ -288,6 +304,8 @@ export async function loadBulkSyncPlan(
       skip(branch.name, "upstreamGone");
     } else if (branch.ahead && branch.behind) {
       skip(branch.name, "diverged");
+    } else if (branch.ahead && followsShared(branch)) {
+      skip(branch.name, "sharedUpstream");
     } else if (branch.ahead) {
       include(branch, remoteHead);
     }

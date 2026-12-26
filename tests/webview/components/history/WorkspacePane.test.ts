@@ -49,6 +49,7 @@ const ENGLISH: Partial<Record<keyof LocalizedStrings, string>> = {
   bulkSkipNoUpstream: "no upstream",
   bulkSkipUpToDate: "up to date",
   bulkSkipNothingToPush: "nothing to push",
+  bulkSkipSharedUpstream: "shared branch of another name",
   bulkSkipUninitialized: "not initialized",
   bulkSkipNoRemote: "no remote",
   fastForwardRun: "Fast-forward {0} Branches",
