@@ -319,6 +319,9 @@ describe("which files count", () => {
         "config",
         "config.worktree",
         "shallow",
+        // A merge driver named there decides which branches conflict, and grafts change parents.
+        "info/attributes",
+        "info/grafts",
         "MERGE_HEAD",
         "CHERRY_PICK_HEAD",
         "REVERT_HEAD",
@@ -385,6 +388,7 @@ describe("which files count", () => {
         "modules/x/refs/heads/main.lock",
         "hooks/pre-commit",
         "info/exclude",
+        "info/attributes.lock",
         "description",
         "head"
       ]
@@ -413,11 +417,12 @@ describe("which files count", () => {
         "modules/x/HEAD",
         "modules/x/refs/heads/main"
       ],
-      // Git keeps `shallow`, `config` and `packed-refs` in the common directory only.
+      // Git keeps `shallow`, `config`, `packed-refs` and `info` in the common directory only.
       [
         "config",
         "packed-refs",
         "shallow",
+        "info/attributes",
         "logs/HEAD",
         "ORIG_HEAD",
         "refs/bisect/bad.lock",
@@ -435,6 +440,8 @@ describe("which files count", () => {
         "packed-refs",
         "config",
         "shallow",
+        "info/attributes",
+        "info/grafts",
         "reftable/tables.list",
         "HEAD",
         "worktrees",

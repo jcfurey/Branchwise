@@ -47,10 +47,13 @@ const workTreeRule: Rule = (relative) => !below(relative, ".git");
 const WORKTREE_STATE =
   /^(?:HEAD|index|config\.worktree|MERGE_HEAD|CHERRY_PICK_HEAD|REVERT_HEAD|BISECT_[A-Z_]+)$|^(?:rebase-merge|rebase-apply|sequencer)(?:\/|$)/;
 /**
- * What all worktrees share: branches and tags, remote and upstream settings, shallow history.
- * Where refs are kept as reftables, `reftable/tables.list` is replaced each time one changes.
+ * What all worktrees share: branches and tags, remote and upstream settings, shallow history,
+ * grafts, and the attributes a repository keeps to itself, whose merge drivers decide what
+ * conflicts. Where refs are kept as reftables, `reftable/tables.list` is replaced each time one
+ * changes.
  */
-const SHARED_STATE = /^(?:config|packed-refs|shallow|reftable\/tables\.list)$|^refs(?:\/|$)/;
+const SHARED_STATE =
+  /^(?:config|packed-refs|shallow|info\/(?:attributes|grafts)|reftable\/tables\.list)$|^refs(?:\/|$)/;
 /** Refs a linked worktree keeps in its own directory, such as `refs/bisect/…`. */
 const WORKTREE_REFS = /^refs(?:\/|$)|^reftable\/tables\.list$/;
 /**
