@@ -9,7 +9,7 @@ import { shortFingerprint, SignatureLine } from "@/webview/components/commit/Sig
 import { handleRepositoryQuery } from "@/webview/lib/repository-actions";
 import { selectedRepo } from "@/webview/lib/stores";
 
-import { speak } from "@tests/webview/components/commit/commit-view-fixtures";
+import { speak, tableOf } from "@tests/webview/components/commit/commit-view-fixtures";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -345,9 +345,9 @@ describe("the signed mark on a row", () => {
       render(
         h(CommitRow, {
           commit: row,
+          table: tableOf([row]),
           isHead: false,
           headBranch: null,
-          messages: new Map(),
           colour: undefined,
           expanded: false,
           onSelect: undefined

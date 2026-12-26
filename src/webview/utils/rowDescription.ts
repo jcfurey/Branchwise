@@ -90,7 +90,8 @@ export function commitRowLabel({
   push,
   conflicts,
   applied = false,
-  nearest
+  nearest,
+  age = getRelativeDate(commit.date)
 }: {
   commit: HistoryEntry;
   message: string;
@@ -103,6 +104,8 @@ export function commitRowLabel({
   applied?: boolean;
   /** The nearest branch the row names after its message, if it names one. */
   nearest?: string | undefined;
+  /** How long ago the commit was made, when the caller has worked it out already. */
+  age?: string;
 }): string {
   if (commit.hash === UNCOMMITTED_CHANGES) {
     return message;
@@ -123,7 +126,7 @@ export function commitRowLabel({
   return describeCommitRow({
     subject: message,
     author: commit.author,
-    age: getRelativeDate(commit.date),
+    age,
     parents: parentCount(commit.parentHashes),
     isHead,
     push,

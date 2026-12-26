@@ -25,7 +25,8 @@ import type { ContextMenuEntry } from "@/webview/types";
 import {
   attachHost,
   reconfigure,
-  speak
+  speak,
+  tableOf
 } from "@tests/webview/components/commit/commit-view-fixtures";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
@@ -111,9 +112,9 @@ function draw(row: GitCommitNode) {
     render(
       h(CommitRow, {
         commit: row,
+        table: tableOf([row]),
         isHead: false,
         headBranch: "main",
-        messages: new Map(),
         colour: undefined,
         expanded: false,
         onSelect: undefined

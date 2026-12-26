@@ -4,6 +4,7 @@ import type { GitCommitNode } from "@/backend/types";
 import type { ResponseMessage } from "@/types";
 import { UNCOMMITTED_CHANGES } from "@/webview/constants";
 import { closeCommitDetails } from "@/webview/lib/actions";
+import { turnClock } from "@/webview/lib/clock";
 import { acceptGraphResponse } from "@/webview/lib/graph-requests";
 import { historyActive } from "@/webview/lib/navigation";
 import {
@@ -54,6 +55,8 @@ export function handleLoadCommits(msg: CommitsAnswer): void {
     commitHead.value = msg.head;
     moreCommitsAvailable.value = msg.moreCommitsAvailable;
     uncommittedChanges.value = msg.uncommittedChanges;
+    // The rows that stayed the same are not drawn again, but the ages they show have grown.
+    turnClock();
     // Details stay open only while their row is still in the graph. Search results are other
     // rows, which the view itself checks against what it shows.
     if (

@@ -27,8 +27,11 @@ type CommitGraphProps = {
   dimming: Dimming;
   /** Rows whose dot keeps its full colour whatever their relation. */
   revealed: ReadonlySet<number>;
-  /** Hash of the row under the pointer. Only this component reads it. */
-  hovered: ReadonlySignal<string | null>;
+  /**
+   * Hash of the row under the pointer, which only this component reads, or `null` while no dot is
+   * dimmed: then the pointer changes nothing here, and need not have every dot looked at again.
+   */
+  hovered: ReadonlySignal<string | null> | null;
   commitRows: ReadonlyMap<string, number>;
   /** The height of the table's rows, which the dots and lines are spaced by. */
   rowHeight: number;
@@ -86,7 +89,7 @@ export function CommitGraph({
     [layout, angular, expansion, relationForLine, rowHeight]
   );
 
-  const hoveredHash = hovered.value;
+  const hoveredHash = hovered === null ? null : hovered.value;
   const hoveredRow = hoveredHash === null ? undefined : commitRows.get(hoveredHash);
   const paint = (colour: number, relation: BranchRelation) =>
     focusColour(branchColour(colour), relation, keepMergedBright, dimming);

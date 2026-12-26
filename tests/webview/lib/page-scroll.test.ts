@@ -6,6 +6,7 @@ import {
   onPageScroll,
   pageScrollTop,
   pageViewport,
+  SCROLLER_ID,
   scrollPageTo
 } from "@/webview/lib/page-scroll";
 
@@ -18,7 +19,8 @@ afterEach(() => {
 /** The docked layout's scroller, holding a list that scrolls on its own, like a file tree. */
 function docked() {
   document.body.innerHTML =
-    '<div data-graph-scroller><table></table><div data-files style="overflow: auto"></div></div>';
+    `<div id="${SCROLLER_ID}" data-graph-scroller>` +
+    '<table></table><div data-files style="overflow: auto"></div></div>';
   const scroller = graphScroller()!;
   let top = 0;
   Object.defineProperty(scroller, "scrollTop", {
@@ -46,6 +48,13 @@ describe("while the window scrolls", () => {
     expect(pageViewport()).toEqual({ top: 48, bottom: window.innerHeight });
     document.documentElement.style.removeProperty("--main-header-height");
     expect(pageViewport()).toEqual({ top: 0, bottom: window.innerHeight });
+  });
+
+  it("does not search the page for the scroller it lacks, however many rows are loaded", () => {
+    const search = vi.spyOn(document, "querySelector");
+    pageScrollTop();
+    pageViewport();
+    expect(search).not.toHaveBeenCalled();
   });
 
   it("follows the document's scrolling", () => {

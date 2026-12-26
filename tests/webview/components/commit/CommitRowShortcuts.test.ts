@@ -27,7 +27,8 @@ import {
   attachHost,
   entry,
   reconfigure,
-  speak
+  speak,
+  tableOf
 } from "@tests/webview/components/commit/commit-view-fixtures";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
@@ -79,10 +80,9 @@ function draw(
             null,
             h(CommitRow, {
               commit,
-              rows,
+              table: tableOf(rows, messages),
               isHead: false,
               headBranch: "main",
-              messages,
               colour: undefined,
               expanded: false,
               onSelect: () => {

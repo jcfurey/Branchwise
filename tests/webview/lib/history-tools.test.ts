@@ -33,6 +33,7 @@ import {
 } from "@/webview/lib/repository-actions";
 import { contextMenu, dialog, selectedRepo } from "@/webview/lib/stores";
 
+import { tableOf } from "@tests/webview/components/commit/commit-view-fixtures";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -171,11 +172,10 @@ describe("history navigation and query lifetime", () => {
             rows.map((entry, index) =>
               h(CommitRow, {
                 commit: entry,
-                rows,
+                table: tableOf(rows),
                 tabStop: index === 0,
                 isHead: false,
                 headBranch: null,
-                messages: new Map(),
                 colour: undefined,
                 expanded: false,
                 onSelect: select

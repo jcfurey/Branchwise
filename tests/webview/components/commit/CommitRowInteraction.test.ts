@@ -12,6 +12,7 @@ import {
   historyFilter,
   selectedCommits
 } from "@/webview/lib/navigation";
+import { SCROLLER_ID } from "@/webview/lib/page-scroll";
 import {
   contextMenu,
   expandedCommit,
@@ -25,7 +26,8 @@ import {
   attachHost,
   entry,
   plainText,
-  speak
+  speak,
+  tableOf
 } from "@tests/webview/components/commit/commit-view-fixtures";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
@@ -48,6 +50,7 @@ let revealed: Array<string>;
 
 /** The four rows in a table, as the commit table lays them out. */
 function drawTable({ expanded = "" } = {}) {
+  const table = tableOf(ROWS);
   act(() =>
     render(
       h(
@@ -60,14 +63,13 @@ function drawTable({ expanded = "" } = {}) {
             h(CommitRow, {
               key: commit.hash,
               commit,
-              rows: ROWS,
+              table,
               tabStop: index === 0,
               isHead: commit.hash === "a",
               headBranch: "main",
-              messages: new Map(),
               colour: undefined,
               expanded: commit.hash === expanded,
-              onSelect: () => chosen.push(commit.hash),
+              onSelect: (hash: string) => chosen.push(hash),
               onRevealLane: (hash: string) => revealed.push(hash)
             })
           )
@@ -99,9 +101,9 @@ function drawOne({ commit = ROWS[2]!, onSelect, ...rest }: Single = {}) {
     render(
       h(CommitRow, {
         commit,
+        table: tableOf([commit]),
         isHead: false,
         headBranch: null,
-        messages: new Map(),
         colour: "#123456",
         expanded: false,
         onSelect,
@@ -342,8 +344,9 @@ describe("keyboard", () => {
     const many = Array.from({ length: 40 }, (_, index) =>
       entry(`r${index}`, index === 39 ? [] : [`r${index + 1}`])
     );
+    const table = tableOf(many);
     const scroller = document.createElement("div");
-    scroller.dataset["graphScroller"] = "";
+    scroller.id = SCROLLER_ID;
     scroller.getBoundingClientRect = () =>
       ({ top: 100, bottom: 100 + rowHeight() * 10 }) as DOMRect;
     host.append(scroller);
@@ -359,11 +362,10 @@ describe("keyboard", () => {
               h(CommitRow, {
                 key: commit.hash,
                 commit,
-                rows: many,
+                table,
                 tabStop: index === 0,
                 isHead: index === 0,
                 headBranch: "main",
-                messages: new Map(),
                 colour: undefined,
                 expanded: false,
                 onSelect: undefined

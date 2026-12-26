@@ -6,6 +6,7 @@ import { useEffect } from "preact/hooks";
 import { App } from "./App";
 import { Button } from "./components/ui/Button";
 import { selectRepo } from "./lib/actions";
+import { startClock } from "./lib/clock";
 import { initDispatcher } from "./lib/dispatcher";
 import { loadRepoList, repoListError } from "./lib/load-repos";
 import { savedRepo } from "./lib/navigation";
@@ -84,6 +85,7 @@ async function start(root: HTMLElement) {
     window.l10n = l10n;
     initializeWebviewConfig(config);
     initializeStores(config.initialLoadCommits);
+    startClock();
     render(<Page />, root);
     await loadRepoList();
     // The extension holds back a pending repository or pane until the page says it listens.

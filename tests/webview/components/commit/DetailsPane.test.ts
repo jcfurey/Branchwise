@@ -8,6 +8,7 @@ import type { CommitDetailsPosition } from "@/types";
 import { App } from "@/webview/App";
 import { PANE_DEFAULT, PANE_MAX, PANE_MIN, paneSizes } from "@/webview/lib/details-pane";
 import { activeTab, pendingReveal, restoreScroll, showTab } from "@/webview/lib/navigation";
+import { graphScroller } from "@/webview/lib/page-scroll";
 import * as stores from "@/webview/lib/stores";
 
 import { reconfigure } from "@tests/webview/components/commit/commit-view-fixtures";
@@ -160,6 +161,7 @@ describe("where the details open", () => {
     expect(dock.className).toContain("flex-col");
     expect(dock.previousElementSibling?.tagName).toBe("HEADER");
     expect(row("b").closest("[data-graph-scroller]")).toBe(scroller());
+    expect(graphScroller()).toBe(scroller());
     expect(splitter().getAttribute("aria-orientation")).toBe("horizontal");
     expect(pane()!.style.height).toBe("40vh");
     // The rows below the open one keep their places: nothing opens between them.

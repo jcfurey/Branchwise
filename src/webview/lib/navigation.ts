@@ -69,6 +69,10 @@ export const historyActive = computed(() =>
   Object.values(historyFilter.value).some((value) => typeof value === "string" && value !== "")
 );
 export const selectedCommits = signal<HistoryEntry[]>([]);
+/** The same by hash, so that each of thousands of rows can tell at once whether it is selected. */
+export const selectedHashes = computed<ReadonlySet<string>>(
+  () => new Set(selectedCommits.value.map((commit) => commit.hash))
+);
 export const workspaceVisible = signal(saved.workspace);
 export const refsVisible = signal(saved.refs ?? true);
 export const collapsedSections = signal<ReadonlySet<string>>(new Set(saved.collapsed ?? []));

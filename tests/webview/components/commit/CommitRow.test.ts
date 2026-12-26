@@ -9,6 +9,7 @@ import { conflictsByBranch } from "@/webview/lib/conflict-forecast";
 import { repositoryState } from "@/webview/lib/repository-actions";
 import { contextMenu, headBranch as checkedOutBranch } from "@/webview/lib/stores";
 
+import { tableOf } from "@tests/webview/components/commit/commit-view-fixtures";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
 const HASH = "9f8e7d6c5b4a";
@@ -63,10 +64,10 @@ function draw(commit: GitCommitNode, headBranch: string | null = null, push?: Pu
   render(
     h(CommitRow, {
       commit,
+      table: tableOf([commit]),
       isHead: headBranch !== null,
       headBranch,
       push,
-      messages: new Map(),
       colour: undefined,
       expanded: false,
       onSelect: undefined
@@ -187,10 +188,10 @@ describe("the conflict forecast", () => {
     render(
       h(CommitRow, {
         commit,
+        table: tableOf([commit]),
         isHead: false,
         headBranch: null,
         conflicts,
-        messages: new Map(),
         colour: undefined,
         expanded: false,
         onSelect: undefined

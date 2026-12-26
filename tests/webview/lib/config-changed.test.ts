@@ -7,6 +7,7 @@ import type { GitCommitNode } from "@/backend/types";
 import type { WebviewConfig } from "@/types";
 import { handleCommitDetails } from "@/webview/lib/handler/commit-details";
 
+import { tableOf } from "@tests/webview/components/commit/commit-view-fixtures";
 import { vscodeApi } from "@tests/webview/setup";
 import { latestGraphRequest, setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -73,9 +74,9 @@ it("redraws an open graph with changed settings and loads it again", async () =>
   render(
     h(CommitRow, {
       commit,
+      table: tableOf([commit]),
       isHead: false,
       headBranch: null,
-      messages: new Map(),
       colour: undefined,
       expanded: false,
       onSelect: undefined

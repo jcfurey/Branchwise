@@ -7,9 +7,16 @@
 
 const SCROLLER = "[data-graph-scroller]";
 
+/**
+ * The id of the same element. It is looked for on every scroll frame and arrow key, and while the
+ * window scrolls it is not there: by its attribute that would search every row, by its id it
+ * searches none.
+ */
+export const SCROLLER_ID = "graph-scroller";
+
 /** The element the graph scrolls in while the details are docked, or `null` while the window scrolls. */
 export function graphScroller(): HTMLElement | null {
-  return document.querySelector<HTMLElement>(SCROLLER);
+  return document.getElementById(SCROLLER_ID);
 }
 
 export function pageScrollTop(): number {

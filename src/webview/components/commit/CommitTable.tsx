@@ -7,7 +7,7 @@ import { columnMenu, COLUMNS_MENU } from "@/webview/components/commit/column-cho
 import { CommitDetails } from "@/webview/components/commit/CommitDetails";
 import { CommitGraph } from "@/webview/components/commit/CommitGraph";
 import { CommitHoverCard } from "@/webview/components/commit/CommitHoverCard";
-import { CommitRow, type PushState } from "@/webview/components/commit/CommitRow";
+import { CommitRow, type PushState, type TableRows } from "@/webview/components/commit/CommitRow";
 import { DayPill } from "@/webview/components/commit/DayPill";
 import { OverviewStrip } from "@/webview/components/commit/OverviewStrip";
 import { useColumnFit } from "@/webview/components/commit/useColumnFit";
@@ -40,7 +40,7 @@ import {
   pendingReveal,
   revealDetails,
   selectCommitRows,
-  selectedCommits
+  selectedHashes
 } from "@/webview/lib/navigation";
 import { collectMarkers } from "@/webview/lib/overview-markers";
 import {
@@ -82,6 +82,9 @@ type CommitTableProps = {
 
 /** Stands for "no nearest branches", so rows are not told of a change each time. */
 const NO_NEAREST: ReadonlyMap<string, string> = new Map();
+
+/** Stands for the rows shown in full colour while the graph dims none, so it is never redrawn. */
+const NO_ROWS: ReadonlySet<number> = new Set();
 
 /** Whether a row with this relation to the previewed ref holds one of its commits. */
 const inPreview = (relation: BranchRelation | undefined) =>
@@ -190,7 +193,8 @@ function GraphWithMenu({ revealed, ...graph }: ComponentProps<typeof CommitGraph
   }).value;
   const menuRow = menuHash === null ? undefined : graph.commitRows.get(menuHash);
   const shown = useMemo(
-    () => (menuRow === undefined ? revealed : new Set(revealed).add(menuRow)),
+    () =>
+      menuRow === undefined || revealed === NO_ROWS ? revealed : new Set(revealed).add(menuRow),
     [revealed, menuRow]
   );
   return <CommitGraph {...graph} revealed={shown} />;
@@ -269,6 +273,8 @@ export function CommitTable({
     [commits, membership]
   );
   const relations = previewRelations ?? focusRelations;
+  // Without a focus or a preview every dot has its full colour already.
+  const dims = previewRelations !== null || focus !== null;
   const shownDimming = previewRelations === null ? dimming : "preview";
   const shownMergedBright = previewRelations === null && keepMergedBright;
   const { rowOf, byHash, messages, hashes } = useMemo(() => indexRows(commits), [commits]);
@@ -331,8 +337,8 @@ export function CommitTable({
 
   // Dots that keep their full colour whatever the focus: the commits the user is on or chose.
   const revealed = new Set<number>();
-  const chosen = selectedCommits.value.map((commit) => commit.hash);
-  for (const hash of [head, focusedHash, expandedHash, ...chosen]) {
+  const selection = selectedHashes.value;
+  for (const hash of [head, focusedHash, expandedHash, ...selection]) {
     const row = hash === null ? undefined : rowOf.get(hash);
     if (row !== undefined) {
       revealed.add(row);
@@ -340,14 +346,13 @@ export function CommitTable({
   }
 
   const overview = getWebviewConfig().overviewMarkers;
-  const selection = selectedCommits.value;
   const markers = useMemo(
     () =>
       overview
         ? collectMarkers({
             commits,
             head,
-            selected: new Set(selection.map((commit) => commit.hash)),
+            selected: selection,
             details: expandedHash,
             unpushed: new Set(pushStatus?.unpushed)
           })
@@ -366,15 +371,15 @@ export function CommitTable({
   };
   const onRevealLane = useCallback((hash: string) => reveal.current(hash), []);
 
-  // One set of drag listeners for every row and label, reading the rows as they are now.
-  const rowsNow = useRef<CommitLookup | null>(null);
-  rowsNow.current = {
-    commit: (hash) => {
-      const index = rowOf.get(hash);
-      return index === undefined ? undefined : commits[index];
-    },
+  // The rows as they are now, for what the user does with one. Every row and the one set of drag
+  // listeners get the same object for the table's whole life.
+  const lookup: CommitLookup & TableRows = {
+    rows: commits,
+    commit: (hash) => byHash.get(hash),
     messages
   };
+  const rowsNow = useRef(lookup);
+  rowsNow.current = lookup;
   const drag = useMemo(() => dragHandlers(() => rowsNow.current), []);
 
   // A commit chosen in Go to, once its row is here: centred, focused and selected, and with its
@@ -404,10 +409,6 @@ export function CommitTable({
       holdFocus(row, commit.hash, containerRef);
     }
   }, [revealing, rowOf, commits, containerRef]);
-  const toggles = useMemo(
-    () => new Map(commits.map(({ hash }) => [hash, () => toggleCommitDetails(hash)])),
-    [commits]
-  );
 
   const l10n = window.l10n;
   const titles = [l10n.graph, l10n.description, l10n.date, l10n.author, l10n.commit];
@@ -494,8 +495,8 @@ export function CommitTable({
             relationForLine={relationForLine}
             keepMergedBright={shownMergedBright}
             dimming={shownDimming}
-            revealed={revealed}
-            hovered={hovered}
+            revealed={dims ? revealed : NO_ROWS}
+            hovered={dims ? hovered : null}
             commitRows={rowOf}
             rowHeight={height}
           />
@@ -561,11 +562,10 @@ export function CommitTable({
             <Fragment key={commit.hash}>
               <CommitRow
                 commit={commit}
-                rows={commits}
+                table={rowsNow}
                 tabStop={commit.hash === tabStop}
                 isHead={commit.hash === head}
                 headBranch={headBranch}
-                messages={messages}
                 colour={branchColour(layout.vertices[index]?.colour ?? 0)}
                 relation={relations[index] ?? "normal"}
                 keepMergedBright={shownMergedBright}
@@ -582,7 +582,7 @@ export function CommitTable({
                 applied={appliedOf.get(commit.hash)}
                 expanded={index === expandedRow}
                 dayStart={days?.starts.has(index) ?? false}
-                onSelect={toggles.get(commit.hash)}
+                onSelect={toggleCommitDetails}
                 onRevealLane={onRevealLane}
                 showChanges={showChangesColumn}
                 hoverCards={commitHoverCards}
