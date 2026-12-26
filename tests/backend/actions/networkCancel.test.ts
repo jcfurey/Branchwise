@@ -8,8 +8,10 @@ import { runRepositoryAction } from "@/backend/actions/repository";
 import { createGit } from "@/backend/gitClient";
 
 import {
+  commitFile,
   isRunning,
   onWindows,
+  readFile,
   run,
   sandbox,
   stalledOrigin,
@@ -166,6 +168,66 @@ esac
       await update();
       expect(status()).not.toMatch(/^[-+]/m);
     } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+  30_000
+);
+
+it.skipIf(onWindows).each(["stopped", "killed"])(
+  "checks out every file of a submodule whose checkout was %s",
+  async (how) => {
+    vi.stubEnv("GIT_CONFIG_COUNT", "1");
+    vi.stubEnv("GIT_CONFIG_KEY_0", "protocol.file.allow");
+    vi.stubEnv("GIT_CONFIG_VALUE_0", "always");
+    const [repo, source] = [box.repo(), box.repo()];
+    commitFile(source, ".gitattributes", "slow filter=slow\n");
+    commitFile(source, "slow", "slow");
+    run(repo, "submodule", "add", source, "lib");
+    run(repo, "commit", "-m", "add lib");
+    const recorded = run(repo, "rev-parse", ":lib");
+    const lib = path.join(repo, "lib");
+    run(lib, "branch", "mine");
+    // The checkout waits at the slow file for as long as the marker is there.
+    const marker = path.join(repo, ".git", "checking-out");
+    const wait = how === "killed" ? "kill -KILL 0" : "exec sleep 30";
+    run(
+      lib,
+      "config",
+      "filter.slow.smudge",
+      `if test -e '${marker}'; then echo in > '${marker}'; ${wait}; fi; cat`
+    );
+    run(repo, "submodule", "deinit", "-f", "lib");
+    const update = (signal: AbortSignal) =>
+      runRepositoryAction(createGit(repo, "git", signal), {
+        kind: "submodule",
+        operation: "initialize",
+        path: "lib",
+        recorded
+      });
+    const controller = new AbortController();
+    try {
+      fs.writeFileSync(marker, "");
+      const outcome = update(controller.signal).then(
+        () => "finished",
+        () => how
+      );
+      await vi.waitFor(() => expect(fs.readFileSync(marker, "utf8")).toBe("in\n"), 10_000);
+      if (how === "stopped") {
+        controller.abort();
+      }
+      expect(await outcome).toBe(how);
+      expect(run(repo, "submodule", "status")).toBe(`-${recorded} lib`);
+
+      fs.rmSync(marker);
+      await update(new AbortController().signal);
+      expect(run(lib, "rev-parse", "HEAD")).toBe(recorded);
+      expect(readFile(lib, "slow")).toBe("slow");
+      expect(run(lib, "status", "--porcelain")).toBe("");
+      // The Git directory from before the update was not cloned again.
+      expect(run(lib, "rev-parse", "mine")).toBe(recorded);
+    } finally {
+      controller.abort();
       vi.unstubAllEnvs();
     }
   },

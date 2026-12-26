@@ -81,18 +81,21 @@ async function requireNoWorkOnDetachedHead(child: SimpleGit, entry: WorkspaceEnt
 }
 
 /**
- * Remove the submodule clones at and below `folder` that an update began and did not finish.
- * `before` are the submodules that were there when it started. Git tidies up after itself when
- * it fails or is asked to stop, but not when it is killed, which is the only way to stop it on
- * Windows. It would then refuse every later update, as it finds a submodule without a commit.
- * What has a commit, a branch, a reflog or a file is not such a clone, and stays. So does a
- * repository whose `.git` is a folder: a person made it, as the clone of a submodule has a file.
+ * Put back to uninitialized the submodules at and below `folder` that an update began and did not
+ * finish. `before` are the submodules that were there when it started. Git would not go on with
+ * them: it refuses a submodule without a commit, does not replace the files that a stopped
+ * checkout left, and takes a clone at the recorded commit for complete although it has no files
+ * yet. Where the `.git` file is missing, it adds the file and checks out everything again.
+ *
+ * Git tidies up after itself when a clone fails or is asked to stop, but not when it is killed,
+ * which is the only way to stop it on Windows. Such a clone has no commit, branch, reflog or file,
+ * and is deleted. Any other Git directory stays, as it may be older than the update. A repository
+ * whose `.git` is a folder stays as it is: a person made it, as the clone of a submodule has a file.
  */
-async function removeUnfinishedClones(folder: string, before: Set<string>, binary: string) {
+async function undoUnfinishedClones(folder: string, before: Set<string>, binary: string) {
   const entries = await loadWorkspace([folder], binary);
   const begun = entries.filter(
-    (entry) =>
-      entry.initialized && entry.error === null && entry.head === null && !before.has(entry.path)
+    (entry) => entry.initialized && entry.error === null && !before.has(entry.path)
   );
   await Promise.all(
     begun.map(async (entry) => {
@@ -105,15 +108,15 @@ async function removeUnfinishedClones(folder: string, before: Set<string>, binar
         readdir(entry.path),
         lstat(link)
       ]);
-      if (!linked.isFile() || !/[\\/]modules[\\/]/.test(directory)) {
+      // Git writes the index once every file is checked out.
+      if (kept.includes("index") || !linked.isFile() || !/[\\/]modules[\\/]/.test(directory)) {
         return;
       }
-      if (refs !== "" || kept.includes("logs") || files.join() !== ".git") {
-        return;
-      }
+      const empty =
+        entry.head === null && refs === "" && !kept.includes("logs") && files.join() === ".git";
       // Windows can hold on to the files of a process for a moment after it has ended.
       const options = { recursive: true, force: true, maxRetries: 8, retryDelay: 50 };
-      await rm(directory, options);
+      await rm(empty ? directory : path.join(directory, "index.lock"), options);
       await rm(link, options);
     })
   );
@@ -238,7 +241,7 @@ export async function runHistoryAction(
         await runGit(git, [...args, "--", selected.path], binary, gitEnvironment(), true);
       } catch (error) {
         const before = new Set(children.map((entry) => entry.path));
-        await removeUnfinishedClones(folder, before, binary).catch(() => {});
+        await undoUnfinishedClones(folder, before, binary).catch(() => {});
         throw error;
       }
       return;
