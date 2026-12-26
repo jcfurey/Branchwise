@@ -297,6 +297,32 @@ describe("continuing after a conflict", () => {
     expect(message()).toBe("two");
   });
 
+  it.each([
+    ["Squash that conflicted", "squash", "continue", "one\n\ntwo"],
+    ["Fixup that conflicted", "fixup", "continue", "one"],
+    ["Squash that was skipped", "squash", "skip", "one"]
+  ] as const)("keeps every line of a Pick after a %s", async (_, action, resolution, first) => {
+    const base = head();
+    commit("f", "unwanted");
+    commit("g", "one", "one");
+    commit("f", "two", "two");
+    commit("f", "three", "#3 three");
+    commit("f", "four", "#4 four\n\n# heading\nbody");
+    await expect(
+      interactive(base, ([unwanted, one, two, ...rest]) => [
+        { ...unwanted!, action: "drop" },
+        one!,
+        { ...two!, action },
+        ...rest
+      ])
+    ).rejects.toThrow();
+    await expect(recover(resolution, { contents: "2" })).rejects.toThrow();
+    await expect(recover("continue", { contents: "3" })).rejects.toThrow();
+    await recover("continue", { contents: "4" });
+    expect(await loadOperation(git())).toBeNull();
+    expect(messages(`${base}..`)).toEqual(["#4 four\n\n# heading\nbody", "#3 three", first]);
+  });
+
   describe("a rebase started in a terminal that still has a squash to do", () => {
     /** Rebase the four commits of `topic` onto a conflicting `main`, as `todo` arranges them. */
     function start(todo: (commits: string[]) => string[]) {

@@ -543,7 +543,10 @@ export async function recoverOperation(
     return (await loadOperation(git)) === null ? undefined : go();
   }
   const state = path.join(directory, "rebase-merge");
-  const squash = await readOptional(path.join(state, "message-squash"));
+  // Git leaves the combined message behind when the last commit of a group stopped. Only the
+  // list of the commits folded so far, empty after a skip, says that this stop is in a group.
+  const folded = await readOptional(path.join(state, "current-fixups"));
+  const squash = folded ? await readOptional(path.join(state, "message-squash")) : null;
   const todo = path.join(state, "git-rebase-todo");
   const rest = await readFile(todo, "latin1").catch(() => null);
   restore = await leaveOutStopped(git, state, resolution === "skip");
