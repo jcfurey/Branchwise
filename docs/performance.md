@@ -88,9 +88,10 @@ Keyboard, hover, selection, focus, expanded details, and graph geometry remain r
 
 A trial replacing the two concurrent ancestry walks with a single parent-list walk did not improve
 the backend measurement (about 340–350 ms versus 300–310 ms), so the existing implementation is
-retained. No ancestry cache was added here: branch tips alone would not invalidate cached ancestry
-after shallow fetches or replacement-ref changes. Tests cover moved refs, skewed dates, and deepening
-a shallow repository. The graph's own log is remembered since, under a key that covers both; see
+retained; it was bounded later, [as measured below](#branch-focus-in-long-histories-2026-12-26).
+No ancestry cache was added here: branch tips alone would not invalidate cached ancestry after
+shallow fetches or replacement-ref changes. Tests cover moved refs, skewed dates, and deepening a
+shallow repository. The graph's own log is remembered since, under a key that covers both; see
 [Refreshes that change no commit](#refreshes-that-change-no-commit-2026-12-26).
 
 The graph still renders every loaded row. This batch removes measured repeated work without
@@ -192,3 +193,24 @@ Medians in milliseconds on the 53,158-commit benchmark repository, without the w
 
 The machine was shared and busy. `pnpm benchmark` reports the second column as `graphReload300` to
 `graphReload3000`.
+
+## Branch focus in long histories, 2026-12-26
+
+Branch focus, and the preview while the pointer rests on a branch, need to know which of the loaded
+rows are in the branch's history, and which of those are on its first-parent line. A history of up
+to 5,000 commits is still read whole. A longer one was printed whole as well, for a few hundred
+rows. Git now lists only what the rows have and the branch lacks (`rev-list <rows> ^<tip>`), and the
+first-parent line down to the common ancestor of the rows it has (`merge-base --octopus`).
+
+Medians of four runs in milliseconds (before → after), for the 300 newest rows of a repository with
+300,000 commits:
+
+| Commit-graph | Branch focus |
+| ------------ | ------------ |
+| Written      | 744.5 → 71   |
+| None         | 2375.5 → 113 |
+
+Git walks such a range by commit date, as it does for ahead and behind counts. An ancestor could be
+missed only behind several commits that are dated before it and are not loaded rows themselves. The
+graph lists children before their parents, so this takes a page of search results, or a branch the
+graph does not show.
