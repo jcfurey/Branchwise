@@ -880,6 +880,28 @@ describe("the message of a Pick", () => {
     expect(raw("HEAD")).toBe(`${text}\n`);
   });
 
+  it("holds nothing else when one of its Fixups is skipped and the next one conflicts", async () => {
+    // Older Git, 2.39 for one, writes the header of the commit into its message here.
+    const base = head();
+    commit("a", "a");
+    commit("b", "b");
+    commit("f", "unwanted");
+    commit("f", "one");
+    commit("f", "two");
+    await expect(
+      interactive(base, ([a, b, unwanted, one, two]) => [
+        a!,
+        { ...b!, action: "fixup" },
+        { ...unwanted!, action: "drop" },
+        { ...one!, action: "fixup" },
+        { ...two!, action: "fixup" }
+      ])
+    ).rejects.toThrow();
+    await expect(recover("skip")).rejects.toThrow();
+    await recover("continue", { contents: "resolved" });
+    expect(messages(`${base}..`)).toEqual(["a"]);
+  });
+
   it("is the commit's own, whatever was typed before it went back from Reword to Pick", async () => {
     const base = head();
     commit("a", "a", "#1 a");

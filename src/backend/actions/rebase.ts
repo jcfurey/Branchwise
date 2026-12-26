@@ -135,7 +135,7 @@ async function emptyCommits(git: SimpleGit, hashes: string[]) {
 
 /**
  * Whether Git's own editor step would lose something of an entry's message: a line that starts
- * like a comment, which Git drops, also from a Pick when a Fixup into it stops on a conflict.
+ * like a comment, which Git drops, also where a Fixup into the commit stops on a conflict.
  * Git also reads what an editor wrote in the encoding `i18n.commitEncoding` names, where
  * Branchwise writes UTF-8, and it refuses to reword a commit that changes nothing.
  */
@@ -184,10 +184,12 @@ function foldedRuns(entries: RebaseEntry[]) {
  *   what was typed for a commit before it became a Squash. Git writes an offered one itself when
  *   it holds letters that could not be read, as in a commit that names no encoding for its
  *   Latin-1 text, which only Git still has;
- * - a reworded message, or the `original` one of a Pick that Fixups fold into, when Git's way
- *   `loses` some of it. The Pick's is `null`, for the commit's own. Fixups whose Pick or Reword
- *   is skipped fold into the commit before it, whose message then must not lose anything either:
- *   that is an earlier one of the plan, or `base`.
+ * - the commit's own message, which is `null` here, of a Pick that Fixups fold into. Git may drop
+ *   lines of it where one of them stops, and older Git writes the commit's header into it when one
+ *   is skipped;
+ * - a reworded message when Git's way `loses` some of it, or of the message its Fixups fold into
+ *   when the Reword is skipped: that is an earlier one of the plan, `original` for a Pick, or the
+ *   one of `base`. Any other Reword stays Git's own, which runs the commit hooks.
  */
 function amendedMessages(
   entries: RebaseEntry[],
@@ -207,8 +209,10 @@ function amendedMessages(
       if (first.squashMessage !== undefined || !offered.includes("\uFFFD")) {
         messages.set(first.hash, first.squashMessage ?? offered);
       }
-    } else if (run.length > 1 ? losesEarlier || loses(kept) : reworded && loses(kept)) {
-      messages.set(first.hash, reworded ? first.message : null);
+    } else if (!reworded && run.length > 1) {
+      messages.set(first.hash, null);
+    } else if (reworded && (loses(first) || (run.length > 1 && losesEarlier))) {
+      messages.set(first.hash, first.message);
     }
     losesEarlier ||= loses({ ...kept, message: messages.get(first.hash) ?? kept.message });
   }
