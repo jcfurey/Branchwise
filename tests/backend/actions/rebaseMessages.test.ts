@@ -601,6 +601,55 @@ describe.each([
     expect(read(["show", "HEAD:f"])).toBe("first");
   });
 
+  it.each([
+    ["the commit", "keep me\n\nthree"],
+    ["the pushed commit", "already pushed\n\nthree"]
+  ])("adds the messages of the rest of its group to %s before it", async (kind, combined) => {
+    const pushed = commit("g", "pushed", "already pushed");
+    if (kind === "the commit") {
+      commit("k", "k", "keep me");
+    }
+    commit("f", "one");
+    commit("f", "two");
+    commit("h", "three");
+    commit("i", "four", "fixup! two");
+    await expect(
+      interactive(pushed, (entries) => {
+        const [one, two, three, four] = entries.slice(-4);
+        return [
+          ...entries.slice(0, -4),
+          { ...one!, action: "drop" },
+          two!,
+          { ...three!, action: "squash" },
+          { ...four!, action: "fixup" }
+        ];
+      })
+    ).rejects.toThrow();
+    await leave();
+    expect(await loadOperation(git())).toBeNull();
+    expect(message()).toBe(combined);
+    expect(message("HEAD^")).toBe(kind === "the commit" ? "already pushed" : "init");
+    expect(read(["show", "HEAD:h"])).toBe("three");
+  });
+
+  it("leaves the pushed commit before it alone when the rest is skipped in a terminal", async () => {
+    const base = commit("g", "pushed", "already pushed");
+    commit("f", "one");
+    commit("f", "two");
+    commit("f", "three");
+    await expect(
+      interactive(base, ([one, two, three]) => [
+        { ...one!, action: "drop" },
+        two!,
+        { ...three!, action: "squash" }
+      ])
+    ).rejects.toThrow();
+    await expect(leave()).rejects.toThrow();
+    read(["rebase", "--skip"], { GIT_EDITOR: "true" });
+    expect(await loadOperation(git())).toBeNull();
+    expect(head()).toBe(base);
+  });
+
   it("keeps its message when Git refuses that and something is left of it after all", async () => {
     const base = head();
     commit("f", "first");

@@ -55,11 +55,13 @@ if (mode === "sequence") {
   const git = (args, input) =>
     require("node:child_process").spawnSync("git", args, { input, encoding: "utf8", windowsHide: true });
   const message = plan.amend[argument];
-  const [parent, ...current] = git(
-    ["-c", "i18n.logOutputEncoding=UTF-8", "log", "-1", "--no-show-signature", "--no-color", "--format=%P%n%B"]
+  const [parent, id, ...current] = git(
+    ["-c", "i18n.logOutputEncoding=UTF-8", "log", "-1", "--no-show-signature", "--no-color", "--format=%P%n%H%n%B"]
   ).stdout.split("\\n");
   // The run's first commit was skipped or came out empty, so HEAD is not the commit to amend.
   if (parent !== fs.readFileSync(path.join(directory, "before"), "utf8").trim()) process.exit(0);
+  // Nothing of the run's other commits went into the commit before it either.
+  if (id === plan.foldsInto) process.exit(0);
   // Git kept the message itself, byte for byte.
   if (current.join("\\n").trim() === message.trim()) process.exit(0);
   const result = git(
@@ -341,36 +343,43 @@ async function protectFromPlan(git: SimpleGit, { entries, base }: RebasePlan, un
 }
 
 /**
- * Leave the commit a rebase stopped at out of the message offered for the run it is a Squash of,
- * when nothing of it goes into that commit: it is skipped, or nothing is left to commit. Git does
- * the same in the messages it combines. A message the user wrote stays as it is.
+ * Leave the commit a rebase stopped at out of the message offered for the run it belongs to, when
+ * nothing of it goes into the combined commit: it is skipped, or nothing is left to commit. Git
+ * does the same in the messages it combines. Without its first commit, a run folds into the commit
+ * before it, whose message then comes first. A message the user wrote stays as it is.
  *
  * Returns what puts the commit back in when Git then stays at the same stop, as it does while
  * there are changes that are not staged: the commit may still get something.
  */
 async function leaveOutStopped(git: SimpleGit, state: string, skipped: boolean) {
-  const file = path.join(await helperDirectory(git), "plan.json");
+  const helpers = await helperDirectory(git);
+  const [file, before] = [path.join(helpers, "plan.json"), path.join(helpers, "before")];
   const stop = async () => (await readOptional(path.join(state, "stopped-sha")))?.trim();
   const stopped = await stop();
   const saved = stopped ? await readOptional(file) : null;
   if (!stopped || saved === null) {
     return undefined;
   }
-  const plan = JSON.parse(saved) as RebasePlan & { amend: Record<string, string> };
+  const plan = JSON.parse(saved) as RebasePlan & {
+    amend: Record<string, string>;
+    foldsInto?: string;
+  };
   const entry = plan.entries.find(({ hash }) => hash.startsWith(stopped));
   const run = foldedRuns(plan.entries).find((commits) => commits.includes(entry!));
   const first = run?.[0];
   if (
-    entry?.action !== "squash" ||
+    entry === undefined ||
+    entry.action === "fixup" ||
     first === undefined ||
     first.squashMessage !== undefined ||
-    !Object.hasOwn(plan.amend, first.hash)
+    !Object.hasOwn(plan.amend, first.hash) ||
+    !run!.some(({ action }) => action === "squash")
   ) {
     return undefined;
   }
   // The commit that HEAD was at when Git stopped. It is another one when the stopped commit was
   // committed by hand. Git notes none when a hook or the signing program refused a Squash.
-  const start = await readOptional(path.join(state, "amend"));
+  const start = await readOptional(entry === first ? before : path.join(state, "amend"));
   const [head, staged] = await Promise.all([
     git.raw(["rev-parse", "HEAD"]),
     git.raw(["diff-index", "--cached", "--name-only", "HEAD", "--"])
@@ -378,12 +387,29 @@ async function leaveOutStopped(git: SimpleGit, state: string, skipped: boolean) 
   if (start === null ? !skipped : head.trim() !== start.trim() || (!skipped && staged !== "")) {
     return undefined;
   }
-  plan.amend[first.hash] = combinedMessage(run!.filter((commit) => commit !== entry));
-  entry.action = "drop";
+  if (entry === first) {
+    const utf8 = ["-c", "i18n.logOutputEncoding=UTF-8"];
+    const format = ["--no-show-signature", "--no-color", "--format=%P%n%B"];
+    const [parents = "", ...message] = (
+      await git.raw([...utf8, "log", "-1", ...format, "HEAD", "--"])
+    ).split("\n");
+    first.message = message.join("\n").trim();
+    if (first.message.includes("\uFFFD")) {
+      return undefined;
+    }
+    plan.foldsInto = head.trim();
+    await writeFile(before, parents, { mode: 0o600 });
+  } else {
+    entry.action = "drop";
+  }
+  plan.amend[first.hash] = combinedMessage(run!.filter(({ action }) => action !== "drop"));
   await writeFile(file, JSON.stringify(plan), { mode: 0o600 });
   return async () => {
     if ((await stop()) === stopped) {
       await writeFile(file, saved, { mode: 0o600 });
+      if (entry === first) {
+        await writeFile(before, start!, { mode: 0o600 });
+      }
     }
   };
 }
