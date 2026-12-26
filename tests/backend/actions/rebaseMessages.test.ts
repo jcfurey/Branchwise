@@ -180,6 +180,20 @@ describe("continuing after a conflict", () => {
     expect(message()).toBe("Größe");
   });
 
+  it("leaves out what Git notes about the signature of a merged tag", async () => {
+    signing();
+    diverge("topic change");
+    read(["tag", "-s", "--cleanup=verbatim", "-m", "#1 (à)\n\n# notes à\n", "v1", "topic"]);
+    expect(() => read(["merge", "v1"])).toThrow();
+    // A hook that refuses the commit once has the message gone through twice.
+    hook("pre-commit", "exit 1");
+    await expect(recover("continue", { contents: "resolved" })).rejects.toThrow();
+    fs.rmSync(path.join(repo(), ".git", "hooks", "pre-commit"));
+    await recover("continue");
+    expect(await loadOperation(git())).toBeNull();
+    expect(message()).toBe("Merge tag 'v1'\n\n#1 (à)\n\n# notes à");
+  });
+
   it("knows Git's own notes by a comment string that ends in a space", async () => {
     const picked = diverge(text);
     // Git before 2.45 has no such setting and writes `#`.

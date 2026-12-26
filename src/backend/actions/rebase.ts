@@ -345,17 +345,44 @@ const SQUASHES = /^\s*(?:s|squash|(?:f|fixup)\s+-[cC])\s/m;
 const CONFLICT_NOTES =
   /\n(.+?) (?:-{24} >8 -{24}\n(?:\1.*\n)*\1 )?Conflicts:\n\1\t.*\n(?:\1.*\n)*$/;
 
+/** Replace the message in `file` with what `cut` leaves of it. */
+async function cutMessage(file: string, cut: (message: string) => string) {
+  // One character for each byte: a message is in the encoding of its commit.
+  const message = await readFile(file, "latin1").catch(() => "");
+  const kept = cut(message);
+  if (kept !== message) {
+    await writeFile(file, kept, "latin1");
+  }
+}
+
 /**
  * Take the list of conflicted files out of the message in `file`, and the blank lines at its end:
  * a rebase that stops adds a line break of its own there.
  */
-async function cutConflictNotes(file: string) {
-  // One character for each byte: a message is in the encoding of its commit.
-  const message = await readFile(file, "latin1").catch(() => "");
-  const cut = message.replace(CONFLICT_NOTES, "").replace(/(?<!\n)\n+$/, "\n");
-  if (cut !== message) {
-    await writeFile(file, cut, "latin1");
+const cutConflictNotes = (file: string) =>
+  cutMessage(file, (message) => message.replace(CONFLICT_NOTES, "").replace(/(?<!\n)\n+$/, "\n"));
+
+/** A pattern that matches `text` in a message read as one character for each byte. */
+const inBytes = (text: string) =>
+  Buffer.from(text)
+    .toString("latin1")
+    .replace(/[$()*+.?[\\\]^{|}]/g, "\\$&");
+
+/**
+ * Take what Git found out about the signature of a merged tag out of the message in `file`. It
+ * stands in comment lines right below the message of the tag, whose own lines all stay.
+ */
+async function cutSignatureNotes(git: SimpleGit, file: string) {
+  // For a tag, `MERGE_HEAD` holds the ID of the tag itself and not of its commit.
+  const tag = await git.raw(["cat-file", "tag", "MERGE_HEAD"]).catch(() => "");
+  const signature = tag.lastIndexOf("\n-----BEGIN ");
+  if (signature === -1) {
+    return;
   }
+  const text = inBytes(tag.slice(tag.indexOf("\n\n") + 2, signature).replace(/\n+$/, ""));
+  const comment = (await commentPrefixes(git)).map(inBytes).join("|");
+  const notes = new RegExp(`(${text}\\n)\\n+(?:(?:${comment})[^\\n]*\\n?)+`);
+  await cutMessage(file, (message) => message.replace(notes, "$1"));
 }
 
 /**
@@ -416,7 +443,11 @@ export async function recoverOperation(
       return go();
     }
     // `--continue` commits the same way, but drops comment lines.
-    await cutConflictNotes(path.join(directory, "MERGE_MSG"));
+    const message = path.join(directory, "MERGE_MSG");
+    await cutConflictNotes(message);
+    if (kind === "merge") {
+      await cutSignatureNotes(git, message);
+    }
     await runGit(git, ["commit", "--no-edit", "--no-verbose", "--cleanup=verbatim"], binary);
     return (await loadOperation(git)) === null ? undefined : go();
   }
