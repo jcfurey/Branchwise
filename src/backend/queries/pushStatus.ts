@@ -1,5 +1,6 @@
 import type { SimpleGit } from "simple-git";
 
+import { gitFolderOf } from "@/backend/gitClient";
 import { readGitWithInput } from "@/backend/utils/runGit";
 
 /** Commits listed of each kind at most, newest first. */
@@ -14,16 +15,24 @@ export const PUSH_STATUS_LIMIT = 1000;
 export async function loadPushStatus(
   git: SimpleGit
 ): Promise<{ unpushed: string[]; unpulled: string[] }> {
-  const [remotes, upstreams] = await Promise.all([
-    git.raw(["for-each-ref", "--format=%(refname)", "refs/remotes"]),
-    git.raw(["for-each-ref", "--format=%(upstream)", "refs/heads"])
-  ]);
-  const remoteRefs = new Set(lines(remotes));
+  const refs = lines(
+    await git.raw([
+      "for-each-ref",
+      "--format=%(refname)%00%(upstream)",
+      "refs/heads/",
+      "refs/remotes/"
+    ])
+  ).map((line) => line.split("\0"));
+  const remoteRefs = new Set(
+    refs.map(([ref = ""]) => ref).filter((ref) => ref.startsWith("refs/remotes/"))
+  );
   if (remoteRefs.size === 0) {
     return { unpushed: [], unpulled: [] };
   }
   // A tracked branch that is gone would fail the whole read.
-  const tracked = [...new Set(lines(upstreams))].filter((ref) => remoteRefs.has(ref));
+  const tracked = [...new Set(refs.map(([, upstream = ""]) => upstream))].filter((ref) =>
+    remoteRefs.has(ref)
+  );
   const limit = `--max-count=${PUSH_STATUS_LIMIT}`;
   const [unpushed, unpulled] = await Promise.all([
     git.raw(["rev-list", limit, "--branches", "--not", "--remotes", "--"]),
@@ -33,7 +42,8 @@ export async function loadPushStatus(
         readGitWithInput(
           git,
           ["rev-list", limit, "--stdin", "--not", "--branches"],
-          tracked.join("\n") + "\n"
+          tracked.join("\n") + "\n",
+          { cwd: gitFolderOf(git) }
         )
   ]);
   return { unpushed: lines(unpushed), unpulled: lines(unpulled) };

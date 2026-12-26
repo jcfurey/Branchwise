@@ -30,9 +30,3 @@ export async function headBranchName(git: SimpleGit) {
   const ref = (await git.raw(["symbolic-ref", "--quiet", "HEAD"])).trim();
   return ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : "";
 }
-
-/** The checked-out branch, or null for a detached or unborn HEAD. */
-export async function currentBranch(git: SimpleGit, branches: readonly string[]) {
-  const name = await headBranchName(git).catch(() => "");
-  return branches.includes(name) ? name : null;
-}

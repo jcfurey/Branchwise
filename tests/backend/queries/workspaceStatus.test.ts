@@ -1,10 +1,12 @@
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
 import { afterEach, expect, it, vi } from "vitest";
 
-import { loadWorkspace } from "@/backend/queries/workspace";
+import { createGit } from "@/backend/gitClient";
+import { loadWorkspace, submoduleLinks } from "@/backend/queries/workspace";
 import type { WorkspaceEntry } from "@/backend/types";
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
 
@@ -286,4 +288,69 @@ it("reads the next repository as soon as one is done, while a slow one is still 
     repos.map(normalizeRepoPath).toSorted((a, b) => a.localeCompare(b))
   );
   expect(entries.every((entry) => entry.initialized && entry.error === null)).toBe(true);
+});
+
+it("reads the commits of submodules without listing the files of the whole tree", async () => {
+  const dir = repo();
+  const [one, two] = ["1", "2"].map((digit) => digit.repeat(40));
+  const place = (file: string, commitHash: string) =>
+    git(["update-index", "--add", "--cacheinfo", `160000,${commitHash},${file}`], dir);
+  const read = async () => {
+    const client = createGit(dir, "git");
+    const raw = vi.spyOn(client, "raw");
+    const links = await submoduleLinks(client);
+    const trees = raw.mock.calls
+      .map(([args]) => args as unknown as string[])
+      .filter(([command]) => command === "ls-tree");
+    return { links, trees };
+  };
+  // Nothing here is a submodule, whatever the names say.
+  commit(dir, "160000 file", "one\n");
+  expect(await read()).toEqual({ links: [], trees: [] });
+
+  place("changed", one!);
+  place("gone", one!);
+  place("dir/same [*]", one!);
+  git(["commit", "-q", "-m", "submodules"], dir);
+  place("changed", two!);
+  place("added é", two!);
+  place("dir/deeper", two!);
+  git(["update-index", "--force-remove", "gone"], dir);
+  const { links, trees } = await read();
+  expect(links.toSorted((a, b) => (a.path < b.path ? -1 : 1))).toEqual([
+    { path: "added é", recorded: two, committed: null },
+    { path: "changed", recorded: two, committed: one },
+    { path: "dir/deeper", recorded: two, committed: null },
+    { path: "dir/same [*]", recorded: one, committed: one }
+  ]);
+  expect(trees).toHaveLength(1);
+  expect(trees[0]).not.toContain("-r");
+});
+
+it("reads the submodules of a repository without a commit, and those in a merge conflict not", async () => {
+  const dir = repo();
+  git(["checkout", "-q", "--orphan", "fresh"], dir);
+  const hash = "1".repeat(40);
+  git(["update-index", "--add", "--cacheinfo", `160000,${hash},mod`], dir);
+  execFileSync("git", ["update-index", "--index-info"], {
+    cwd: dir,
+    input: [1, 2, 3].map((stage) => `160000 ${hash} ${stage}\tclash\n`).join("")
+  });
+  expect(await submoduleLinks(createGit(dir, "git"))).toEqual([
+    { path: "mod", recorded: hash, committed: null }
+  ]);
+});
+
+it("reads more submodules than one command line can name", async () => {
+  const dir = repo();
+  const hash = "1".repeat(40);
+  const names = Array.from({ length: 250 }, (_, i) => `mod-${String(i).padStart(3, "0")}`);
+  execFileSync("git", ["update-index", "--add", "--index-info"], {
+    cwd: dir,
+    input: names.map((name) => `160000 ${hash} 0\t${name}\n`).join("")
+  });
+  git(["commit", "-q", "-m", "submodules"], dir);
+  expect(await submoduleLinks(createGit(dir, "git"))).toEqual(
+    names.map((name) => ({ path: name, recorded: hash, committed: hash }))
+  );
 });

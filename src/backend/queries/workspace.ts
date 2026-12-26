@@ -15,24 +15,44 @@ import { isRepoWithinPath, normalizeRepoPath } from "@/backend/utils/repoPath";
  */
 const REPOS_IN_FLIGHT = 8;
 
+/** How many paths one `git ls-tree` is asked about, which keeps its command line short. */
+const PATHS_PER_PROCESS = 100;
+
+/**
+ * The submodules the index records, each with the commit recorded there and the one HEAD has, or
+ * `null` when HEAD has none.
+ */
 export async function submoduleLinks(git: SimpleGit) {
-  const [index, tree] = await Promise.all([
-    git.raw(["ls-files", "--stage", "-z"]),
-    git.raw(["ls-tree", "-r", "-z", "HEAD"]).catch(() => "")
-  ]);
-  const committed = new Map<string, string>();
-  for (const entry of tree.split("\0")) {
-    const match = /^160000 commit ([a-f0-9]+)\t([\s\S]+)$/.exec(entry);
+  // An index can hold many thousands of files and only a few submodules, so it is searched for
+  // their mode rather than taken apart file by file.
+  const index = "\0" + (await git.raw(["ls-files", "--stage", "-z"]));
+  const links: { path: string; recorded: string }[] = [];
+  for (let at = index.indexOf("\x00160000 "); at >= 0; at = index.indexOf("\x00160000 ", at + 1)) {
+    const match = /^160000 ([a-f0-9]+) 0\t([\s\S]+)$/.exec(
+      index.slice(at + 1, index.indexOf("\0", at + 1))
+    );
     if (match) {
-      committed.set(match[2]!, match[1]!);
+      links.push({ path: match[2]!, recorded: match[1]! });
     }
   }
-  return index.split("\0").flatMap((entry) => {
-    const match = /^160000 ([a-f0-9]+) 0\t([\s\S]+)$/.exec(entry);
-    return match
-      ? [{ path: match[2]!, recorded: match[1]!, committed: committed.get(match[2]!) ?? null }]
-      : [];
-  });
+  const committed = new Map<string, string>();
+  for (let at = 0; at < links.length; at += PATHS_PER_PROCESS) {
+    const paths = links.slice(at, at + PATHS_PER_PROCESS).map((link) => ":(literal)" + link.path);
+    // Before the first commit there is no HEAD to read.
+    // eslint-disable-next-line no-await-in-loop
+    const tree = await git.raw(["ls-tree", "-z", "HEAD", "--", ...paths]).catch(() => "");
+    for (const entry of tree.split("\0")) {
+      const match = /^160000 commit ([a-f0-9]+)\t([\s\S]+)$/.exec(entry);
+      if (match) {
+        committed.set(match[2]!, match[1]!);
+      }
+    }
+  }
+  return links.map(({ path: file, recorded }) => ({
+    path: file,
+    recorded,
+    committed: committed.get(file) ?? null
+  }));
 }
 
 /**

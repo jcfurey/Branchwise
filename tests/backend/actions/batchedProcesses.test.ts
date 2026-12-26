@@ -3,10 +3,13 @@ import * as fs from "node:fs";
 
 import { afterEach, expect, it, vi } from "vitest";
 
+import { deleteBranch } from "@/backend/actions/branch";
 import { manageRemote } from "@/backend/actions/remotes";
+import { recordedAction } from "@/backend/actions/safetyNet";
 import * as gitClient from "@/backend/gitClient";
 import { loadBatchPlan } from "@/backend/queries/history";
-import { loadRebasePlan } from "@/backend/queries/repository";
+import { gitDirectory, loadRebasePlan } from "@/backend/queries/repository";
+import type { ActionRequest } from "@/backend/types";
 
 import { git, gitOutput, makeRepo } from "@tests/backend/helpers";
 
@@ -116,4 +119,30 @@ it("reads a batch plan in the order given, in one log", async () => {
   expect(plan.entries[1]).toMatchObject({ message: "batch 40" });
   expect(processes()).toBeLessThan(10);
   await expect(loadBatchPlan(client, [hashes[0]!, "f".repeat(40)])).rejects.toThrow();
+});
+
+it("asks once per action where the repository and its Git directory are", async () => {
+  repo = makeRepo();
+  git(["branch", "gone"], repo);
+  const client = gitClient.createGit(repo, "git");
+  const raw = vi.spyOn(client, "raw");
+  const request = {
+    command: "deleteBranch",
+    repo,
+    branchName: "gone",
+    forceDelete: false
+  } satisfies ActionRequest;
+  await recordedAction(client, request, () => deleteBranch(client, request));
+  expect(gitOutput(["branch", "--list", "gone"], repo)).toBe("");
+  const questions = raw.mock.calls.map(([args]) => String(args));
+  expect(questions.filter((args) => args === "rev-parse,--absolute-git-dir")).toHaveLength(1);
+  expect(questions.filter((args) => args === "rev-parse,--show-toplevel").length).toBeLessThan(2);
+});
+
+it("asks again for a Git directory it could not learn", async () => {
+  repo = makeRepo();
+  const client = gitClient.createGit(repo, "git");
+  vi.spyOn(client, "raw").mockRejectedValueOnce(new Error("no answer"));
+  await expect(gitDirectory(client)).rejects.toThrow("no answer");
+  expect(fs.realpathSync(await gitDirectory(client))).toBe(fs.realpathSync(repo + "/.git"));
 });
