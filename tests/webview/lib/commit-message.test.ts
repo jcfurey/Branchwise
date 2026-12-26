@@ -25,7 +25,20 @@ describe("issueTracker", () => {
       "gitlab",
       "https://gitlab.example.com/team/project"
     ],
-    ["git@gitlab.example.com:team/project", "gitlab", "https://gitlab.example.com/team/project"]
+    ["git@gitlab.example.com:team/project", "gitlab", "https://gitlab.example.com/team/project"],
+    // Hosts that serve SSH, but no pages, under a name of its own.
+    ["ssh://git@ssh.github.com:443/owner/repo.git", "github", "https://github.com/owner/repo"],
+    ["git@ssh.github.com:owner/repo.git", "github", "https://github.com/owner/repo"],
+    [
+      "ssh://git@altssh.gitlab.com:443/group/project.git",
+      "gitlab",
+      "https://gitlab.com/group/project"
+    ],
+    ["git@ssh.gitlab.gnome.org:GNOME/gtk.git", "gitlab", "https://gitlab.gnome.org/GNOME/gtk"],
+    ["git+ssh://git@SSH.gitlab.example.org/g/p", "gitlab", "https://gitlab.example.org/g/p"],
+    // A web address, and a name that would be left without a domain, are used as written.
+    ["https://ssh.gitlab.example.com/g/p.git", "gitlab", "https://ssh.gitlab.example.com/g/p"],
+    ["git@ssh.gitlab:g/p.git", "gitlab", "https://ssh.gitlab/g/p"]
   ])("reads %s as a %s repository at %s", (url, kind, base) => {
     expect(issueTracker(url)).toMatchObject({ kind, base });
   });

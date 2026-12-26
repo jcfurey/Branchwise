@@ -7,9 +7,16 @@ import { type CustomLink, useCustomLinks } from "@/webview/lib/custom-links";
 export type IssueTracker = { kind: "github" | "gitlab"; origin: string; base: string };
 
 /**
+ * The start of a name that a host has for SSH alone, such as `ssh.github.com` or
+ * `altssh.gitlab.com`. The host's pages are at the rest of the name, as long as that is still a domain.
+ */
+const SSH_ONLY = /^(?:alt)?ssh\.(?=[^.]+\.)/i;
+
+/**
  * The tracker of the remote at `url`, which may be written as `https://host/owner/repo.git`,
  * `ssh://git@host:22/owner/repo` or `git@host:owner/repo.git`. Only github.com and hosts with
- * `gitlab` in their name are known; anything else, or a local path, has none.
+ * `gitlab` in their name are known; anything else, or a local path, has none. The `ssh.` or
+ * `altssh.` that some hosts have before their name is left out of an SSH address.
  */
 export function issueTracker(url: string): IssueTracker | null {
   let protocol = "https:";
@@ -32,9 +39,11 @@ export function issueTracker(url: string): IssueTracker | null {
     if (parsed.protocol === "https:" || parsed.protocol === "http:") {
       protocol = parsed.protocol;
       port = parsed.port;
+    } else if (parsed.protocol !== "git:") {
+      host = host.replace(SSH_ONLY, "");
     }
   } else if (scp !== null) {
-    host = scp[1]!;
+    host = scp[1]!.replace(SSH_ONLY, "");
     path = scp[2]!;
   } else {
     return null;
