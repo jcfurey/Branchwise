@@ -94,8 +94,8 @@
     "eslint-plugin-import": "^2.32.0",
     "jsdom": "^31.3.0",
     "ovsx": "^1.5.0",
-    "oxfmt": "^0.83.0",
-    "oxlint": "^1.98.0",
+    "oxfmt": "^0.84.0",
+    "oxlint": "^1.99.0",
     "postcss": "^8.5.35",
     "tailwindcss": "^4.3.5",
     "tsc-alias": "^1.9.12",
@@ -667,7 +667,7 @@
   "engines": {
     "vscode": "^1.125.0"
   },
-  "packageManager": "pnpm@11.15.1",
+  "packageManager": "pnpm@11.29.1",
   "capabilities": {
     "virtualWorkspaces": {
       "supported": false,
