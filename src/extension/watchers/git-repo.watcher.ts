@@ -155,6 +155,23 @@ function onlyIgnored(
 }
 
 /**
+ * Whether each of `files`, given from the top of `repo`'s work tree, is there and is no folder.
+ * A folder that is moved or deleted is reported without what is in it, and that may have been one
+ * of the `HISTORY_FILES`.
+ */
+async function eachIsAFile(repo: string, files: string[]): Promise<boolean> {
+  const found = await Promise.all(
+    files.map((file) =>
+      lstat(path.join(repo, file)).then(
+        (stats) => !stats.isDirectory(),
+        () => false
+      )
+    )
+  );
+  return found.every(Boolean);
+}
+
+/**
  * Whether the user's settings keep changes in a Git directory from being reported. VS Code leaves
  * out what `files.watcherExclude` names, by default only the objects there, which no rule counts.
  */
@@ -309,16 +326,17 @@ function watchRepo(repo: string, gitPath: string): RepoWatch {
       notify();
       return;
     }
-    void ignored.then((all) => {
-      if (closed) {
-        return;
-      }
+    void ignored.then(async (all) => {
       if (all) {
         logger.debug(`Only ignored files changed, so no refresh: ${repo}`);
-      } else {
-        // Unanswered, the refresh goes out: one too many costs less than one too few. It leaves
-        // nothing out unless it is certain that nothing else changed.
-        notify(all === false && alone && !gitDirExcluded());
+        return;
+      }
+      // Unanswered, the refresh goes out: one too many costs less than one too few. It leaves
+      // nothing out unless it is certain that nothing else changed.
+      const workTree =
+        all === false && alone && !gitDirExcluded() && (await eachIsAFile(repo, [...files!]));
+      if (!closed) {
+        notify(workTree);
       }
     });
   };

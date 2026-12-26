@@ -213,6 +213,20 @@ describe("saying that only the work tree changed", () => {
     expect(host.payloads).toStrictEqual([full(), full()]);
   });
 
+  it("is not said of a folder, nor of anything that is gone, which may have been one", async () => {
+    // A folder moved or deleted is reported without the `.gitattributes` that was in it.
+    await watched();
+    fs.mkdirSync(path.join(repo, "moved-here"));
+    fs.writeFileSync(path.join(repo, "moved-here", ".gitattributes"), "* merge=ours");
+    touch("moved-here");
+    await settled();
+    fs.rmSync(path.join(repo, "moved-here"), { recursive: true });
+    touch("moved-here");
+    touch("f");
+    await settled();
+    expect(host.payloads).toStrictEqual([full(), full()]);
+  });
+
   it("is not said when too many files changed to ask about them", async () => {
     await watched();
     for (let index = 0; index < 150; index++) {

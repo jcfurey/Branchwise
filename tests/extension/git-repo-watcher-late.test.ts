@@ -106,23 +106,28 @@ it("sends nothing for the events of the action itself, not even for a file it de
   expect(host.notify).not.toHaveBeenCalled();
 });
 
-it.each<[string, () => [string, Kind]]>([
+it.each<[string, { workTree?: true }, () => [string, Kind]]>([
   [
     "saved",
+    { workTree: true },
     () => {
       fs.writeFileSync(path.join(repo, "f"), "regenerated");
       return [path.join(repo, "f"), "changed"];
     }
   ],
   [
+    // What is gone may have been a folder, whose contents are not reported.
     "deleted",
+    {},
     () => {
       fs.rmSync(path.join(repo, "f"));
       return [path.join(repo, "f"), "deleted"];
     }
   ],
   [
+    // The folder that the action deleted counts as well, as the one around it has changed since.
     "moved in with an old date",
+    {},
     () => {
       const file = path.join(repo, "restored");
       fs.writeFileSync(file, "old");
@@ -130,18 +135,21 @@ it.each<[string, () => [string, Kind]]>([
       return [file, "created"];
     }
   ]
-])("refreshes once for a file %s during the quiet period, when it ends", async (_name, change) => {
-  await act();
-  await wait(500);
-  report(...change());
-  await wait(500);
-  expect(host.notify).not.toHaveBeenCalled();
-  await wait(1500);
-  expect(host.notify).toHaveBeenCalledExactlyOnceWith("repo.updated", {
-    path: repo,
-    workTree: true
-  });
-});
+])(
+  "refreshes once for a file %s during the quiet period, when it ends",
+  async (_name, only, change) => {
+    await act();
+    await wait(500);
+    report(...change());
+    await wait(500);
+    expect(host.notify).not.toHaveBeenCalled();
+    await wait(1500);
+    expect(host.notify).toHaveBeenCalledExactlyOnceWith("repo.updated", {
+      path: repo,
+      ...only
+    });
+  }
+);
 
 it("refreshes for a commit made in a terminal during the quiet period", async () => {
   await act();
