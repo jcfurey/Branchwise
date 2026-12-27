@@ -319,7 +319,10 @@ type SavedPlan = RebasePlan & {
   marks?: boolean;
 };
 
-/** The saved plan as JSON, if it is the one of the rebase in progress. */
+/**
+ * The saved plan as JSON, if it is the one of the rebase in progress. One that another rebase left
+ * behind may be damaged, as when the disk was full, and must not keep this one from going on.
+ */
 async function currentPlan(git: SimpleGit) {
   const state = path.join(await gitDirectory(git), "rebase-merge");
   const directory = await helperDirectory(git);
@@ -331,8 +334,15 @@ async function currentPlan(git: SimpleGit) {
   if (saved === null || original === null) {
     return null;
   }
-  const plan = JSON.parse(saved) as SavedPlan;
-  return plan.head === original.trim() && (mark !== null || plan.marks !== true) ? saved : null;
+  if (mark !== null) {
+    return saved;
+  }
+  try {
+    const plan = JSON.parse(saved) as SavedPlan;
+    return plan.head === original.trim() && plan.marks !== true ? saved : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function withRecoveryEditor(git: SimpleGit, args: string[], binary: string) {

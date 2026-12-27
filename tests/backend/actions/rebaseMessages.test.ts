@@ -977,8 +977,8 @@ describe("the messages typed for a rebase", () => {
     return base;
   }
 
-  it("are not used in another one, begun in a terminal after that was aborted there", async () => {
-    const base = await stopped();
+  /** Abort that rebase in a terminal and begin another one there, which stops at the same commit. */
+  function begunAgain(base: string) {
     const two = read(["rev-parse", "main"]);
     read(["rebase", "--abort"]);
     expect(fs.existsSync(helpers())).toBe(true);
@@ -990,10 +990,39 @@ describe("the messages typed for a rebase", () => {
         GIT_EDITOR: "true"
       })
     ).toThrow();
+  }
+
+  it("are not used in another one, begun in a terminal after that was aborted there", async () => {
+    const base = await stopped();
+    begunAgain(base);
     await recover("continue", { contents: "two" });
     expect(await loadOperation(git())).toBeNull();
     expect(messages(`${base}..`)).toEqual(["two"]);
     expect(fs.existsSync(helpers())).toBe(false);
+  });
+
+  it.each(["continue", "skip", "abort"] as const)(
+    "do not keep another one from its %s when a full disk cut them off",
+    async (resolution) => {
+      const base = await stopped();
+      begunAgain(base);
+      fs.truncateSync(path.join(helpers(), "plan.json"));
+      await recover(resolution, { contents: "two" });
+      expect(await loadOperation(git())).toBeNull();
+      expect(messages(`${base}..`)).toEqual(
+        { continue: ["two"], skip: [], abort: ["two", "one"] }[resolution]
+      );
+      expect(fs.existsSync(helpers())).toBe(false);
+    }
+  );
+
+  it("are not left out without a word when they are damaged, and the rebase can be aborted", async () => {
+    const base = await stopped();
+    fs.truncateSync(path.join(helpers(), "plan.json"));
+    await expect(recover("continue", { contents: "two" })).rejects.toThrow();
+    await recover("abort");
+    expect(await loadOperation(git())).toBeNull();
+    expect(messages(`${base}..`)).toEqual(["two", "one"]);
   });
 
   it("are used in one that an earlier version of Branchwise began", async () => {
