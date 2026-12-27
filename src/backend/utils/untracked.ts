@@ -239,7 +239,7 @@ async function untrackedAt(
   // A case-only rename of a tracked file is safe. Ask Git about the names on disk,
   // including all the untracked contents of a directory that would become a file.
   const spelling = onDisk(root);
-  const inTheWay = [...repositories];
+  let inTheWay = [...repositories];
   for (const run of chunks([...standing.values()], CHUNK)) {
     if (inTheWay.length >= limit) {
       break;
@@ -279,8 +279,9 @@ async function untrackedAt(
       const listed = await git.raw(["ls-files", "--others", "-z", "--", ...literal]);
       const files = listed.split("\0").filter(Boolean);
       const looked = names.filter((name) => name !== null);
+      // The files of a large folder are more than one call takes as arguments.
       // eslint-disable-next-line no-await-in-loop
-      inTheWay.push(...(await named(git, root, looked, files)));
+      inTheWay = inTheWay.concat(await named(git, root, looked, files));
     }
   }
   return [...new Set(inTheWay)].slice(0, limit);

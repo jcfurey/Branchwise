@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync }
 import path from "node:path";
 
 import type { SimpleGit } from "simple-git";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { checkoutBranch } from "@/backend/actions/branch";
 import {
@@ -103,6 +103,33 @@ describe("ignored files in the path of an incoming tracked file", () => {
     await expect.soft(change()).rejects.toThrow(/local.txt/);
     expect.soft(head()).toBe(start);
     expect(readFileSync(path.join(repo(), "local.txt"), "utf8")).toBe("private local changes");
+  });
+});
+
+describe("an ignored folder of very many files", () => {
+  const project = freshRepo((dir) => {
+    git(["checkout", "-qb", "topic"], dir);
+    writeFileSync(path.join(dir, "modules"), "incoming");
+    git(["add", "modules"], dir);
+    git(["commit", "-qm", "a file"], dir);
+    git(["checkout", "-q", "main"], dir);
+    writeFileSync(path.join(dir, ".git", "info", "exclude"), "modules\n");
+    mkdirSync(path.join(dir, "modules"));
+    writeFileSync(path.join(dir, "modules", "0"), "mine");
+  });
+
+  it("is named by the refusal to put a file in its place", async () => {
+    const client = createGit(project(), "git");
+    const commitHash = gitOutput(["rev-parse", "topic"], project());
+    // Making this many files takes too long, so that only Git's list of them is long.
+    const files = Array.from({ length: 300_000 }, (_, at) => `modules/${at}\0`).join("");
+    const raw = client.raw.bind(client) as (args: string[]) => Promise<string>;
+    const list = async (args: string[]) => (args.includes("--others") ? files : raw(args));
+    vi.spyOn(client, "raw").mockImplementation(list as unknown as SimpleGit["raw"]);
+    await expect(resetToCommit(client, { commitHash, resetMode: "hard" })).rejects.toThrow(
+      "modules/0, modules/1, "
+    );
+    expect(readFileSync(path.join(project(), "modules", "0"), "utf8")).toBe("mine");
   });
 });
 
