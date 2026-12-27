@@ -28,8 +28,8 @@ Branchwise's history up to 0.9.7, including how it replaced the code it inherite
 
 - The graph no longer stays blank or unstyled after it was closed while loading for the first time, which left an empty copy of its files in VS Code's cache.
 - Rebase, message edits, amending or squashing older commits, cherry-pick, revert, bisect and applying a stash stop before they overwrite or delete an ignored file, such as a `.env` that was once committed, and name it.
-- Hard Reset, checkout, pull, fast-forward and merge no longer overwrite files inside a submodule or another clone that stands in the way. With `submodule.recurse` set, Hard Reset stops rather than discard work in submodules.
-- **Initialize Submodule** stops, and names the files, where it would replace files of yours in the submodule's folder, as Git does for a submodule that was removed from its folder before.
+- Hard Reset, checkout, pull, fast-forward and merge no longer overwrite files inside a submodule or another clone that stands in the way. With `submodule.recurse` set, Hard Reset stops rather than discard work in submodules. It also stops before it deletes a folder of yours that took the place of a tracked file, when all its files are in folders inside it.
+- **Initialize Submodule** stops, and names the files, where it would replace files of yours in the submodule's folder, as Git does for a submodule that was removed from its folder before. **Update to Recorded Revision** stops where it would replace a file that Git ignores in the submodule.
 - Hard Reset also keeps edits to files marked assume-unchanged, and Undo brings them back. It no longer fails when a file was added with intent to add.
 - Undo of a mixed reset leaves sparse checkouts and files hidden from status as they were, instead of showing every file outside the checkout as deleted.
 - Undo of a hard reset works while a submodule has changes or was moved, and restores staged text exactly even when `apply.whitespace` is set.
@@ -38,7 +38,7 @@ Branchwise's history up to 0.9.7, including how it replaced the code it inherite
 - **Undo Restore** works after the restored file was staged, and **Safety Net…** lists the lost commits of older actions even after a newer one lost hundreds.
 - **Continue** after a conflict keeps the whole message of the commit, including lines that start with `#`, and never adds Git's own notes to it, whatever `commit.cleanup`, `commit.verbose` and `core.commentChar` say. The same goes for commits that a Squash or Fixup folds into when some commits of the rebase are skipped, and a commit without a message, or with one in which every line starts with `#`, no longer keeps the operation from finishing.
 - An interactive rebase gives a combined commit exactly the message its box shows, including text typed before a commit became a Squash, and leaves out `squash! …` subjects as Git does. When setting a message fails, such as at signing, **Continue** tries again.
-- A message typed for a rebase that was then aborted in a terminal is no longer used by **Continue** in a later rebase of the same branch.
+- A message typed for a rebase that was then aborted in a terminal is no longer used by **Continue** in a later rebase of the same branch. What such a rebase left behind no longer keeps a later one from going on when a full disk had cut it off.
 - Skipping a reworded or combined commit during a rebase, or resolving it to nothing, no longer writes its message onto the commit before it.
 - **Edit Message…** on an older commit works for a commit that changes nothing and leaves the later commits' messages exactly as they were. When a commit hook refuses the message, the branch stays where it was.
 - A commit message, split or rebase plan is no longer lost when its action is refused. Open the same editor again to go on, as long as the branch has not changed.

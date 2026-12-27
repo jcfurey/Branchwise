@@ -184,8 +184,8 @@ async function startsWith(whole: string, part: string) {
 
 /**
  * The files in the work tree `work` of a repository that checking out `commit` over them would
- * change or remove. An index of its own lets Git compare them as it would after the checkout, with the
- * line endings and filters that `.gitattributes` asks for. Files that only a mode tells apart
+ * change or remove. An index of its own lets Git compare them as it would after the checkout, with
+ * the line endings and filters that `.gitattributes` asks for. Files that only a mode tells apart
  * hold nothing to lose.
  */
 async function differing(

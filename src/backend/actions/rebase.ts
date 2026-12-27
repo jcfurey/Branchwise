@@ -710,7 +710,7 @@ export async function interactiveRebase(
   await protectFromPlan(git, plan, untouched);
   const directory = await helperDirectory(git);
   // A rebase aborted in a terminal left its files here, such as what refused one of its messages.
-  await rm(directory, { recursive: true, force: true });
+  await rm(directory, { recursive: true, force: true, maxRetries: 3 });
   await mkdir(directory, { recursive: true });
   const amended = amendedMessages(
     plan.entries,
