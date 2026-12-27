@@ -702,7 +702,7 @@ describe("workspace overview", () => {
       expect(read(["submodule", "status", "--recursive"])).not.toMatch(/^[-+]/m);
       for (const folder of [module, inner]) {
         expect(fs.readFileSync(path.join(folder, "mine"), "utf8")).toBe("mine");
-        const status = ["status", "--porcelain", "--ignore-submodules=untracked"];
+        const status = ["status", "--porcelain", "-uall", "--ignore-submodules=untracked"];
         expect(read(status, folder)).toBe("?? mine");
       }
     });
