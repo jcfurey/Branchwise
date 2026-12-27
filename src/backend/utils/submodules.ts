@@ -55,8 +55,8 @@ export async function protectFromInitializing(
   // A submodule's address comes from others. `git submodule` says so to what it starts, and Git
   // then fetches only over the protocols that are always allowed.
   const variables = { GIT_OPTIONAL_LOCKS: "0", GIT_PROTOCOL_FROM_USER: "0" };
-  const run = (args: string[], env = {}) =>
-    runGit(git, args, binary, { ...gitEnvironment(), ...variables, ...env });
+  const run = (args: string[], env = {}, input = "") =>
+    runGit(git, args, binary, { ...gitEnvironment(), ...variables, ...env }, false, input);
 
   /** What `submodule` would replace in its folder, as paths from the root, folders with a slash. */
   const inTheWay = async ({ at, directory, commit: target }: Submodule): Promise<string[]> => {
@@ -85,8 +85,8 @@ export async function protectFromInitializing(
         return [];
       }
     }
-    const inside = (args: string[], env = {}) =>
-      run([`--git-dir=${own}`, `--work-tree=${folder}`, ...args], env);
+    const inside = (args: string[], env = {}, input = "") =>
+      run([`--git-dir=${own}`, `--work-tree=${folder}`, ...args], env, input);
     const has = () =>
       inside(["cat-file", "-e", `${target}^{commit}`]).then(
         () => true,
@@ -95,10 +95,11 @@ export async function protectFromInitializing(
     let known = target !== null && (await has());
     if (target !== null && !known) {
       // Git would fetch it now, in the submodule's folder and in these two steps. What the commit
-      // replaces can only be told once it is here. If that fails, the update says why.
-      for (const from of [[], ["origin", target]]) {
+      // replaces can only be told once it is here. If that fails, the update says why. Named on
+      // standard input, the commit comes from the remote that Git picks, whatever its name is.
+      for (const from of [[], ["--no-all", "--stdin"]]) {
         // eslint-disable-next-line no-await-in-loop
-        await inside(["-C", folder, "fetch", "--quiet", ...from]).catch(() => {});
+        await inside(["-C", folder, "fetch", "--quiet", ...from], {}, target).catch(() => {});
         // eslint-disable-next-line no-await-in-loop
         if ((known = await has())) {
           break;

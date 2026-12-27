@@ -109,15 +109,18 @@ export async function readDirectory(git: SimpleGit) {
  * for network commands. Git never prompts on a terminal, which nobody can answer here; it fails
  * instead. Cancelling the client's abort signal stops the process and those it started. With
  * `untilGone`, the answer then waits for them to end, so that the caller can tidy up after them.
+ * `input` goes to the command's standard input.
  */
 export async function runGit(
   git: SimpleGit,
   args: string[],
   binary = gitProcessOf(git)?.gitPath ?? "git",
   env: NodeJS.ProcessEnv = gitEnvironment(),
-  untilGone = false
+  untilGone = false,
+  input = ""
 ) {
-  return runIn(await topLevel(git), git, args, binary, env, { untilGone });
+  const options = { untilGone, input: Buffer.from(input) };
+  return runIn(await topLevel(git), git, args, binary, env, options);
 }
 
 /**

@@ -743,6 +743,19 @@ describe("workspace overview", () => {
       expect(fs.readFileSync(path.join(module, "moved", "file"), "utf8")).toBe("mine");
     });
 
+    it("fetches a commit that no branch has from a remote that is not called origin", async () => {
+      const source = read(["config", "--file", ".gitmodules", "submodule.module.url"]);
+      read(["config", "uploadpack.allowAnySHA1InWant", "true"], source);
+      const recorded = commit("later", "later", "later", source);
+      read(["reset", "-q", "--hard", "HEAD^"], source);
+      read(["update-index", "--cacheinfo", `160000,${recorded},module`]);
+      read(["remote", "rename", "origin", "upstream"], module);
+      fs.writeFileSync(path.join(repo, ".git", "modules", "module", "info", "exclude"), "later\n");
+      write("module/later", "mine");
+      await expect(initialize()).rejects.toThrow("module/later. Move");
+      expect(fs.readFileSync(path.join(module, "later"), "utf8")).toBe("mine");
+    });
+
     it("does not fetch its commit over a protocol that Git refuses for submodules", async () => {
       const source = read(["config", "--file", ".gitmodules", "submodule.module.url"]);
       const recorded = commit("later", "later", "later", source);
