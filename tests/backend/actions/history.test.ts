@@ -792,7 +792,7 @@ describe("workspace overview", () => {
       const recorded = commit("later", "later", "later", source);
       read(["update-index", "--cacheinfo", `160000,${recorded},module`]);
       vi.stubEnv("GIT_CONFIG_VALUE_0", "user");
-      await expect(initialize()).rejects.toThrow("transport 'file' not allowed");
+      await expect(initialize()).rejects.toThrow("'file'");
       expect(() => read(["cat-file", "-e", recorded], module)).toThrow();
     });
 

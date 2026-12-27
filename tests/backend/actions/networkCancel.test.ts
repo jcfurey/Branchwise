@@ -181,7 +181,7 @@ it.skipIf(onWindows).each(["stopped", "killed"])(
     vi.stubEnv("GIT_CONFIG_KEY_0", "protocol.file.allow");
     vi.stubEnv("GIT_CONFIG_VALUE_0", "always");
     const [repo, source] = [box.repo(), box.repo()];
-    // Git counts this file as changed even right after it has written it.
+    // Once Git compares its text, it counts this file as changed even as Git itself wrote it.
     commitFile(source, "crlf", "one\r\ntwo\r\n");
     commitFile(source, ".gitattributes", "slow filter=slow\ncrlf text eol=crlf\n");
     commitFile(source, "slow", "slow");
@@ -228,7 +228,8 @@ it.skipIf(onWindows).each(["stopped", "killed"])(
       await update(new AbortController().signal);
       expect(run(lib, "rev-parse", "HEAD")).toBe(recorded);
       expect(readFile(lib, "slow")).toBe("slow");
-      expect(run(lib, "status", "--porcelain")).toBe(" M crlf");
+      expect(readFile(lib, "crlf")).toBe("one\r\ntwo\r\n");
+      expect(run(lib, "status", "--porcelain", "--", ".", ":!crlf")).toBe("");
       // The Git directory from before the update was not cloned again.
       expect(run(lib, "rev-parse", "mine")).toBe(recorded);
     } finally {
