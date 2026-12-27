@@ -1,4 +1,4 @@
-import { lstat, mkdtemp, readdir, rm } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -7,7 +7,7 @@ import type { SimpleGit } from "simple-git";
 
 import { createGit, gitEnvironment, gitProcessOf } from "@/backend/gitClient";
 import { runGit } from "@/backend/utils/runGit";
-import { NAMED_FILES, untrackedInChanges } from "@/backend/utils/untracked";
+import { CHUNK, chunks, NAMED_FILES, untrackedInChanges } from "@/backend/utils/untracked";
 
 /** A submodule that an update is about to check out. */
 type Submodule = {
@@ -96,7 +96,6 @@ export async function protectFromInitializing(
       for (const from of [[], ["origin", target]]) {
         // eslint-disable-next-line no-await-in-loop
         await inside(["-C", folder, "fetch", "--quiet", ...from]).catch(() => {});
-        signal?.throwIfAborted();
         // eslint-disable-next-line no-await-in-loop
         if ((known = await has())) {
           break;
@@ -149,6 +148,8 @@ export async function protectFromInitializing(
     directory: path.join(directory.replace(/\n$/, ""), "modules", name),
     commit
   });
+  // Stopped halfway, the search cannot tell what is in the way.
+  signal?.throwIfAborted();
   if (files.length > 0) {
     throw new Error(
       l10n.t(
@@ -164,6 +165,21 @@ export async function protectFromInitializing(
 async function holdsFiles(folder: string) {
   const found = await readdir(folder, { recursive: true, withFileTypes: true });
   return found.some((entry) => !entry.isDirectory());
+}
+
+/** Whether the regular file `whole` starts with all that the regular file `part` holds. */
+async function startsWith(whole: string, part: string) {
+  try {
+    const [all, some] = await Promise.all([lstat(whole), lstat(part)]);
+    if (!all.isFile() || !some.isFile() || some.size > all.size) {
+      return false;
+    }
+    const [text, start] = await Promise.all([readFile(whole), readFile(part)]);
+    return text.subarray(0, start.length).equals(start);
+  } catch {
+    // Git could not write it, or it is too large to read at once.
+    return false;
+  }
 }
 
 /**
@@ -186,6 +202,9 @@ async function differing(
         [
           "-c",
           "core.fileMode=false",
+          // Without this, Git names every file that it has not looked at since the index was made.
+          "-c",
+          "diff.autoRefreshIndex=true",
           "diff",
           "--name-only",
           "--diff-filter=MT",
@@ -199,11 +218,32 @@ async function differing(
       // empty folders also leaves out one whose files are all in folders inside it.
       inside(["ls-files", "--killed", "--directory", "-z"], env)
     ]);
-    const names = [...new Set([...changed.split("\0"), ...killed.split("\0")])].filter(Boolean);
-    const lost = await Promise.all(
+    const names = [...new Set(killed.split("\0"))].filter(Boolean);
+    const full = await Promise.all(
       names.map(async (name) => !name.endsWith("/") || (await holdsFiles(path.join(work, name))))
     );
-    return names.filter((_name, at) => lost[at]);
+    const lost = new Set(names.filter((_name, at) => full[at]));
+    // Some files count as changed as soon as Git has written them, such as one that was committed
+    // with other line endings than `.gitattributes` asks for, and a stopped checkout leaves one
+    // cut short. Git writes the changed files elsewhere to show that nothing else is in them.
+    const written = path.join(folder, "files");
+    for (const run of chunks(changed.split("\0").filter(Boolean), CHUNK)) {
+      if (lost.size >= NAMED_FILES) {
+        break;
+      }
+      /* eslint-disable no-await-in-loop */
+      await mkdir(written);
+      const args = [`--work-tree=${written}`, "checkout-index", "--quiet", "--", ...run];
+      await inside(args, env).catch(() => {});
+      for (const file of run) {
+        if (!(await startsWith(path.join(written, file), path.join(work, file)))) {
+          lost.add(file);
+        }
+      }
+      await rm(written, { recursive: true, force: true });
+      /* eslint-enable no-await-in-loop */
+    }
+    return [...lost];
   } finally {
     await rm(folder, { recursive: true, force: true });
   }

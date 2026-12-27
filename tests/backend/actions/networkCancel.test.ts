@@ -181,7 +181,9 @@ it.skipIf(onWindows).each(["stopped", "killed"])(
     vi.stubEnv("GIT_CONFIG_KEY_0", "protocol.file.allow");
     vi.stubEnv("GIT_CONFIG_VALUE_0", "always");
     const [repo, source] = [box.repo(), box.repo()];
-    commitFile(source, ".gitattributes", "slow filter=slow\n");
+    // Git counts this file as changed even right after it has written it.
+    commitFile(source, "crlf", "one\r\ntwo\r\n");
+    commitFile(source, ".gitattributes", "slow filter=slow\ncrlf text eol=crlf\n");
     commitFile(source, "slow", "slow");
     run(repo, "submodule", "add", source, "lib");
     run(repo, "commit", "-m", "add lib");
@@ -218,12 +220,15 @@ it.skipIf(onWindows).each(["stopped", "killed"])(
       }
       expect(await outcome).toBe(how);
       expect(run(repo, "submodule", "status")).toBe(`-${recorded} lib`);
+      expect(readFile(lib, "crlf")).toBe("one\r\ntwo\r\n");
 
       fs.rmSync(marker);
+      // A stop while Git writes a file leaves it cut short.
+      fs.writeFileSync(path.join(lib, "slow"), "sl");
       await update(new AbortController().signal);
       expect(run(lib, "rev-parse", "HEAD")).toBe(recorded);
       expect(readFile(lib, "slow")).toBe("slow");
-      expect(run(lib, "status", "--porcelain")).toBe("");
+      expect(run(lib, "status", "--porcelain")).toBe(" M crlf");
       // The Git directory from before the update was not cloned again.
       expect(run(lib, "rev-parse", "mine")).toBe(recorded);
     } finally {

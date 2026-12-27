@@ -6,11 +6,11 @@ import type { SimpleGit } from "simple-git";
 
 import { readGitWithInput } from "@/backend/utils/runGit";
 
-/** How many paths one `git ls-files` is asked about, which keeps its command line short. */
-const CHUNK = 100;
+/** How many paths one Git process is asked about, which keeps its command line short. */
+export const CHUNK = 100;
 
 /** `values` in runs of at most `size`. */
-function chunks<T>(values: T[], size: number) {
+export function chunks<T>(values: T[], size: number) {
   const runs: T[][] = [];
   for (let at = 0; at < values.length; at += size) {
     runs.push(values.slice(at, at + size));
