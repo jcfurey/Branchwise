@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -187,12 +188,23 @@ describe("the history of a range of lines", () => {
   });
 
   it(`lists at most ${LINE_HISTORY_LIMIT} commits, a page at a time`, async () => {
-    const file = path.join(repo(), "a.txt");
-    for (let index = 0; index < LINE_HISTORY_LIMIT + 5; index++) {
-      fs.writeFileSync(file, `version ${index}\n`);
-      git(["add", "a.txt"], repo());
-      git(["commit", "-q", "-m", `version ${index}`], repo());
-    }
+    // One fast-import builds every commit. Two Git processes for each would take up to a minute
+    // on Windows.
+    const parent = gitOutput(["rev-parse", "HEAD"], repo());
+    const data = (text: string) => `data ${text.length}\n${text}`;
+    const stream = Array.from({ length: LINE_HISTORY_LIMIT + 5 }, (_, index) =>
+      [
+        "commit refs/heads/main",
+        `mark :${index + 1}`,
+        `committer T <t@t.com> ${1_700_000_000 + index} +0000`,
+        data(`version ${index}`),
+        index === 0 ? `from ${parent}` : `from :${index}`,
+        "M 100644 inline a.txt",
+        data(`version ${index}\n`),
+        ""
+      ].join("\n")
+    ).join("\n");
+    execFileSync("git", ["fast-import", "--quiet"], { cwd: repo(), input: stream });
     const filter = lineFilter("a.txt", "1,1");
     const first = await loadHistory(client(), filter, 0);
     const second = await loadHistory(client(), filter, 100);
@@ -202,7 +214,7 @@ describe("the history of a range of lines", () => {
     expect(third.entries).toEqual([]);
     expect(first.entries[0]!.message).toBe(`version ${LINE_HISTORY_LIMIT + 4}`);
     expect(second.entries.at(-1)!.message).toBe("version 5");
-  }, 60_000);
+  });
 
   it("narrows by message and author, and is never narrowed to a branch's tip", async () => {
     commit("first", { "a.txt": lines() });
