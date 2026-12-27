@@ -743,6 +743,15 @@ describe("workspace overview", () => {
       expect(fs.readFileSync(path.join(module, "moved", "file"), "utf8")).toBe("mine");
     });
 
+    it("does not fetch its commit over a protocol that Git refuses for submodules", async () => {
+      const source = read(["config", "--file", ".gitmodules", "submodule.module.url"]);
+      const recorded = commit("later", "later", "later", source);
+      read(["update-index", "--cacheinfo", `160000,${recorded},module`]);
+      vi.stubEnv("GIT_CONFIG_VALUE_0", "user");
+      await expect(initialize()).rejects.toThrow("transport 'file' not allowed");
+      expect(() => read(["cat-file", "-e", recorded], module)).toThrow();
+    });
+
     it("is not initialized over any file while its commit cannot be fetched", async () => {
       const source = read(["config", "--file", ".gitmodules", "submodule.module.url"]);
       const recorded = commit("later", "later", "later", source);

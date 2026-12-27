@@ -52,8 +52,11 @@ export async function protectFromInitializing(
   binary: string
 ) {
   const signal = gitProcessOf(git)?.abort;
+  // A submodule's address comes from others. `git submodule` says so to what it starts, and Git
+  // then fetches only over the protocols that are always allowed.
+  const variables = { GIT_OPTIONAL_LOCKS: "0", GIT_PROTOCOL_FROM_USER: "0" };
   const run = (args: string[], env = {}) =>
-    runGit(git, args, binary, { ...gitEnvironment(), GIT_OPTIONAL_LOCKS: "0", ...env });
+    runGit(git, args, binary, { ...gitEnvironment(), ...variables, ...env });
 
   /** What `submodule` would replace in its folder, as paths from the root, folders with a slash. */
   const inTheWay = async ({ at, directory, commit: target }: Submodule): Promise<string[]> => {
