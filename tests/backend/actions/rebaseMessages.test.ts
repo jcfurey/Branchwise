@@ -1035,6 +1035,35 @@ describe("the messages typed for a rebase", () => {
     await recover("continue", { contents: "two" });
     expect(messages(`${base}..`)).toEqual(["typed"]);
   });
+
+  it.each(["continue", "skip"] as const)(
+    "do not matter to a %s in a rebase that a version before 0.20 began",
+    async (resolution) => {
+      const base = head();
+      commit("g", "g");
+      commit("f", "one");
+      commit("f", "two");
+      await expect(
+        interactive(base, ([g, one, two]) => [
+          g!,
+          { ...one!, action: "drop" },
+          { ...two!, action: "squash" }
+        ])
+      ).rejects.toThrow();
+      const state = path.join(repo(), ".git", "rebase-merge");
+      const file = path.join(helpers(), "plan.json");
+      const { marks, amend, others, hooks, ...plan } = JSON.parse(fs.readFileSync(file, "utf8"));
+      expect([marks, hooks]).toEqual([true, false]);
+      expect(Object.keys(amend)).toEqual(Object.keys(others));
+      fs.writeFileSync(file, JSON.stringify(plan));
+      fs.rmSync(path.join(state, "branchwise-plan"));
+      const todo = path.join(state, "git-rebase-todo");
+      fs.writeFileSync(todo, fs.readFileSync(todo, "utf8").replace(/^exec .*\n/gm, ""));
+      await recover(resolution, { contents: "two" });
+      expect(await loadOperation(git())).toBeNull();
+      expect(subjects(`${base}..`)).toBe("g");
+    }
+  );
 });
 
 it("keeps typed text readable when commits are stored in another encoding", async () => {

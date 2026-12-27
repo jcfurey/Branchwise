@@ -313,7 +313,8 @@ async function runWithHelpers(
 
 /** A plan as Branchwise keeps it for the time of its rebase. */
 type SavedPlan = RebasePlan & {
-  amend: Record<string, string | null>;
+  /** The messages from `amendedMessages`. Versions before 0.20 kept no such list. */
+  amend?: Record<string, string | null>;
   others: Record<string, string>;
   /** Whether the rebase it is for holds the file `PLANNED`. Earlier versions wrote none. */
   marks?: boolean;
@@ -425,7 +426,7 @@ async function leaveOutStopped(git: SimpleGit, state: string, skipped: boolean) 
   const entry = plan.entries.find(({ hash }) => hash.startsWith(stopped));
   const run = foldedRuns(plan.entries).find((commits) => commits.includes(entry!));
   const first = run?.[0];
-  if (entry?.action !== "squash" || first === undefined || !Object.hasOwn(plan.amend, first.hash)) {
+  if (entry?.action !== "squash" || !first || plan.amend?.[first.hash] === undefined) {
     return undefined;
   }
   // The commit that HEAD was at when Git stopped. It is another one when the stopped commit was
