@@ -662,7 +662,7 @@
   "Enter a valid tag name.": "请输入有效的标签名称。",
   "Check out branch '{0}' before running this operation.": "运行此操作前请先检出分支“{0}”。",
   "The branch changed. Refresh the graph and try again.": "分支已更改。请刷新分支图后重试。",
-  "A submodule or another repository is in a folder where Git would write files: {0}. Move or delete that folder first.": "Git 要写入文件的文件夹中有子模块或其他仓库：{0}。请先移走或删除该文件夹。",
+  "A submodule or another repository is in a folder where Git would write files: {0}. Move or delete what is in that folder first.": "Git 要写入文件的文件夹中有子模块或其他仓库：{0}。请先移走或删除该文件夹中的内容。",
   "Files are in the way of the submodule {0}: {1}. Move or delete them first.": "子模块 {0} 的文件夹中已有会妨碍检出的文件：{1}。请先移走或删除这些文件。",
   "These files could be overwritten. Stash untracked files and move ignored files first. {0}": "以下文件可能被覆盖。请先将未跟踪的文件存入暂存记录，并移走已忽略的文件。{0}",
   "Invalid history page.": "无效的历史页码。",

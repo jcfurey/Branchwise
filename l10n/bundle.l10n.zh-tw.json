@@ -662,7 +662,7 @@
   "Enter a valid tag name.": "請輸入有效的標籤名稱。",
   "Check out branch '{0}' before running this operation.": "執行此操作前請先簽出分支「{0}」。",
   "The branch changed. Refresh the graph and try again.": "分支已變更。請重新整理分支圖後再試一次。",
-  "A submodule or another repository is in a folder where Git would write files: {0}. Move or delete that folder first.": "Git 要寫入檔案的資料夾中有子模組或其他儲存庫：{0}。請先移走或刪除該資料夾。",
+  "A submodule or another repository is in a folder where Git would write files: {0}. Move or delete what is in that folder first.": "Git 要寫入檔案的資料夾中有子模組或其他儲存庫：{0}。請先移走或刪除該資料夾中的內容。",
   "Files are in the way of the submodule {0}: {1}. Move or delete them first.": "子模組 {0} 的資料夾中已有會妨礙簽出的檔案：{1}。請先移走或刪除這些檔案。",
   "These files could be overwritten. Stash untracked files and move ignored files first. {0}": "以下檔案可能會被覆寫。請先將未追蹤的檔案存入暫存紀錄，並移走已忽略的檔案。{0}",
   "Invalid history page.": "無效的歷史頁碼。",

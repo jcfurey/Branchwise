@@ -18,7 +18,6 @@ export function chunks<T>(values: T[], size: number) {
   return runs;
 }
 
-/** What stands where Git would write a file, as paths from the repository's root. */
 /** Whether anything but folders is in `folder`, at any depth. */
 export async function holdsFiles(folder: string) {
   const found = await readdir(folder, { recursive: true, withFileTypes: true });
@@ -33,6 +32,7 @@ function submodulesAmong(entries: string) {
     .map((entry) => entry.slice(entry.indexOf("\t") + 1));
 }
 
+/** What stands where Git would write a file, as paths from the repository's root. */
 type Standing = {
   path: string;
   folder: boolean;
@@ -338,7 +338,7 @@ export function refuseRepositories(files: string[]) {
   if (repositories.length > 0) {
     throw new Error(
       l10n.t(
-        "A submodule or another repository is in a folder where Git would write files: {0}. Move or delete that folder first.",
+        "A submodule or another repository is in a folder where Git would write files: {0}. Move or delete what is in that folder first.",
         repositories.join(", ")
       )
     );

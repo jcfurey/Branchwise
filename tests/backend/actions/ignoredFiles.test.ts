@@ -236,7 +236,7 @@ describe("files in the folder of a submodule that is not initialized", () => {
   });
 
   it.each(Object.entries(actions))(
-    "are kept by %s when the submodule is initialized",
+    "are kept by %s when the submodule is initialized, until its folder is empty",
     async (_name, action) => {
       const lib = path.join(project(), "lib");
       git(["clone", "-q", "--no-checkout", project(), path.join(project(), "clone")], project());
@@ -245,10 +245,17 @@ describe("files in the folder of a submodule that is not initialized", () => {
       // Without this, a pull and a fast-forward are not offered while it holds untracked files.
       git(["config", "diff.ignoreSubmodules", "all"], project());
       const start = at("HEAD");
-      const change = action(createGit(project(), "git"), "file");
-      await expect(change).rejects.toThrow(": lib/. Move");
+      const change = () => action(createGit(project(), "git"), "file");
+      await expect(change()).rejects.toThrow(": lib/. Move");
       expect(at("HEAD")).toBe(start);
       expect(readFileSync(path.join(lib, "folder", "note"), "utf8")).toBe("mine");
+
+      // As the refusal advises. Without the folder, Git would count the submodule as deleted.
+      git(["config", "--unset", "diff.ignoreSubmodules"], project());
+      rmSync(lib, { recursive: true, maxRetries: 5, retryDelay: 100 });
+      mkdirSync(lib);
+      await change();
+      expect(readFileSync(lib, "utf8")).toBe("theirs");
     }
   );
 });

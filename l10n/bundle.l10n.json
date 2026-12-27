@@ -882,7 +882,7 @@
   "The local or fetched remote branch changed. Refresh the preview.": "The local or fetched remote branch changed. Refresh the preview.",
   "Check out branch '{0}' before running this operation.": "Check out branch '{0}' before running this operation.",
   "The branch changed. Refresh the graph and try again.": "The branch changed. Refresh the graph and try again.",
-  "A submodule or another repository is in a folder where Git would write files: {0}. Move or delete that folder first.": "A submodule or another repository is in a folder where Git would write files: {0}. Move or delete that folder first.",
+  "A submodule or another repository is in a folder where Git would write files: {0}. Move or delete what is in that folder first.": "A submodule or another repository is in a folder where Git would write files: {0}. Move or delete what is in that folder first.",
   "These files could be overwritten. Stash untracked files and move ignored files first. {0}": "These files could be overwritten. Stash untracked files and move ignored files first. {0}",
   "Files are in the way of the submodule {0}: {1}. Move or delete them first.": "Files are in the way of the submodule {0}: {1}. Move or delete them first.",
   "Invalid history page.": "Invalid history page.",
