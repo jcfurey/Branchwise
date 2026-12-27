@@ -58,6 +58,10 @@ export async function protectFromInitializing(
   const run = (args: string[], env = {}, input = "") =>
     runGit(git, args, binary, { ...gitEnvironment(), ...variables, ...env }, false, input);
 
+  // Like Git, fetch in one submodule after the other. A server may turn away many connections at
+  // once, and each may ask for a password.
+  let fetching: Promise<unknown> = Promise.resolve();
+
   /** What `submodule` would replace in its folder, as paths from the root, folders with a slash. */
   const inTheWay = async ({ at, directory, commit: target }: Submodule): Promise<string[]> => {
     const folder = path.join(root, at);
@@ -97,14 +101,19 @@ export async function protectFromInitializing(
       // Git would fetch it now, in the submodule's folder and in these two steps. What the commit
       // replaces can only be told once it is here. If that fails, the update says why. Named on
       // standard input, the commit comes from the remote that Git picks, whatever its name is.
-      for (const from of [[], ["--no-all", "--stdin"]]) {
-        // eslint-disable-next-line no-await-in-loop
-        await inside(["-C", folder, "fetch", "--quiet", ...from], {}, target).catch(() => {});
-        // eslint-disable-next-line no-await-in-loop
-        if ((known = await has())) {
-          break;
+      const fetched = fetching.then(async () => {
+        for (const from of [[], ["--no-all", "--stdin"]]) {
+          // eslint-disable-next-line no-await-in-loop
+          await inside(["-C", folder, "fetch", "--quiet", ...from], {}, target).catch(() => {});
+          // eslint-disable-next-line no-await-in-loop
+          if (await has()) {
+            return true;
+          }
         }
-      }
+        return false;
+      });
+      fetching = fetched;
+      known = await fetched;
     }
     if (!initialized && !known) {
       return found.map((entry) => `${at}/${entry.name}${entry.isDirectory() ? "/" : ""}`);

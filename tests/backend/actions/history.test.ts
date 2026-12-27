@@ -756,6 +756,37 @@ describe("workspace overview", () => {
       expect(fs.readFileSync(path.join(module, "later"), "utf8")).toBe("mine");
     });
 
+    it("fetches in one submodule after the other", async () => {
+      const source = read(["config", "--file", ".gitmodules", "submodule.other name.url"], module);
+      read(["submodule", "add", source, "second"], module);
+      read(["commit", "-m", "second"], module);
+      const later = commit("later", "later", "later", source);
+      for (const name of ["inner", "second"]) {
+        read(["update-index", "--cacheinfo", `160000,${later},${name}`], module);
+      }
+      read(["commit", "-m", "later"], module);
+      const recorded = read(["rev-parse", "HEAD"], module);
+      read(["branch", "newer"], module);
+      read(["add", "module"]);
+      read(["reset", "-q", "--hard", "HEAD^"], module);
+      // This server turns away a second connection while it answers the first.
+      const busy = path.join(source, "busy").replaceAll("\\", "/");
+      const server = path.join(source, "server").replaceAll("\\", "/");
+      fs.writeFileSync(
+        server,
+        `mkdir "${busy}" || exit 1\nsleep 0.5\ngit upload-pack "$@"\nrmdir "${busy}"\n`
+      );
+      for (const folder of [inner, path.join(module, "second")]) {
+        read(["config", "remote.origin.uploadpack", `sh "${server}"`], folder);
+        const directory = read(["rev-parse", "--absolute-git-dir"], folder);
+        fs.writeFileSync(path.join(directory, "info", "exclude"), "later\n");
+        fs.writeFileSync(path.join(folder, "later"), "mine");
+      }
+      await expect(
+        run({ kind: "submodule", operation: "update", path: "module", recorded })
+      ).rejects.toThrow("module: module/inner/later, module/second/later. Move");
+    });
+
     it("does not fetch its commit over a protocol that Git refuses for submodules", async () => {
       const source = read(["config", "--file", ".gitmodules", "submodule.module.url"]);
       const recorded = commit("later", "later", "later", source);
