@@ -129,7 +129,9 @@ export async function untrackedInTheWay(
 ) {
   const [diff, killed] = await Promise.all([
     git.raw(["diff", "--cached", "--raw", "--no-renames", "--diff-filter=DT", "-z", target, "--"]),
-    git.raw(["ls-files", "--killed", "--directory", "--no-empty-directory", "-z"])
+    // Git's own option to leave out empty folders also leaves out one whose files are all in
+    // folders inside it. The files in each folder are listed below, which leaves out empty ones.
+    git.raw(["ls-files", "--killed", "--directory", "-z"])
   ]);
   const fields = diff.split("\0");
   let written: string[] = [];

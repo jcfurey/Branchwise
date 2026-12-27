@@ -1126,21 +1126,26 @@ describe("what a reset would destroy", () => {
     expect(fs.readFileSync(path.join(repo, "docs", "guide"), "utf8")).toBe("guide as committed");
   });
 
-  it.each([false, true])(
-    "keeps an untracked directory replacing a tracked file (assume-unchanged: %s)",
-    async (assumed) => {
+  it.each([
+    [false, "notes"],
+    [true, "notes"],
+    [false, "deep/notes"]
+  ])(
+    "keeps an untracked directory replacing a tracked file (assume-unchanged: %s, holding %s)",
+    async (assumed, file) => {
       const target = hash("HEAD");
       if (assumed) {
         read(["update-index", "--assume-unchanged", "f"]);
       }
       fs.renameSync(path.join(repo, "f"), path.join(repo, "original"));
-      fs.mkdirSync(path.join(repo, "f"));
-      write("f/notes", "never committed");
-      fs.writeFileSync(path.join(repo, ".git", "info", "exclude"), "f/notes\n");
+      const kept = path.join(repo, "f", file);
+      fs.mkdirSync(path.dirname(kept), { recursive: true });
+      fs.writeFileSync(kept, "never committed");
+      fs.writeFileSync(path.join(repo, ".git", "info", "exclude"), `f/${file}\n`);
       await expect(
         act({ command: "resetToCommit", resetMode: "hard", commitHash: target })
       ).rejects.toThrow(/untracked/);
-      expect(fs.readFileSync(path.join(repo, "f", "notes"), "utf8")).toBe("never committed");
+      expect(fs.readFileSync(kept, "utf8")).toBe("never committed");
       expect(await readSafetyJournal(git())).toEqual([]);
     }
   );
