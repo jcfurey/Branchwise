@@ -133,7 +133,12 @@ export async function protectFromInitializing(
         });
       }
     );
-    return [...replaced.map((file) => `${at}/${file}`), ...(await Promise.all(nested)).flat()];
+    const files = [
+      ...replaced.map((file) => `${at}/${file}`),
+      ...(await Promise.all(nested)).flat()
+    ];
+    // A file in place of a submodule can be found from both sides.
+    return [...new Set(files)];
   };
 
   const [directory, written, staged] = await Promise.all([

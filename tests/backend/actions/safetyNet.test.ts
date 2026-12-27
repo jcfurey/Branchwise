@@ -1338,6 +1338,28 @@ describe("what a reset would destroy", () => {
     expect(await readSafetyJournal(git())).toEqual([]);
   });
 
+  it.each(["lib", "lib/sub"])(
+    "refuses a hard reset over an untracked file where the submodule %s goes",
+    async (at) => {
+      const base = hash("HEAD");
+      addSubmodule(at);
+      const target = hash("HEAD");
+      read(["reset", "-q", "--hard", base]);
+      fs.rmSync(path.join(repo, "lib"), { recursive: true, force: true });
+      write("lib", "never committed");
+      const reset = () => act({ command: "resetToCommit", commitHash: target, resetMode: "hard" });
+      await expect(reset()).rejects.toThrow(/untracked files.*: lib\./);
+      expect(fs.readFileSync(path.join(repo, "lib"), "utf8")).toBe("never committed");
+
+      // A folder there stays, with all that is in it.
+      fs.rmSync(path.join(repo, "lib"));
+      fs.mkdirSync(path.join(repo, at), { recursive: true });
+      write(`${at}/notes`, "never committed");
+      await reset();
+      expect(fs.readFileSync(path.join(repo, at, "notes"), "utf8")).toBe("never committed");
+    }
+  );
+
   it("allows a hard reset that only adds a file beside those of a submodule", async () => {
     fs.mkdirSync(path.join(repo, "lib"));
     const target = commit("lib/new", "from before the submodule");

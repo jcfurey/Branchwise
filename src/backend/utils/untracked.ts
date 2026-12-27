@@ -135,10 +135,11 @@ export async function untrackedInTheWay(
   ]);
   const fields = diff.split("\0");
   let written: string[] = [];
+  const submodules = new Set<string>();
   for (let index = 0; index + 1 < fields.length; index += 2) {
-    // A submodule is a folder Git leaves alone, whatever it holds.
-    if (!fields[index]!.startsWith(":160000 ")) {
-      written.push(fields[index + 1]!);
+    written.push(fields[index + 1]!);
+    if (fields[index]!.startsWith(":160000 ")) {
+      submodules.add(fields[index + 1]!);
     }
   }
   if (operation === "merge" && written.length > 0) {
@@ -182,7 +183,7 @@ export async function untrackedInTheWay(
       }
     }
   }
-  return untrackedAt(git, written, limit);
+  return untrackedAt(git, written, submodules, limit);
 }
 
 /**
@@ -190,8 +191,16 @@ export async function untrackedInTheWay(
  * `written`: at most `limit` of them. A submodule or nested clone in the way is named by its
  * folder with a slash at the end. Git does not look inside another repository, so nothing it
  * lists here would tell of the files there.
+ *
+ * Those of `written` that are in `submodules` are submodules. Git makes a folder for each. It
+ * leaves one that is there alone, whatever it holds, but replaces a file there or above it.
  */
-async function untrackedAt(git: SimpleGit, written: string[], limit: number) {
+async function untrackedAt(
+  git: SimpleGit,
+  written: string[],
+  submodules: Set<string>,
+  limit: number
+) {
   if (written.length === 0) {
     return [];
   }
@@ -201,7 +210,10 @@ async function untrackedAt(git: SimpleGit, written: string[], limit: number) {
   const repositories = new Set<string>();
   for (const run of chunks(written, CHUNK)) {
     // eslint-disable-next-line no-await-in-loop
-    for (const found of await Promise.all(run.map(standsAt))) {
+    for (const [at, found] of (await Promise.all(run.map(standsAt))).entries()) {
+      if (found?.folder && submodules.has(run[at]!)) {
+        continue;
+      }
       if (found?.repository) {
         repositories.add(found.repository + "/");
       } else if (found) {
@@ -343,19 +355,27 @@ export async function untrackedInChanges(
   const fields = output.split("\0");
   const written = new Set<string>();
   const replaced = new Set<string>();
+  const submodules = new Set<string>();
   for (let index = 0; index + 1 < fields.length; index += 2) {
+    const file = fields[index + 1]!;
     const modes = fields[index]!.slice(1).split(" ", 2);
     // A submodule is a folder Git leaves alone, whatever it holds, unless a file replaces it.
     if ((how === "visit" ? modes : modes.slice(1)).some((mode) => !/^(?:00|16)0000$/.test(mode))) {
-      (modes.includes("160000") ? replaced : written).add(fields[index + 1]!);
+      (modes.includes("160000") ? replaced : written).add(file);
+    } else {
+      submodules.add(file);
     }
   }
-  if (written.size > 0) {
+  for (const file of [...replaced, ...written]) {
+    submodules.delete(file);
+  }
+  if (written.size + submodules.size > 0) {
     for (const file of (await git.raw(["ls-files", "-z"])).split("\0")) {
       written.delete(file);
+      submodules.delete(file);
     }
   }
-  return untrackedAt(git, [...replaced, ...written], NAMED_FILES);
+  return untrackedAt(git, [...replaced, ...written, ...submodules], submodules, NAMED_FILES);
 }
 
 /** Refuse before Git works through `changes` when it would replace a local file on the way. */

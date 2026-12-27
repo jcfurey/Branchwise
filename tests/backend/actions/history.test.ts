@@ -786,6 +786,31 @@ describe("workspace overview", () => {
       expect(fs.readFileSync(path.join(module, "settings"), "utf8")).toBe("mine");
     });
 
+    it.each([
+      ["", "module/libs/new"],
+      [" above it", "module/libs"]
+    ])(
+      "is not updated over an ignored file where a submodule in it goes%s",
+      async (_where, file) => {
+        commit(".gitignore", "libs\n", "ignore libs", module);
+        const head = read(["rev-parse", "HEAD"], module);
+        const link = read(["rev-parse", "HEAD:inner"], module);
+        read(["update-index", "--add", "--cacheinfo", `160000,${link},libs/new`], module);
+        read(["commit", "-m", "new"], module);
+        const recorded = read(["rev-parse", "HEAD"], module);
+        read(["branch", "newer"], module);
+        read(["add", "module"]);
+        read(["reset", "-q", "--hard", head], module);
+        fs.rmSync(path.join(module, "libs"), { recursive: true, force: true });
+        write(file, "mine");
+        await expect(
+          run({ kind: "submodule", operation: "update", path: "module", recorded })
+        ).rejects.toThrow(`module: ${file}. Move`);
+        expect(fs.readFileSync(path.join(repo, file), "utf8")).toBe("mine");
+        expect(read(["rev-parse", "HEAD"], module)).toBe(head);
+      }
+    );
+
     it("names what stands in its folder when it was never cloned", async () => {
       deinit("module");
       const options = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 };
