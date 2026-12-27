@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { runRepositoryAction } from "@/backend/actions/repository";
 import { createGit } from "@/backend/gitClient";
+import { loadRewordPlan } from "@/backend/queries/editCommit";
 import { loadBatchPlan } from "@/backend/queries/history";
 import { loadOperation, loadRebasePlan } from "@/backend/queries/repository";
 import type { RebaseEntry, RepositoryAction } from "@/backend/types";
@@ -1023,6 +1024,23 @@ describe("the messages typed for a rebase", () => {
     await recover("abort");
     expect(await loadOperation(git())).toBeNull();
     expect(messages(`${base}..`)).toEqual(["two", "one"]);
+  });
+
+  it("go with what refused them, before a later edit of a message fails for another reason", async () => {
+    const base = head();
+    const target = commit("a", "a");
+    commit("b", "b");
+    hook("prepare-commit-msg", "echo refused >&2; exit 1");
+    await expect(
+      interactive(base, ([a, b]) => [{ ...a!, action: "reword", message: "#1" }, b!])
+    ).rejects.toThrow(/refused/);
+    read(["rebase", "--abort"]);
+    fs.rmSync(path.join(repo(), ".git", "hooks", "prepare-commit-msg"));
+    signing("grep -q '^b' && exit 1");
+    const plan = await loadRewordPlan(git(), target);
+    const failed = run({ kind: "reword", plan, message: "edited" });
+    await expect(failed).rejects.toThrow(/^(?![^]*refused)[^]*gpg failed/);
+    expect(messages(`${base}..`)).toEqual(["b", "a"]);
   });
 
   it("are used in one that an earlier version of Branchwise began", async () => {
