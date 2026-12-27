@@ -663,6 +663,7 @@ describe("workspace overview", () => {
       ["a changed file", "module/file", "module/file"],
       ["a file where a folder goes", "module/folder", "module/folder"],
       ["a folder where a file goes", "module/file/mine", "module/file/"],
+      ["a folder of folders where a file goes", "module/file/deep/mine", "module/file/"],
       ["a file where a submodule goes", "module/inner", "module/inner"],
       ["a changed file of a submodule in it", "module/inner/file", "module/inner/file"]
     ])("is not initialized over %s", async (_what, file, named) => {
@@ -674,6 +675,7 @@ describe("workspace overview", () => {
       expect(fs.readFileSync(path.join(repo, file), "utf8")).toBe("mine");
       expect(read(["submodule", "status"])).toMatch(/^-/);
 
+      // The folders that stay where a file goes are empty now and do not matter.
       fs.rmSync(path.join(repo, file));
       await initialize();
       expect(fs.readFileSync(path.join(module, "file"), "utf8")).toBe("child");

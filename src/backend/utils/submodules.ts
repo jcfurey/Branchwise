@@ -88,7 +88,7 @@ export async function protectFromInitializing(
       return found.map((entry) => `${at}/${entry.name}${entry.isDirectory() ? "/" : ""}`);
     }
     // Git itself spares changed files where the submodule is initialized.
-    const replaced = initialized ? [] : await differing(inside, target!);
+    const replaced = initialized ? [] : await differing(inside, folder, target!);
     // The commit may still have to be fetched. The submodules of the current one stand in then.
     const revision = known ? target! : "HEAD";
     const names = await submoduleNames(inside, `--blob=${revision}:.gitmodules`);
@@ -134,14 +134,21 @@ export async function protectFromInitializing(
   }
 }
 
+/** Whether anything but folders is in `folder`, at any depth. */
+async function holdsFiles(folder: string) {
+  const found = await readdir(folder, { recursive: true, withFileTypes: true });
+  return found.some((entry) => !entry.isDirectory());
+}
+
 /**
- * The files in the work tree of a repository that checking out `commit` over them would change or
- * remove. An index of its own lets Git compare them as it would after the checkout, with the
+ * The files in the work tree `work` of a repository that checking out `commit` over them would
+ * change or remove. An index of its own lets Git compare them as it would after the checkout, with the
  * line endings and filters that `.gitattributes` asks for. Files that only a mode tells apart
  * hold nothing to lose.
  */
 async function differing(
   inside: (args: string[], env?: NodeJS.ProcessEnv) => Promise<string>,
+  work: string,
   commit: string
 ) {
   const folder = await mkdtemp(path.join(os.tmpdir(), "branchwise-submodule-"));
@@ -162,10 +169,15 @@ async function differing(
         ],
         env
       ),
-      // A file where a folder goes, or a folder where a file goes.
-      inside(["ls-files", "--killed", "--directory", "--no-empty-directory", "-z"], env)
+      // A file where a folder goes, or a folder where a file goes. Git's own option to leave out
+      // empty folders also leaves out one whose files are all in folders inside it.
+      inside(["ls-files", "--killed", "--directory", "-z"], env)
     ]);
-    return [...new Set([...changed.split("\0"), ...killed.split("\0")])].filter(Boolean);
+    const names = [...new Set([...changed.split("\0"), ...killed.split("\0")])].filter(Boolean);
+    const lost = await Promise.all(
+      names.map(async (name) => !name.endsWith("/") || (await holdsFiles(path.join(work, name))))
+    );
+    return names.filter((_name, at) => lost[at]);
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
