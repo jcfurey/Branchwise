@@ -22,7 +22,9 @@ Search for **Branchwise** in Extensions, or install it from the command line.
 - [Open VSX](https://open-vsx.org/extension/jcfurey/branchwise) — `codium --install-extension jcfurey.branchwise`
 
 For an offline install, download the `.vsix` from Open VSX and choose **Extensions → ⋯ → Install from VSIX…**.
-Branchwise needs VS Code 1.125 or newer, or an editor based on it, and Git.
+Branchwise needs VS Code 1.125 or newer, or an editor based on it, and Git 2.39 or newer. The
+[forecast](docs/git-actions.md#rebase-cherry-pick-and-revert-forecast) of a rebase, cherry-pick or
+revert needs Git 2.40.
 
 Open the graph from the Branchwise button in Source Control, the status bar, or
 **Branchwise: View Graph (git log)**. The **Get started with Branchwise** walkthrough shows the

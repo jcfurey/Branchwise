@@ -22,6 +22,7 @@ Branchwise's history up to 0.9.7, including how it replaced the code it inherite
 - **Push All** skips a branch whose upstream is a shared branch with another name, such as one started with `git checkout -b feature origin/main`, instead of publishing its commits to `main`.
 - Hard Reset is refused while a merge is stopped, since Undo could not bring the merge back. Choose **Abort** in the status strip instead.
 - The image comparison also opens `.avif` and `.jpe` files.
+- The README names the oldest supported version of Git: 2.39, and 2.40 for the forecast of a rebase, cherry-pick or revert.
 
 ### Fixed
 
