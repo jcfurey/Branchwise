@@ -1,0 +1,172 @@
+import { lstat, mkdtemp, readdir, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+import * as l10n from "@vscode/l10n";
+import type { SimpleGit } from "simple-git";
+
+import { gitEnvironment } from "@/backend/gitClient";
+import { runGit } from "@/backend/utils/runGit";
+import { NAMED_FILES } from "@/backend/utils/untracked";
+
+/** A submodule that an update is about to check out. */
+type Submodule = {
+  /** Its path from the root of the repository the update starts in. */
+  at: string;
+  /** Where Git keeps its Git directory once it is cloned. */
+  directory: string;
+  /** The commit to check out, or `null` while that is not known. */
+  commit: string | null;
+};
+
+/** The names Git keeps submodules under, by their paths, from the `.gitmodules` that `source` names. */
+async function submoduleNames(run: (args: string[]) => Promise<string>, source: string) {
+  const args = ["config", "-z", source, "--get-regexp", "^submodule\\..*\\.path$"];
+  const names = new Map<string, string>();
+  // Without a `.gitmodules`, or with none of these in it, Git fails.
+  for (const entry of (await run(args).catch(() => "")).split("\0")) {
+    const end = entry.indexOf("\n");
+    if (end > 0) {
+      names.set(entry.slice(end + 1), entry.slice("submodule.".length, end - ".path".length));
+    }
+  }
+  return names;
+}
+
+/**
+ * Refuse to initialize the submodule at `link` with `commit`, or one inside it, while its folder
+ * holds files that would be lost. Git clones a submodule only into an empty folder. But the Git
+ * directory of one that was removed from its folder stays behind, and Git then checks out over
+ * whatever stands in the folder. No commit or stash of the repository holds files that are there,
+ * so nothing could bring them back.
+ */
+export async function protectFromInitializing(
+  git: SimpleGit,
+  root: string,
+  link: string,
+  commit: string,
+  binary: string
+) {
+  const run = (args: string[], env = {}) =>
+    runGit(git, args, binary, { ...gitEnvironment(), GIT_OPTIONAL_LOCKS: "0", ...env });
+
+  /** What `submodule` would replace in its folder, as paths from the root, folders with a slash. */
+  const inTheWay = async ({ at, directory, commit: target }: Submodule): Promise<string[]> => {
+    const folder = path.join(root, at);
+    const [standing, found] = await Promise.all([
+      lstat(folder).catch(() => null),
+      readdir(folder, { withFileTypes: true }).catch(() => null)
+    ]);
+    if (standing === null) {
+      return [];
+    }
+    const initialized = found?.some(({ name }) => name === ".git") ?? false;
+    if (found === null || (!initialized && !standing.isDirectory())) {
+      // A file or a link in place of the folder.
+      return [at];
+    }
+    if (found.length === 0) {
+      return [];
+    }
+    let own = directory;
+    if (initialized) {
+      const args = ["-C", folder, "rev-parse", "--absolute-git-dir"];
+      own = (await run(args).catch(() => "")).replace(/\n$/, "");
+      if (own === "") {
+        return [];
+      }
+    }
+    const inside = (args: string[], env = {}) =>
+      run([`--git-dir=${own}`, `--work-tree=${folder}`, ...args], env);
+    const known =
+      target !== null &&
+      (await inside(["cat-file", "-e", `${target}^{commit}`]).then(
+        () => true,
+        () => false
+      ));
+    if (!initialized && !known) {
+      return found.map((entry) => `${at}/${entry.name}${entry.isDirectory() ? "/" : ""}`);
+    }
+    // Git itself spares changed files where the submodule is initialized.
+    const replaced = initialized ? [] : await differing(inside, target!);
+    // The commit may still have to be fetched. The submodules of the current one stand in then.
+    const revision = known ? target! : "HEAD";
+    const names = await submoduleNames(inside, `--blob=${revision}:.gitmodules`);
+    const tree = names.size > 0 ? await inside(["ls-tree", "-r", "-z", revision]) : "";
+    const nested = [...tree.matchAll(/(?:^|\0)160000 commit ([0-9a-f]+)\t([^\0]+)/g)].flatMap(
+      ([, hash = "", file = ""]) => {
+        const name = names.get(file);
+        return name === undefined
+          ? []
+          : inTheWay({
+              at: `${at}/${file}`,
+              directory: path.join(own, "modules", name),
+              commit: known ? hash : null
+            });
+      }
+    );
+    return [...replaced.map((file) => `${at}/${file}`), ...(await Promise.all(nested)).flat()];
+  };
+
+  const [directory, written, staged] = await Promise.all([
+    run(["rev-parse", "--absolute-git-dir"]),
+    submoduleNames(run, `--file=${path.join(root, ".gitmodules")}`),
+    submoduleNames(run, "--blob=:.gitmodules")
+  ]);
+  const name = written.get(link) ?? staged.get(link);
+  if (name === undefined) {
+    // Git does not know where to clone it from and says so.
+    return;
+  }
+  const files = await inTheWay({
+    at: link,
+    directory: path.join(directory.replace(/\n$/, ""), "modules", name),
+    commit
+  });
+  if (files.length > 0) {
+    throw new Error(
+      l10n.t(
+        "Files are in the way of the submodule {0}: {1}. Move or delete them first.",
+        link,
+        files.slice(0, NAMED_FILES).join(", ")
+      )
+    );
+  }
+}
+
+/**
+ * The files in the work tree of a repository that checking out `commit` over them would change or
+ * remove. An index of its own lets Git compare them as it would after the checkout, with the
+ * line endings and filters that `.gitattributes` asks for. Files that only a mode tells apart
+ * hold nothing to lose.
+ */
+async function differing(
+  inside: (args: string[], env?: NodeJS.ProcessEnv) => Promise<string>,
+  commit: string
+) {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "branchwise-submodule-"));
+  const env = { GIT_INDEX_FILE: path.join(folder, "index") };
+  try {
+    await inside(["read-tree", commit], env);
+    const [changed, killed] = await Promise.all([
+      inside(
+        [
+          "-c",
+          "core.fileMode=false",
+          "diff",
+          "--name-only",
+          "--diff-filter=MT",
+          // What stands where a submodule goes is looked at apart.
+          "--ignore-submodules=all",
+          "-z"
+        ],
+        env
+      ),
+      // A file where a folder goes, or a folder where a file goes.
+      inside(["ls-files", "--killed", "--directory", "--no-empty-directory", "-z"], env)
+    ]);
+    return [...new Set([...changed.split("\0"), ...killed.split("\0")])].filter(Boolean);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}

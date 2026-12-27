@@ -28,6 +28,7 @@ Branchwise's history up to 0.9.7, including how it replaced the code it inherite
 - The graph no longer stays blank or unstyled after it was closed while loading for the first time, which left an empty copy of its files in VS Code's cache.
 - Rebase, message edits, amending or squashing older commits, cherry-pick, revert, bisect and applying a stash stop before they overwrite or delete an ignored file, such as a `.env` that was once committed, and name it.
 - Hard Reset, checkout, pull, fast-forward and merge no longer overwrite files inside a submodule or another clone that stands in the way. With `submodule.recurse` set, Hard Reset stops rather than discard work in submodules.
+- **Initialize Submodule** stops, and names the files, where it would replace files of yours in the submodule's folder, as Git does for a submodule that was removed from its folder before.
 - Hard Reset also keeps edits to files marked assume-unchanged, and Undo brings them back. It no longer fails when a file was added with intent to add.
 - Undo of a mixed reset leaves sparse checkouts and files hidden from status as they were, instead of showing every file outside the checkout as deleted.
 - Undo of a hard reset works while a submodule has changes or was moved, and restores staged text exactly even when `apply.whitespace` is set.

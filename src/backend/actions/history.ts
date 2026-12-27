@@ -27,6 +27,7 @@ import { checkedWorktreePath, fileSnapshot, repoFile } from "@/backend/utils/his
 import { keptOnlyByHead } from "@/backend/utils/keptCommits";
 import { readBlob, runGit, writeBlob } from "@/backend/utils/runGit";
 import { abbrevCommit } from "@/backend/utils/string";
+import { protectFromInitializing } from "@/backend/utils/submodules";
 import { protectFromChanges } from "@/backend/utils/untracked";
 import { requireBranchName, requireCurrentBranch, resolveCommit } from "@/backend/utils/validation";
 
@@ -236,6 +237,7 @@ export async function runHistoryAction(
           await requireNoWorkOnDetachedHead(child, entry);
         })
       );
+      await protectFromInitializing(git, root, selected.path, selected.recorded, binary);
       const args = ["submodule", "update", "--init", "--recursive", "--checkout"];
       try {
         await runGit(git, [...args, "--", selected.path], binary, gitEnvironment(), true);

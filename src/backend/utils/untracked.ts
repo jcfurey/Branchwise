@@ -268,7 +268,7 @@ export function refuseRepositories(files: string[]) {
 }
 
 /** How many files in the way a refusal names. */
-const NAMED_FILES = 5;
+export const NAMED_FILES = 5;
 
 function refuse(files: string[]) {
   if (files.length > 0) {

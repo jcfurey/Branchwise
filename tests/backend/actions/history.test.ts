@@ -623,6 +623,115 @@ describe("workspace overview", () => {
     expect(read(["rev-parse", "HEAD"], module)).toBe(entry.recorded);
   });
 
+  describe("a submodule that was removed from its folder", () => {
+    let module: string;
+    let inner: string;
+    const write = (file: string, contents: string) => {
+      fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+      fs.writeFileSync(path.join(repo, file), contents);
+    };
+    const initialize = () =>
+      run({
+        kind: "submodule",
+        operation: "initialize",
+        path: "module",
+        recorded: read(["rev-parse", ":module"])
+      });
+    const deinit = (name: string, cwd = repo) =>
+      read(["submodule", "deinit", "-q", "-f", "--", name], cwd);
+
+    beforeEach(() => {
+      vi.stubEnv("GIT_CONFIG_COUNT", "1");
+      vi.stubEnv("GIT_CONFIG_KEY_0", "protocol.file.allow");
+      vi.stubEnv("GIT_CONFIG_VALUE_0", "always");
+      const [child, nested] = [makeRepo(), makeRepo()];
+      dirs.push(child, nested);
+      commit("file", "nested", "file", nested);
+      commit("file", "child", "file", child);
+      fs.mkdirSync(path.join(child, "folder"));
+      commit("folder/file", "child", "folder", child);
+      read(["submodule", "add", "--name", "other name", nested, "inner"], child);
+      read(["commit", "-m", "inner"], child);
+      read(["submodule", "add", child, "module"]);
+      read(["submodule", "update", "--init", "--recursive"]);
+      read(["commit", "-m", "module"]);
+      module = path.join(repo, "module");
+      inner = path.join(module, "inner");
+    });
+
+    it.each([
+      ["a changed file", "module/file", "module/file"],
+      ["a file where a folder goes", "module/folder", "module/folder"],
+      ["a folder where a file goes", "module/file/mine", "module/file/"],
+      ["a file where a submodule goes", "module/inner", "module/inner"],
+      ["a changed file of a submodule in it", "module/inner/file", "module/inner/file"]
+    ])("is not initialized over %s", async (_what, file, named) => {
+      deinit("module");
+      write(file, "mine");
+      await expect(initialize()).rejects.toThrow(
+        `Files are in the way of the submodule module: ${named}. Move or delete them first.`
+      );
+      expect(fs.readFileSync(path.join(repo, file), "utf8")).toBe("mine");
+      expect(read(["submodule", "status"])).toMatch(/^-/);
+
+      fs.rmSync(path.join(repo, file));
+      await initialize();
+      expect(fs.readFileSync(path.join(module, "file"), "utf8")).toBe("child");
+      expect(fs.readFileSync(path.join(inner, "file"), "utf8")).toBe("nested");
+    });
+
+    it("is initialized beside files that lose nothing", async () => {
+      deinit("module");
+      write("module/file", "child");
+      write("module/mine", "mine");
+      write("module/inner/file", "nested");
+      write("module/inner/mine", "mine");
+      await initialize();
+      expect(read(["submodule", "status", "--recursive"])).not.toMatch(/^[-+]/m);
+      for (const folder of [module, inner]) {
+        expect(fs.readFileSync(path.join(folder, "mine"), "utf8")).toBe("mine");
+        const status = ["status", "--porcelain", "--ignore-submodules=untracked"];
+        expect(read(status, folder)).toBe("?? mine");
+      }
+    });
+
+    it("is not initialized over a file when it is inside one that stays", async () => {
+      deinit("inner", module);
+      write("module/inner/file", "mine");
+      await expect(initialize()).rejects.toThrow("module/inner/file");
+      expect(fs.readFileSync(path.join(inner, "file"), "utf8")).toBe("mine");
+
+      write("module/inner/file", "nested");
+      await initialize();
+      expect(read(["submodule", "status", "--recursive"])).not.toMatch(/^[-+]/m);
+    });
+
+    it("is not initialized over any file while its commit is still to be fetched", async () => {
+      const source = read(["config", "--file", ".gitmodules", "submodule.module.url"]);
+      const recorded = commit("later", "later", "later", source);
+      read(["update-index", "--cacheinfo", `160000,${recorded},module`]);
+      deinit("inner", module);
+      write("module/inner/mine", "mine");
+      await expect(initialize()).rejects.toThrow("module/inner/mine");
+      deinit("module");
+      write("module/later", "mine");
+      await expect(initialize()).rejects.toThrow("module/later");
+      expect(fs.readFileSync(path.join(module, "later"), "utf8")).toBe("mine");
+
+      fs.rmSync(path.join(module, "later"));
+      await initialize();
+      expect(fs.readFileSync(path.join(module, "later"), "utf8")).toBe("later");
+    });
+
+    it("names what stands in its folder when it was never cloned", async () => {
+      deinit("module");
+      const options = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 };
+      fs.rmSync(path.join(repo, ".git", "modules"), options);
+      write("module/folder/mine", "mine");
+      await expect(initialize()).rejects.toThrow("module/folder/.");
+    });
+  });
+
   it("deletes only what a failed submodule update has cloned itself", async () => {
     vi.stubEnv("GIT_CONFIG_COUNT", "1");
     vi.stubEnv("GIT_CONFIG_KEY_0", "protocol.file.allow");
