@@ -134,13 +134,18 @@ export async function protectFromInitializing(
     // A submodule whose clone was stopped has no commit yet.
     const tree = await inside(["ls-tree", "-r", "-z", revision]).catch(() => "");
     const nested = [...tree.matchAll(/(?:^|\0)160000 commit ([0-9a-f]+)\t([^\0]+)/g)].map(
-      ([, hash = "", file = ""]) => {
+      async ([, hash = "", file = ""]) => {
         const name = names.get(file);
-        return inTheWay({
+        const files = await inTheWay({
           at: `${at}/${file}`,
           directory: name === undefined ? null : path.join(own, "modules", name),
           commit: known ? hash : null
         });
+        if (!initialized || files.length === 0) {
+          return files;
+        }
+        const stays = await staying(inside, file);
+        return stays === null ? files : files.filter((entry) => stays(entry.slice(at.length + 1)));
       }
     );
     const files = [
@@ -177,6 +182,28 @@ export async function protectFromInitializing(
       )
     );
   }
+}
+
+/** Whether `file` is `other` or stands in it, a folder with a slash at the end. */
+function within(file: string, other: string) {
+  return file === other || (other.endsWith("/") && file.startsWith(other));
+}
+
+/**
+ * What stays when Git checks out a commit that has a submodule at `file`, where the current one has
+ * a file or a folder of files. Git first removes those, or refuses while they are changed, so only
+ * what it does not track can be in the submodule's way. The answer tells whether a path is or holds
+ * such a file, and is `null` when Git tracks no files at `file`.
+ */
+async function staying(inside: (args: string[]) => Promise<string>, file: string) {
+  const at = ["-z", "--", `:(literal)${file}`];
+  const tracked = await inside(["ls-files", "--stage", ...at]);
+  if (tracked === "" || tracked.startsWith("160000 ")) {
+    return null;
+  }
+  const untracked = (await inside(["ls-files", "--others", "--directory", ...at])).split("\0");
+  return (name: string) =>
+    untracked.some((other) => other !== "" && (within(name, other) || within(other, name)));
 }
 
 /** Whether anything but folders is in `folder`, at any depth. */

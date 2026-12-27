@@ -875,6 +875,35 @@ describe("workspace overview", () => {
       expect(most).toBeLessThan(size / 4);
     });
 
+    it("is updated to a commit that has submodules in place of files", async () => {
+      const source = read(["config", "--file", ".gitmodules", "submodule.module.url"]);
+      const nested = read(["config", "--file", ".gitmodules", "submodule.other name.url"], source);
+      const before = read(["rev-parse", "HEAD"], source);
+      read(["rm", "-q", "-r", "file", "folder"], source);
+      read(["submodule", "add", nested, "file"], source);
+      read(["submodule", "add", nested, "folder"], source);
+      read(["commit", "-m", "submodules"], source);
+      const recorded = read(["rev-parse", "HEAD"], source);
+      read(["update-index", "--cacheinfo", `160000,${recorded},module`]);
+
+      // Git removes the files that it tracks there itself, but not others beside them.
+      write("module/folder/mine/file", "mine");
+      await expect(initialize()).rejects.toThrow(": module/folder/mine/. Move");
+      expect(read(["rev-parse", "HEAD"], module)).toBe(before);
+      fs.rmSync(path.join(module, "folder", "mine"), { recursive: true });
+      await initialize();
+      expect(read(["submodule", "status", "--recursive"])).not.toMatch(/^[-+]/m);
+      expect(fs.readFileSync(path.join(module, "folder", "file"), "utf8")).toBe("nested");
+
+      // The submodules have been cloned now, and hold other text than the files that come back.
+      deinit("file", module);
+      deinit("folder", module);
+      read(["checkout", "-q", before], module);
+      await initialize();
+      expect(read(["submodule", "status", "--recursive"])).not.toMatch(/^[-+]/m);
+      expect(fs.readFileSync(path.join(module, "folder", "file"), "utf8")).toBe("nested");
+    });
+
     it("names what stands in its folder when it was never cloned", async () => {
       deinit("module");
       const options = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 };
