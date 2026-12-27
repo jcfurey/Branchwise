@@ -16,7 +16,11 @@ import {
 } from "@/backend/queries/workflows";
 import type { WorkflowAction } from "@/backend/types";
 import { readGitCode, runGit } from "@/backend/utils/runGit";
-import { protectFromChanges, protectUntrackedFiles } from "@/backend/utils/untracked";
+import {
+  protectFromChanges,
+  protectSubmodules,
+  protectUntrackedFiles
+} from "@/backend/utils/untracked";
 import { requireCurrentBranch, resolveCommit } from "@/backend/utils/validation";
 
 /** The first `completed` branches of a reviewed batch were written before Git stopped. */
@@ -111,6 +115,7 @@ export async function runWorkflowAction(
             )
           );
         }
+        await protectSubmodules(git, current.remoteHead);
         // Merge the reviewed commit. A second fetch must not silently expand the plan.
         await git.raw([
           "merge",
@@ -209,6 +214,8 @@ export async function runWorkflowAction(
       try {
         for (const branch of reviewed) {
           if (branch.current) {
+            // eslint-disable-next-line no-await-in-loop
+            await protectSubmodules(git, branch.to);
             // eslint-disable-next-line no-await-in-loop
             await git.raw([
               "merge",

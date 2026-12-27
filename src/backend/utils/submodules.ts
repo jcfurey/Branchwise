@@ -7,7 +7,13 @@ import type { SimpleGit } from "simple-git";
 
 import { createGit, gitEnvironment, gitProcessOf } from "@/backend/gitClient";
 import { runGit } from "@/backend/utils/runGit";
-import { CHUNK, chunks, NAMED_FILES, untrackedInChanges } from "@/backend/utils/untracked";
+import {
+  CHUNK,
+  chunks,
+  holdsFiles,
+  NAMED_FILES,
+  untrackedInChanges
+} from "@/backend/utils/untracked";
 
 /** A submodule that an update is about to check out. */
 type Submodule = {
@@ -204,12 +210,6 @@ async function staying(inside: (args: string[]) => Promise<string>, file: string
   const untracked = (await inside(["ls-files", "--others", "--directory", ...at])).split("\0");
   return (name: string) =>
     untracked.some((other) => other !== "" && (within(name, other) || within(other, name)));
-}
-
-/** Whether anything but folders is in `folder`, at any depth. */
-async function holdsFiles(folder: string) {
-  const found = await readdir(folder, { recursive: true, withFileTypes: true });
-  return found.some((entry) => !entry.isDirectory());
 }
 
 /** How many bytes of two files are compared at a time. */

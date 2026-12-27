@@ -19,6 +19,20 @@ export function chunks<T>(values: T[], size: number) {
 }
 
 /** What stands where Git would write a file, as paths from the repository's root. */
+/** Whether anything but folders is in `folder`, at any depth. */
+export async function holdsFiles(folder: string) {
+  const found = await readdir(folder, { recursive: true, withFileTypes: true });
+  return found.some((entry) => !entry.isDirectory());
+}
+
+/** The submodules among the entries that `git ls-files --stage -z` printed, by their paths. */
+function submodulesAmong(entries: string) {
+  return entries
+    .split("\0")
+    .filter((entry) => entry.startsWith("160000 "))
+    .map((entry) => entry.slice(entry.indexOf("\t") + 1));
+}
+
 type Standing = {
   path: string;
   folder: boolean;
@@ -190,7 +204,8 @@ export async function untrackedInTheWay(
  * The untracked files, ignored ones included, that stand where Git would write the files
  * `written`: at most `limit` of them. A submodule or nested clone in the way is named by its
  * folder with a slash at the end. Git does not look inside another repository, so nothing it
- * lists here would tell of the files there.
+ * lists here would tell of the files there. The same goes for files in the folder of a submodule
+ * that is not initialized, which Git does not count as untracked, but replaces like any other.
  *
  * Those of `written` that are in `submodules` are submodules. Git makes a folder for each. It
  * leaves one that is there alone, whatever it holds, but replaces a file there or above it.
@@ -248,21 +263,69 @@ async function untrackedAt(
       // count as tracked.
       // eslint-disable-next-line no-await-in-loop
       const tracked = await git.raw(["ls-files", "--stage", "-z", "--", ...folders]);
-      for (const entry of tracked.split("\0")) {
-        const submodule = entry.slice(entry.indexOf("\t") + 1);
-        // eslint-disable-next-line no-await-in-loop
-        if (entry.startsWith("160000 ") && (await holdsRepository(submodule))) {
+      for (const submodule of submodulesAmong(tracked)) {
+        /* eslint-disable no-await-in-loop */
+        if (
+          (await holdsRepository(submodule)) ||
+          (await holdsFiles(path.join(root, submodule)).catch(() => false))
+        ) {
           inTheWay.push(submodule + "/");
         }
+        /* eslint-enable no-await-in-loop */
       }
     }
     if (literal.length > 0) {
       // eslint-disable-next-line no-await-in-loop
       const listed = await git.raw(["ls-files", "--others", "-z", "--", ...literal]);
-      inTheWay.push(...listed.split("\0").filter(Boolean).slice(0, limit));
+      const files = listed.split("\0").filter(Boolean);
+      const looked = names.filter((name) => name !== null);
+      // eslint-disable-next-line no-await-in-loop
+      inTheWay.push(...(await named(git, root, looked, files)));
     }
   }
-  return inTheWay.slice(0, limit);
+  return [...new Set(inTheWay)].slice(0, limit);
+}
+
+/** Those of `files` that are not in the list `known`, nor any file in them. */
+function missing(files: string[], known: string[]) {
+  const found = new Set(known);
+  return files.filter(
+    (file) => !found.has(file) && !known.some((other) => other.startsWith(file + "/"))
+  );
+}
+
+/**
+ * What to name for `names`, of which Git lists the files `listed` as untracked. A file in the
+ * folder of a submodule that is not initialized is named by that folder. Git lists only some of
+ * these, so those of `names` that it does not list as tracked either are looked up.
+ */
+async function named(git: SimpleGit, root: string, names: string[], listed: string[]) {
+  const others = missing(names, listed);
+  let hidden: string[] = [];
+  if (others.length > 0) {
+    const args = ["ls-files", "-z", "--", ...others.map((file) => ":(literal)" + file)];
+    hidden = missing(others, (await git.raw(args)).split("\0"));
+  }
+  if (listed.length + hidden.length === 0) {
+    return [];
+  }
+  const submodules = submodulesAmong(await git.raw(["ls-files", "--stage", "-z"]));
+  const around = (file: string) => submodules.find((folder) => file.startsWith(folder + "/"));
+  const found = await Promise.all(
+    hidden.map(async (file) => {
+      const submodule = around(file);
+      // `file` can be an empty folder, which holds nothing to lose. A file is no folder to read.
+      const holds = submodule && (await holdsFiles(path.join(root, file)).catch(() => true));
+      return holds ? submodule + "/" : null;
+    })
+  );
+  return [
+    ...found.filter((folder) => folder !== null),
+    ...listed.map((file) => {
+      const submodule = around(file);
+      return submodule === undefined ? file : submodule + "/";
+    })
+  ];
 }
 
 /**
@@ -381,4 +444,21 @@ export async function untrackedInChanges(
 /** Refuse before Git works through `changes` when it would replace a local file on the way. */
 export async function protectFromChanges(...args: Parameters<typeof untrackedInChanges>) {
   refuse(await untrackedInChanges(...args));
+}
+
+/**
+ * Refuse before Git checks out `target`, or fast-forwards to it, while a submodule's folder holds
+ * something that would go. Git itself refuses to replace other untracked files, and ignored ones
+ * with `--no-overwrite-ignore`. But where the target has a file in place of a submodule, it deletes
+ * the folder with all the work in it. `target` is a full ref or a commit ID.
+ */
+export async function protectSubmodules(git: SimpleGit, target: string) {
+  const found = await git
+    .raw(["rev-parse", `${target}^{commit}`, "HEAD^{commit}"])
+    // Without either of them, Git says what is wrong, or has nothing to replace.
+    .catch(() => "");
+  const [to, head] = found.split("\n");
+  if (to && head && to !== head) {
+    refuseRepositories(await untrackedInChanges(git, [[to, head]]));
+  }
 }

@@ -1,10 +1,16 @@
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import type { SimpleGit } from "simple-git";
 import { describe, expect, it } from "vitest";
 
 import { checkoutBranch } from "@/backend/actions/branch";
-import { checkoutCommit, cherrypickCommit, revertCommit } from "@/backend/actions/commit";
+import {
+  checkoutCommit,
+  cherrypickCommit,
+  resetToCommit,
+  revertCommit
+} from "@/backend/actions/commit";
 import { mergeBranch } from "@/backend/actions/merge";
 import { runRepositoryAction } from "@/backend/actions/repository";
 import { createGit } from "@/backend/gitClient";
@@ -130,6 +136,94 @@ describe("ignored files that a merge finds inside another repository", () => {
     expect(readFileSync(path.join(clone(), "lib", "own"), "utf8")).toBe("nested work");
     expect(readFileSync(path.join(clone(), "lib", "f"), "utf8")).toBe("incoming");
   });
+});
+
+/** Git counts such files neither as tracked nor as untracked, and does not ask before it writes. */
+describe("files in the folder of a submodule that is not initialized", () => {
+  // topic, checked out: init, the submodule lib. Each other branch has files in its place.
+  const project = freshRepo((dir) => {
+    const files = { file: "lib", same: "lib/folder/note", inside: "lib/folder", beside: "lib/new" };
+    const link = `160000,${gitOutput(["rev-parse", "HEAD"], dir)},lib`;
+    git(["checkout", "-qb", "topic"], dir);
+    git(["update-index", "--add", "--cacheinfo", link], dir);
+    git(["commit", "-qm", "submodule"], dir);
+    for (const [branch, file] of Object.entries(files)) {
+      git(["checkout", "-qb", branch, "topic"], dir);
+      git(["rm", "-q", "--cached", "lib"], dir);
+      rmSync(path.join(dir, "lib"), { recursive: true, force: true });
+      mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+      writeFileSync(path.join(dir, file), "theirs");
+      git(["add", file], dir);
+      git(["commit", "-qm", branch], dir);
+      git(["update-ref", `refs/remotes/origin/${branch}`, branch], dir);
+    }
+    git(["remote", "add", "origin", "."], dir);
+    git(["checkout", "-q", "-f", "topic"], dir);
+    rmSync(path.join(dir, "lib"), { recursive: true, force: true });
+    mkdirSync(path.join(dir, "lib", "folder"), { recursive: true });
+    writeFileSync(path.join(dir, "lib", "folder", "note"), "mine");
+  });
+  const at = (revision: string) => gitOutput(["rev-parse", revision], project());
+  const actions = {
+    "a hard reset": (client: SimpleGit, branch: string) =>
+      resetToCommit(client, { commitHash: at(branch), resetMode: "hard" }),
+    "a checkout of a commit": (client: SimpleGit, branch: string) =>
+      checkoutCommit(client, { commitHash: at(branch) }),
+    "a checkout of a branch": (client: SimpleGit, branchName: string) =>
+      checkoutBranch(client, { branchName, remoteBranch: null }),
+    "a checkout of a remote branch": (client: SimpleGit, branch: string) =>
+      checkoutBranch(client, { branchName: "copy", remoteBranch: `origin/${branch}` }),
+    "a fast-forward to a remote branch": (client: SimpleGit, branch: string) =>
+      checkoutBranch(client, { branchName: "topic", remoteBranch: `origin/${branch}` }),
+    "a pull": async (client: SimpleGit, branch: string) => {
+      git(["branch", "--quiet", `--set-upstream-to=origin/${branch}`, "topic"], project());
+      const { syncs } = await loadBulkSyncPlan(client, "pull");
+      const action = { kind: "sync", operation: "pull", setUpstream: false, force: false } as const;
+      await runRepositoryAction(client, { ...action, plan: syncs[0]! }, "git");
+    },
+    "a fast-forward": async (client: SimpleGit, branch: string) => {
+      git(["branch", "--quiet", `--set-upstream-to=origin/${branch}`, "topic"], project());
+      const { branches } = await loadFastForwardPlan(client);
+      await runRepositoryAction(client, { kind: "fastForward", branches }, "git");
+    },
+    "a merge": (client: SimpleGit, branchName: string) =>
+      mergeBranch(client, { branchName, createNewCommit: true }, "git"),
+    "a cherry-pick": (client: SimpleGit, branch: string) =>
+      cherrypickCommit(client, { commitHash: at(branch), parentIndex: 0 })
+  };
+
+  it.each(Object.entries(actions))("are kept by %s", async (_name, action) => {
+    const client = createGit(project(), "git");
+    const note = () => readFileSync(path.join(project(), "lib", "folder", "note"), "utf8");
+    const start = at("HEAD");
+    for (const branch of ["file", "same", "inside"]) {
+      // eslint-disable-next-line no-await-in-loop
+      await expect(action(client, branch), branch).rejects.toThrow(": lib/. Move");
+      expect(at("HEAD")).toBe(start);
+      expect(note()).toBe("mine");
+    }
+    // Git writes other files beside them.
+    await action(client, "beside");
+    expect(readFileSync(path.join(project(), "lib", "new"), "utf8")).toBe("theirs");
+    expect(note()).toBe("mine");
+  });
+
+  it.each(Object.entries(actions))(
+    "are kept by %s when the submodule is initialized",
+    async (_name, action) => {
+      const lib = path.join(project(), "lib");
+      git(["clone", "-q", "--no-checkout", project(), path.join(project(), "clone")], project());
+      renameSync(path.join(project(), "clone", ".git"), path.join(lib, ".git"));
+      git(["checkout", "-q", "-f", at("HEAD:lib")], lib);
+      // Without this, a pull and a fast-forward are not offered while it holds untracked files.
+      git(["config", "diff.ignoreSubmodules", "all"], project());
+      const start = at("HEAD");
+      const change = action(createGit(project(), "git"), "file");
+      await expect(change).rejects.toThrow(": lib/. Move");
+      expect(at("HEAD")).toBe(start);
+      expect(readFileSync(path.join(lib, "folder", "note"), "utf8")).toBe("mine");
+    }
+  );
 });
 
 /** Local settings that were committed once, and which a later commit stopped tracking. */

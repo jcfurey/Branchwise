@@ -9,6 +9,7 @@ import type { ActionPayload, GitResetMode } from "@/backend/types";
 import { abbrevCommit } from "@/backend/utils/string";
 import {
   protectFromChanges,
+  protectSubmodules,
   refuseRepositories,
   untrackedInTheWay
 } from "@/backend/utils/untracked";
@@ -48,6 +49,7 @@ async function protectFromPick(
 
 export async function checkoutCommit(git: SimpleGit, input: ActionPayload<"checkoutCommit">) {
   requireCommitId(input.commitHash);
+  await protectSubmodules(git, input.commitHash);
   await git.raw([
     "checkout",
     "--no-overwrite-ignore",
