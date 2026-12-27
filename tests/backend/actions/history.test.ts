@@ -855,6 +855,26 @@ describe("workspace overview", () => {
       }
     );
 
+    it("is initialized over a large file cut short without holding it in memory", async () => {
+      const size = 64 * 1024 * 1024;
+      const source = read(["config", "--file", ".gitmodules", "submodule.module.url"]);
+      const recorded = commit("large", "0".repeat(size), "large", source);
+      read(["update-index", "--cacheinfo", `160000,${recorded},module`]);
+      deinit("module");
+      write("module/large", "0".repeat(size - 1));
+      const held = () => process.memoryUsage().arrayBuffers;
+      const before = held();
+      let most = 0;
+      const timer = setInterval(() => (most = Math.max(most, held() - before)), 1);
+      try {
+        await initialize();
+      } finally {
+        clearInterval(timer);
+      }
+      expect(fs.statSync(path.join(module, "large")).size).toBe(size);
+      expect(most).toBeLessThan(size / 4);
+    });
+
     it("names what stands in its folder when it was never cloned", async () => {
       deinit("module");
       const options = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 };

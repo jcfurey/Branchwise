@@ -1,4 +1,4 @@
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { type FileHandle, lstat, mkdir, mkdtemp, open, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -185,18 +185,42 @@ async function holdsFiles(folder: string) {
   return found.some((entry) => !entry.isDirectory());
 }
 
-/** Whether the regular file `whole` starts with all that the regular file `part` holds. */
+/** How many bytes of two files are compared at a time. */
+const PIECE = 1 << 20;
+
+/**
+ * Whether the regular file `whole` starts with all that the regular file `part` holds. A stop is
+ * most likely to cut a large file short, so neither is read into memory at once.
+ */
 async function startsWith(whole: string, part: string) {
+  const files: FileHandle[] = [];
   try {
     const [all, some] = await Promise.all([lstat(whole), lstat(part)]);
     if (!all.isFile() || !some.isFile() || some.size > all.size) {
       return false;
     }
-    const [text, start] = await Promise.all([readFile(whole), readFile(part)]);
-    return text.subarray(0, start.length).equals(start);
+    files.push(await open(whole));
+    files.push(await open(part));
+    const buffers = files.map(() => Buffer.alloc(Math.min(some.size, PIECE)));
+    for (let at = 0; at < some.size; at += PIECE) {
+      const length = Math.min(some.size - at, PIECE);
+      // eslint-disable-next-line no-await-in-loop
+      const [text, start] = await Promise.all(
+        files.map(async (file, index) => {
+          const { bytesRead, buffer } = await file.read(buffers[index]!, 0, length, at);
+          return buffer.subarray(0, bytesRead);
+        })
+      );
+      if (!text!.equals(start!)) {
+        return false;
+      }
+    }
+    return true;
   } catch {
-    // Git could not write it, or it is too large to read at once.
+    // Git could not write it.
     return false;
+  } finally {
+    await Promise.all(files.map((file) => file.close()));
   }
 }
 
