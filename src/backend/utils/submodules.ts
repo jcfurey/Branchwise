@@ -13,8 +13,11 @@ import { NAMED_FILES } from "@/backend/utils/untracked";
 type Submodule = {
   /** Its path from the root of the repository the update starts in. */
   at: string;
-  /** Where Git keeps its Git directory once it is cloned. */
-  directory: string;
+  /**
+   * Where Git keeps its Git directory once it is cloned, or `null` when `.gitmodules` does not
+   * name it. Git does not clone it then, but still makes a folder for it.
+   */
+  directory: string | null;
   /** The commit to check out, or `null` while that is not known. */
   commit: string | null;
 };
@@ -65,7 +68,7 @@ export async function protectFromInitializing(
       // A file or a link in place of the folder.
       return [at];
     }
-    if (found.length === 0) {
+    if (found.length === 0 || directory === null) {
       return [];
     }
     let own = directory;
@@ -92,17 +95,16 @@ export async function protectFromInitializing(
     // The commit may still have to be fetched. The submodules of the current one stand in then.
     const revision = known ? target! : "HEAD";
     const names = await submoduleNames(inside, `--blob=${revision}:.gitmodules`);
-    const tree = names.size > 0 ? await inside(["ls-tree", "-r", "-z", revision]) : "";
-    const nested = [...tree.matchAll(/(?:^|\0)160000 commit ([0-9a-f]+)\t([^\0]+)/g)].flatMap(
+    // A submodule whose clone was stopped has no commit yet.
+    const tree = await inside(["ls-tree", "-r", "-z", revision]).catch(() => "");
+    const nested = [...tree.matchAll(/(?:^|\0)160000 commit ([0-9a-f]+)\t([^\0]+)/g)].map(
       ([, hash = "", file = ""]) => {
         const name = names.get(file);
-        return name === undefined
-          ? []
-          : inTheWay({
-              at: `${at}/${file}`,
-              directory: path.join(own, "modules", name),
-              commit: known ? hash : null
-            });
+        return inTheWay({
+          at: `${at}/${file}`,
+          directory: name === undefined ? null : path.join(own, "modules", name),
+          commit: known ? hash : null
+        });
       }
     );
     return [...replaced.map((file) => `${at}/${file}`), ...(await Promise.all(nested)).flat()];

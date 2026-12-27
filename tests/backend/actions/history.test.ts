@@ -682,6 +682,16 @@ describe("workspace overview", () => {
       expect(fs.readFileSync(path.join(inner, "file"), "utf8")).toBe("nested");
     });
 
+    it("is not initialized over a file where a submodule goes that .gitmodules does not name", async () => {
+      read(["rm", "-q", "--cached", ".gitmodules"], module);
+      read(["commit", "-m", "without .gitmodules"], module);
+      read(["commit", "-am", "module"]);
+      deinit("module");
+      write("module/inner", "mine");
+      await expect(initialize()).rejects.toThrow("module/inner. Move");
+      expect(fs.readFileSync(inner, "utf8")).toBe("mine");
+    });
+
     it("is initialized beside files that lose nothing", async () => {
       deinit("module");
       write("module/file", "child");
