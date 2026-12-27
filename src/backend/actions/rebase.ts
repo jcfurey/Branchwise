@@ -45,12 +45,19 @@ function shellQuote(value: string) {
 /** The folder of the Git directory that holds a running rebase's plan and editor. */
 const HELPERS = "branchwise-rebase";
 
+/**
+ * The file in Git's own folder of a rebase that says the plan is for that rebase. Git removes it
+ * with the folder, also when the rebase is aborted in a terminal, where the helpers stay behind.
+ */
+const PLANNED = "branchwise-plan";
+
 const EDITOR = `const fs = require("node:fs");
 const path = require("node:path");
 const [directory, mode, argument] = process.argv.slice(2);
 const plan = JSON.parse(fs.readFileSync(path.join(directory, "plan.json"), "utf8"));
 if (mode === "sequence") {
   fs.copyFileSync(path.join(directory, "todo"), argument);
+  fs.writeFileSync(path.join(path.dirname(argument), "${PLANNED}"), "");
 } else if (mode === "amend") {
   // One character for each byte: a message may name no encoding for what it holds.
   const git = (args, input) =>
@@ -304,16 +311,33 @@ async function runWithHelpers(
   }
 }
 
+/** A plan as Branchwise keeps it for the time of its rebase. */
+type SavedPlan = RebasePlan & {
+  amend: Record<string, string | null>;
+  others: Record<string, string>;
+  /** Whether the rebase it is for holds the file `PLANNED`. Earlier versions wrote none. */
+  marks?: boolean;
+};
+
+/** The saved plan as JSON, if it is the one of the rebase in progress. */
+async function currentPlan(git: SimpleGit) {
+  const state = path.join(await gitDirectory(git), "rebase-merge");
+  const directory = await helperDirectory(git);
+  const [saved, original, mark] = await Promise.all([
+    readOptional(path.join(directory, "plan.json")),
+    readOptional(path.join(state, "orig-head")),
+    readOptional(path.join(state, PLANNED))
+  ]);
+  if (saved === null || original === null) {
+    return null;
+  }
+  const plan = JSON.parse(saved) as SavedPlan;
+  return plan.head === original.trim() && (mark !== null || plan.marks !== true) ? saved : null;
+}
+
 export async function withRecoveryEditor(git: SimpleGit, args: string[], binary: string) {
   const directory = await helperDirectory(git);
-  const original = await readOptional(
-    path.join(await gitDirectory(git), "rebase-merge", "orig-head")
-  );
-  const saved = await readOptional(path.join(directory, "plan.json"));
-  const matches =
-    saved !== null &&
-    original !== null &&
-    (JSON.parse(saved) as RebasePlan).head === original.trim();
+  const matches = (await currentPlan(git)) !== null;
   try {
     await runWithHelpers(
       git,
@@ -383,14 +407,11 @@ async function leaveOutStopped(git: SimpleGit, state: string, skipped: boolean) 
   const file = path.join(await helperDirectory(git), "plan.json");
   const stop = async () => (await readOptional(path.join(state, "stopped-sha")))?.trim();
   const stopped = await stop();
-  const saved = stopped ? await readOptional(file) : null;
+  const saved = stopped ? await currentPlan(git) : null;
   if (!stopped || saved === null) {
     return undefined;
   }
-  const plan = JSON.parse(saved) as RebasePlan & {
-    amend: Record<string, string | null>;
-    others: Record<string, string>;
-  };
+  const plan = JSON.parse(saved) as SavedPlan;
   const entry = plan.entries.find(({ hash }) => hash.startsWith(stopped));
   const run = foldedRuns(plan.entries).find((commits) => commits.includes(entry!));
   const first = run?.[0];
@@ -696,6 +717,7 @@ export async function interactiveRebase(
       ...plan,
       entries: plan.entries.map((entry) => ({ ...entry, message: tidy(entry.message) })),
       hooks: messageOnly,
+      marks: true,
       amend: Object.fromEntries(amended),
       others: Object.fromEntries(
         foldedRuns(plan.entries).map((run) => [run[0]!.hash, othersMessage(run)])

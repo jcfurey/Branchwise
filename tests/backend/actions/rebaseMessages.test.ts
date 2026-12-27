@@ -962,6 +962,52 @@ describe("a reworded message", () => {
   });
 });
 
+describe("the messages typed for a rebase", () => {
+  /** A rebase with a typed message that stops before the commit it is for. */
+  async function stopped() {
+    const base = head();
+    commit("f", "one");
+    commit("f", "two", "two");
+    await expect(
+      interactive(base, ([one, two]) => [
+        { ...one!, action: "drop" },
+        { ...two!, action: "reword", message: "typed" }
+      ])
+    ).rejects.toThrow();
+    return base;
+  }
+
+  it("are not used in another one, begun in a terminal after that was aborted there", async () => {
+    const base = await stopped();
+    const two = read(["rev-parse", "main"]);
+    read(["rebase", "--abort"]);
+    expect(fs.existsSync(helpers())).toBe(true);
+    const todo = path.join(repo(), ".git", "todo");
+    fs.writeFileSync(todo, `reword ${two}\n`);
+    expect(() =>
+      read(["rebase", "-i", base], {
+        GIT_SEQUENCE_EDITOR: `cp '${todo.replaceAll("\\", "/")}'`,
+        GIT_EDITOR: "true"
+      })
+    ).toThrow();
+    await recover("continue", { contents: "two" });
+    expect(await loadOperation(git())).toBeNull();
+    expect(messages(`${base}..`)).toEqual(["two"]);
+    expect(fs.existsSync(helpers())).toBe(false);
+  });
+
+  it("are used in one that an earlier version of Branchwise began", async () => {
+    const base = await stopped();
+    const file = path.join(helpers(), "plan.json");
+    const { marks, ...plan } = JSON.parse(fs.readFileSync(file, "utf8"));
+    expect(marks).toBe(true);
+    fs.writeFileSync(file, JSON.stringify(plan));
+    fs.rmSync(path.join(repo(), ".git", "rebase-merge", "branchwise-plan"));
+    await recover("continue", { contents: "two" });
+    expect(messages(`${base}..`)).toEqual(["typed"]);
+  });
+});
+
 it("keeps typed text readable when commits are stored in another encoding", async () => {
   read(["config", "user.name", "Jürgen Müller"]);
   const base = head();
