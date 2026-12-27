@@ -1039,7 +1039,8 @@ describe("the messages typed for a rebase", () => {
     signing("grep -q '^b' && exit 1");
     const plan = await loadRewordPlan(git(), target);
     const failed = run({ kind: "reword", plan, message: "edited" });
-    await expect(failed).rejects.toThrow(/^(?![^]*refused)[^]*gpg failed/);
+    // Git says that gpg failed in the language it is set to.
+    await expect(failed).rejects.toThrow(/^(?![^]*refused)[^]*gpg/);
     expect(messages(`${base}..`)).toEqual(["b", "a"]);
   });
 
