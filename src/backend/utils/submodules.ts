@@ -314,6 +314,6 @@ async function differing(
     }
     return [...lost];
   } finally {
-    await rm(folder, { recursive: true, force: true });
+    await rm(folder, { recursive: true, force: true, maxRetries: 3 });
   }
 }
