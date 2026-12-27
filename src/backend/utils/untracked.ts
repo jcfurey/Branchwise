@@ -301,9 +301,9 @@ export async function protectUntrackedFiles(
 type Change = [commit: string, base?: string];
 
 /**
- * Refuse before Git works through `changes` one after the other, when a file that one of them
- * writes would replace a local one. Git has no option to spare ignored files while it applies
- * commits, and one that a commit adds and a later one removes is gone at the end.
+ * The untracked files that Git would replace while it works through `changes` one after the
+ * other. Git has no option to spare ignored files while it applies commits, and one that a commit
+ * adds and a later one removes is gone at the end.
  *
  * - `apply` writes what each commit adds or changes, as a cherry-pick, a rebase and a stash do.
  *   A file our side stopped tracking counts too: Git writes its new version as a conflict.
@@ -316,13 +316,13 @@ type Change = [commit: string, base?: string];
  * One process reads all the commits, and a second one the index, so that only the few files
  * that are not tracked now are looked up on disk.
  */
-export async function protectFromChanges(
+export async function untrackedInChanges(
   git: SimpleGit,
   changes: Change[],
   how: "apply" | "revert" | "visit" = "apply"
 ) {
   if (changes.length === 0) {
-    return;
+    return [];
   }
   const output = await readGitWithInput(
     git,
@@ -355,5 +355,10 @@ export async function protectFromChanges(
       written.delete(file);
     }
   }
-  refuse(await untrackedAt(git, [...replaced, ...written], NAMED_FILES));
+  return untrackedAt(git, [...replaced, ...written], NAMED_FILES);
+}
+
+/** Refuse before Git works through `changes` when it would replace a local file on the way. */
+export async function protectFromChanges(...args: Parameters<typeof untrackedInChanges>) {
+  refuse(await untrackedInChanges(...args));
 }

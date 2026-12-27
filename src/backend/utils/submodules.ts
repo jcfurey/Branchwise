@@ -5,9 +5,9 @@ import path from "node:path";
 import * as l10n from "@vscode/l10n";
 import type { SimpleGit } from "simple-git";
 
-import { gitEnvironment } from "@/backend/gitClient";
+import { createGit, gitEnvironment, gitProcessOf } from "@/backend/gitClient";
 import { runGit } from "@/backend/utils/runGit";
-import { NAMED_FILES } from "@/backend/utils/untracked";
+import { NAMED_FILES, untrackedInChanges } from "@/backend/utils/untracked";
 
 /** A submodule that an update is about to check out. */
 type Submodule = {
@@ -41,7 +41,8 @@ async function submoduleNames(run: (args: string[]) => Promise<string>, source: 
  * holds files that would be lost. Git clones a submodule only into an empty folder. But the Git
  * directory of one that was removed from its folder stays behind, and Git then checks out over
  * whatever stands in the folder. No commit or stash of the repository holds files that are there,
- * so nothing could bring them back.
+ * so nothing could bring them back. Where the submodule is initialized, Git spares changed and
+ * untracked files, but not ignored ones, and `git submodule` has no option for that.
  */
 export async function protectFromInitializing(
   git: SimpleGit,
@@ -50,6 +51,7 @@ export async function protectFromInitializing(
   commit: string,
   binary: string
 ) {
+  const signal = gitProcessOf(git)?.abort;
   const run = (args: string[], env = {}) =>
     runGit(git, args, binary, { ...gitEnvironment(), GIT_OPTIONAL_LOCKS: "0", ...env });
 
@@ -73,26 +75,48 @@ export async function protectFromInitializing(
     }
     let own = directory;
     if (initialized) {
-      const args = ["-C", folder, "rev-parse", "--absolute-git-dir"];
-      own = (await run(args).catch(() => "")).replace(/\n$/, "");
+      // With a `.git` that is no repository, Git finds the one around the folder, and a prefix.
+      const args = ["-C", folder, "rev-parse", "--absolute-git-dir", "--show-prefix"];
+      own = /^([\s\S]+)\n\n$/.exec(await run(args).catch(() => ""))?.[1] ?? "";
       if (own === "") {
         return [];
       }
     }
     const inside = (args: string[], env = {}) =>
       run([`--git-dir=${own}`, `--work-tree=${folder}`, ...args], env);
-    const known =
-      target !== null &&
-      (await inside(["cat-file", "-e", `${target}^{commit}`]).then(
+    const has = () =>
+      inside(["cat-file", "-e", `${target}^{commit}`]).then(
         () => true,
         () => false
-      ));
+      );
+    let known = target !== null && (await has());
+    if (target !== null && !known) {
+      // Git would fetch it now, in the submodule's folder and in these two steps. What the commit
+      // replaces can only be told once it is here. If that fails, the update says why.
+      for (const from of [[], ["origin", target]]) {
+        // eslint-disable-next-line no-await-in-loop
+        await inside(["-C", folder, "fetch", "--quiet", ...from]).catch(() => {});
+        signal?.throwIfAborted();
+        // eslint-disable-next-line no-await-in-loop
+        if ((known = await has())) {
+          break;
+        }
+      }
+    }
     if (!initialized && !known) {
       return found.map((entry) => `${at}/${entry.name}${entry.isDirectory() ? "/" : ""}`);
     }
-    // Git itself spares changed files where the submodule is initialized.
-    const replaced = initialized ? [] : await differing(inside, folder, target!);
-    // The commit may still have to be fetched. The submodules of the current one stand in then.
+    let replaced: string[] = [];
+    if (!initialized) {
+      replaced = await differing(inside, folder, target!);
+    } else if (known) {
+      const head = (await inside(["rev-parse", "HEAD"]).catch(() => "")).replace(/\n$/, "");
+      // Git leaves a submodule that is at the commit already as it is.
+      if (head !== "" && head !== target) {
+        replaced = await untrackedInChanges(createGit(folder, binary, signal), [[target!, head]]);
+      }
+    }
+    // Without the commit, the submodules of the current one stand in for its own.
     const revision = known ? target! : "HEAD";
     const names = await submoduleNames(inside, `--blob=${revision}:.gitmodules`);
     // A submodule whose clone was stopped has no commit yet.

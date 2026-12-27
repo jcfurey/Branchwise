@@ -718,21 +718,63 @@ describe("workspace overview", () => {
       expect(read(["submodule", "status", "--recursive"])).not.toMatch(/^[-+]/m);
     });
 
-    it("is not initialized over any file while its commit is still to be fetched", async () => {
+    it("fetches its commit first, which tells what is in the way", async () => {
+      const source = read(["config", "--file", ".gitmodules", "submodule.module.url"]);
+      const record = (hash: string) =>
+        read(["update-index", "--cacheinfo", `160000,${hash},module`]);
+      record(commit("later", "later", "later", source));
+      deinit("module");
+      write("module/later", "mine");
+      await expect(initialize()).rejects.toThrow("module/later. Move");
+      expect(fs.readFileSync(path.join(module, "later"), "utf8")).toBe("mine");
+
+      fs.renameSync(path.join(module, "later"), path.join(module, "mine"));
+      await initialize();
+      expect(fs.readFileSync(path.join(module, "later"), "utf8")).toBe("later");
+      expect(fs.readFileSync(path.join(module, "mine"), "utf8")).toBe("mine");
+
+      // The submodule in it is initialized again, in another folder.
+      deinit("inner", module);
+      read(["mv", "inner", "moved"], source);
+      read(["commit", "-m", "move"], source);
+      record(read(["rev-parse", "HEAD"], source));
+      write("module/moved/file", "mine");
+      await expect(initialize()).rejects.toThrow("module/moved/file. Move");
+      expect(fs.readFileSync(path.join(module, "moved", "file"), "utf8")).toBe("mine");
+    });
+
+    it("is not initialized over any file while its commit cannot be fetched", async () => {
       const source = read(["config", "--file", ".gitmodules", "submodule.module.url"]);
       const recorded = commit("later", "later", "later", source);
       read(["update-index", "--cacheinfo", `160000,${recorded},module`]);
-      deinit("inner", module);
-      write("module/inner/mine", "mine");
-      await expect(initialize()).rejects.toThrow("module/inner/mine");
       deinit("module");
-      write("module/later", "mine");
-      await expect(initialize()).rejects.toThrow("module/later");
-      expect(fs.readFileSync(path.join(module, "later"), "utf8")).toBe("mine");
+      write("module/mine", "mine");
+      fs.renameSync(path.join(source, ".git"), path.join(source, "gone"));
+      await expect(initialize()).rejects.toThrow("module/mine. Move");
 
-      fs.rmSync(path.join(module, "later"));
+      fs.renameSync(path.join(source, "gone"), path.join(source, ".git"));
       await initialize();
       expect(fs.readFileSync(path.join(module, "later"), "utf8")).toBe("later");
+    });
+
+    it("is not updated over a file that Git ignores", async () => {
+      const recorded = commit("settings", "theirs", "settings", module);
+      read(["branch", "kept"], module);
+      read(["commit", "-am", "settings"]);
+      read(["rm", "-q", "--cached", "settings"], module);
+      const head = commit(".gitignore", "settings\n", "stop tracking settings", module);
+      read(["branch", "newer"], module);
+      write("module/settings", "mine");
+      const update = () =>
+        run({ kind: "submodule", operation: "update", path: "module", recorded });
+      await expect(update()).rejects.toThrow("module/settings. Move");
+      expect(fs.readFileSync(path.join(module, "settings"), "utf8")).toBe("mine");
+      expect(read(["rev-parse", "HEAD"], module)).toBe(head);
+
+      // Git leaves a submodule that is at the recorded commit already as it is.
+      read(["commit", "-am", "newer"]);
+      await run({ kind: "submodule", operation: "update", path: "module", recorded: head });
+      expect(fs.readFileSync(path.join(module, "settings"), "utf8")).toBe("mine");
     });
 
     it("names what stands in its folder when it was never cloned", async () => {
