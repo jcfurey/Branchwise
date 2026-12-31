@@ -14,6 +14,7 @@ import { repositoryState } from "@/webview/lib/repository-actions";
 import { uncommittedChanges } from "@/webview/lib/stores";
 import { commitRowLabel, describeCommitRow, type RowFacts } from "@/webview/utils/rowDescription";
 
+import { tableOf } from "@tests/webview/components/commit/commit-view-fixtures";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
 /** English text for the strings the summary reads, with every other key naming itself. */
@@ -211,10 +212,10 @@ describe("the commit row", () => {
     render(
       h(CommitRow, {
         commit: row,
+        table: tableOf([row]),
         isHead: false,
         headBranch: null,
         push,
-        messages: new Map(),
         colour: undefined,
         expanded: false,
         onSelect: undefined

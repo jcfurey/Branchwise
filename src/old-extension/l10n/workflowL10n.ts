@@ -66,6 +66,7 @@ export function getWorkflowLocalizedStrings() {
     bulkSkipNoUpstream: vscode.l10n.t("no upstream branch"),
     bulkSkipUpstreamGone: vscode.l10n.t("its upstream branch was deleted"),
     bulkSkipDiverged: vscode.l10n.t("it has commits of its own and commits to pull"),
+    bulkSkipSharedUpstream: vscode.l10n.t("its upstream is a shared branch with another name"),
     bulkSkipUpToDate: vscode.l10n.t("already up to date"),
     bulkSkipNothingToPush: vscode.l10n.t("nothing to push"),
     bulkSkipUninitialized: vscode.l10n.t("not initialized"),

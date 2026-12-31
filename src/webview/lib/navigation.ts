@@ -43,6 +43,8 @@ type SavedRepo = {
 };
 type NavigationState = {
   repos: Record<string, SavedRepo>;
+  /** The repository shown, which a page loaded again goes back to. */
+  selected?: string;
   workspace: boolean;
   /** The branches pane is open. Absent in state saved before the pane existed. */
   refs?: boolean;
@@ -67,6 +69,10 @@ export const historyActive = computed(() =>
   Object.values(historyFilter.value).some((value) => typeof value === "string" && value !== "")
 );
 export const selectedCommits = signal<HistoryEntry[]>([]);
+/** The same by hash, so that each of thousands of rows can tell at once whether it is selected. */
+export const selectedHashes = computed<ReadonlySet<string>>(
+  () => new Set(selectedCommits.value.map((commit) => commit.hash))
+);
 export const workspaceVisible = signal(saved.workspace);
 export const refsVisible = signal(saved.refs ?? true);
 export const collapsedSections = signal<ReadonlySet<string>>(new Set(saved.collapsed ?? []));
@@ -118,7 +124,11 @@ export function leaveNavigation(repo: string | undefined) {
         : (selectedBranch.value ?? savedFocusBranch(repo)),
     focusPaused: focusPaused.value,
     focusDimming: focusDimming.value,
-    scroll: pageScrollTop()
+    // While a position waits for its rows, or another tab shows, the window is not where the
+    // graph was left.
+    scroll:
+      restoreScroll.value ||
+      (activeTab.value === "graph" ? pageScrollTop() : (saved.repos[repo]?.scroll ?? 0))
   };
   persist();
   // Initial branch loading has not resolved the saved target yet. Do not replace it
@@ -164,6 +174,13 @@ export function enterNavigation(repo: string) {
   pendingReveal.value = null;
   revealDetails.value = false;
   restoreScroll.value = state?.scroll ?? 0;
+  saved.selected = repo;
+  persist();
+}
+
+/** The repository shown last, even by a page that VS Code has since loaded again. */
+export function savedRepo(): string | undefined {
+  return saved.selected;
 }
 
 export function savedFocusBranch(repo: string) {
@@ -211,9 +228,10 @@ export function focusHistory(hash: string) {
     historyOffset.value === 0 && JSON.stringify(historyFilter.value) === JSON.stringify(filter);
   setHistoryFilter(filter);
   focusedCommit.value = hash;
-  if (!shown) {
+  if (!shown || restoreScroll.value !== null) {
+    // The position the graph's tab would go back to gives way too.
     restoreScroll.value = 0;
-  } else if (restoreScroll.value === null) {
+  } else {
     scrollPageTo(0);
   }
 }

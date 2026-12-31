@@ -16,7 +16,8 @@ does not check out a branch or change Git refs.
 | Selected commits and expanded details                      | Cleared                                            | Cleared                                  |
 | Size of docked commit details                              | Kept: one size for every repository                | Reset                                    |
 
-Reloading an existing webview retains its search filters and vertical position as well as durable
+Reloading an existing webview, as when you move the graph's tab to another window, shows the same
+repository again, and retains its search filters and vertical position as well as durable
 preferences. Horizontal panning resets on reload; refreshing loaded history or resizing the graph
 preserves it within the available scroll range. Selecting a commit can reveal its lane.
 
@@ -47,8 +48,41 @@ loads; previously saved column widths and remote visibility are retained.
 
 ## Settings
 
-VS Code settings, unlike the choices above, apply to every repository; the
-[README](../README.md#settings) lists them all. A change takes effect in the open graph at once.
+Search for `@ext:jcfurey.branchwise` in VS Code Settings to see these options. In `settings.json`,
+add the `branchwise.` prefix to each name, for example `branchwise.rowDensity`. Changes take
+effect in the open graph.
+
+| Setting                       | Default            | Description                                                              |
+| ----------------------------- | ------------------ | ------------------------------------------------------------------------ |
+| `autoCenterCommitDetailsView` | `true`             | Centre an opened commit's details vertically                             |
+| `branchHoverPreview`          | `true`             | Preview a branch's history while the pointer rests on its label          |
+| `commitDetailsPosition`       | `"inline"`         | Open details `"inline"` under the row, or docked `"bottom"` or `"right"` |
+| `commitHoverCards`            | `true`             | Show a card about a commit when the pointer or keyboard rests on it      |
+| `conflictForecast`            | `"localAndRemote"` | Branches checked for conflicts: `"localAndRemote"`, `"local"` or `"off"` |
+| `dateFormat`                  | `"Date & Time"`    | Show dates as `"Date & Time"`, `"Date Only"` or `"Relative"`             |
+| `dateSeparators`              | `true`             | Mark where each day begins and name the day at the top while scrolling   |
+| `dateType`                    | `"Author Date"`    | Show each commit's `"Author Date"` or `"Commit Date"`                    |
+| `dragAndDrop`                 | `true`             | Drag commits and branches onto branch labels                             |
+| `graphColours`                | 12 colours         | Colours of the graph's lanes, in order                                   |
+| `graphStyle`                  | `"rounded"`        | Lines that change lanes: `"rounded"` or `"angular"`                      |
+| `initialLoadCommits`          | `300`              | Commits first loaded for a repository or branch                          |
+| `issueLinks`                  | `[]`               | Link issue keys, such as Jira or Linear ones, in commit messages         |
+| `loadMoreCommits`             | `100`              | Commits added by **Load Older Commits**                                  |
+| `markAppliedCommits`          | `true`             | Mark a focused branch's commits whose change the checked-out branch has  |
+| `maxDepthOfRepoSearch`        | `0`                | Folder depth searched for repositories                                   |
+| `nestedRepoSearchDepth`       | `3`                | Folder depth searched inside each repository for nested ones             |
+| `rowDensity`                  | `"default"`        | Row height: `"compact"`, `"default"` or `"comfortable"`                  |
+| `overviewMarkers`             | `true`             | Show the strip of HEAD, branch, tag and selection marks beside the graph |
+| `showChangesColumn`           | `false`            | Add a column of the lines each commit added and deleted                  |
+| `showCurrentBranchByDefault`  | `false`            | Open showing only the checked-out branch                                 |
+| `showNearestBranch`           | `true`             | Name the nearest branch after commits without a branch label             |
+| `showSignatures`              | `true`             | Mark signed commits in the graph                                         |
+| `showUncommittedChanges`      | `true`             | Show the uncommitted changes row                                         |
+| `showWorktrees`               | `true`             | Mark the commits other worktrees have checked out                        |
+| `singleKeyShortcuts`          | `true`             | Let single keys act on the focused commit row                            |
+| `tabIconColourTheme`          | `"colour"`         | Graph tab icon in `"colour"` or `"grey"`                                 |
+
+### Conflict forecast
 
 `branchwise.conflictForecast` chooses which branches the
 [conflict forecast](git-actions.md#conflict-forecast) tries against the checked-out branch:
@@ -61,6 +95,8 @@ VS Code settings, unlike the choices above, apply to every repository; the
 
 The remote branches tried follow the graph's choices for this repository: a hidden remote, a
 hidden-branch pattern or **Show Remote Branches in Graph** turned off leaves branches out.
+
+### Graph indicators and interactions
 
 `branchwise.showUncommittedChanges` adds the row of uncommitted changes, which scans the working
 tree. `branchwise.showSignatures` (on by default) marks signed commits with a small key, which

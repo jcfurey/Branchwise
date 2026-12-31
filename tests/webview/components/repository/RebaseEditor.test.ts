@@ -4,7 +4,9 @@ import { act } from "preact/test-utils";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { RebaseEntry, RebasePlan } from "@/backend/types";
+import { combinedMessage, squashGroups } from "@/backend/utils/squashGroups";
 import { RebaseEditor } from "@/webview/components/repository/RebaseEditor";
+import { handleActionResult } from "@/webview/lib/handler/action-result";
 import { selectedRepo } from "@/webview/lib/stores";
 import { holdsUnsavedWork } from "@/webview/lib/unsaved-work";
 
@@ -120,6 +122,80 @@ describe("unsaved work in the plan", () => {
   });
 });
 
+describe("a plan that was sent and refused", () => {
+  /** Answer the rebase just sent, with a reason when it was refused. */
+  function answer(status: string | null) {
+    const sent = vscodeApi.postMessage.mock.calls
+      .map(([posted]) => posted)
+      .findLast((posted) => posted.command === "repositoryAction");
+    act(() => handleActionResult({ ...sent, status }));
+  }
+  /** Open the editor afresh, as from the menu once the error is closed. */
+  function reopen(plan = PLAN, repo = "/repo") {
+    act(() => render(null, container));
+    act(() => render(h(RebaseEditor, { plan: structuredClone(plan), repo }), container));
+  }
+  function arrange() {
+    choose(B, "squash");
+    type(message(A), "One message for both");
+    choose(D, "reword");
+    type(container.querySelector<HTMLTextAreaElement>(`[data-entry="${D}"] textarea`)!, "New D");
+    const later = `[data-entry="${D}"] [data-move="later"]`;
+    act(() => container.querySelector<HTMLButtonElement>(later)!.click());
+    start();
+  }
+
+  it("is there again when the same editor is opened again, once", async () => {
+    arrange();
+    const sent = sentEntries();
+    answer("Commit or stash your changes before rebasing.");
+
+    reopen();
+    expect(layout()).toEqual(["a", "b", "message a", "c", "e", "d"]);
+    expect(message(A).value).toBe("One message for both");
+    await act(async () => {});
+    expect(holdsUnsavedWork()).toBe(true);
+    vscodeApi.postMessage.mockClear();
+    start();
+    expect(sentEntries()).toEqual(sent);
+
+    // Closed without starting, it was given up.
+    reopen();
+    expect(layout()).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
+  it.each<[string, string | null, RebasePlan, string]>([
+    ["once the rebase succeeded", null, PLAN, "/repo"],
+    ["when the branch has moved on", "refused", { ...PLAN, head: id("f") }, "/repo"],
+    [
+      "for a plan that offers other actions",
+      "refused",
+      {
+        ...PLAN,
+        entries: PLAN.entries.map((entry, index) =>
+          index === 1 ? { hash: B, message: "Subject B", action: "squash" } : entry
+        )
+      },
+      "/repo"
+    ],
+    ["in another repository", "refused", PLAN, "/other"]
+  ])("is not there %s", (_, status, plan, repo) => {
+    arrange();
+    answer(status);
+    reopen(plan, repo);
+    expect(container.querySelector(`[data-entry="${D}"] textarea`)).toBeNull();
+    expect(layout().filter((item) => !item!.startsWith("message"))).toEqual([
+      "a",
+      "b",
+      "c",
+      "d",
+      "e"
+    ]);
+    // Nothing is left behind for the next test.
+    reopen();
+  });
+});
+
 describe("the combined message of a squash", () => {
   it("appears only for a commit that Squash entries follow, after the group's last commit", () => {
     expect(boxes()).toEqual([]);
@@ -182,6 +258,22 @@ describe("the combined message of a squash", () => {
       [D, "squash", undefined],
       [E, "pick", undefined]
     ]);
+  });
+
+  it("shows what the commit gets when text was typed before the action was changed", () => {
+    const reword = (hash: string, text: string) => {
+      choose(hash, "reword");
+      type(container.querySelector<HTMLTextAreaElement>(`[data-entry="${hash}"] textarea`)!, text);
+    };
+    reword(A, "Better A");
+    choose(A, "pick");
+    reword(B, "Better B");
+    choose(B, "squash");
+    expect(message(A).value).toBe("Better A\n\nBetter B");
+    start();
+    // The rebase sets the sent message or, without one, what it combines the entries to.
+    const [group] = squashGroups(sentEntries());
+    expect(group![0]!.squashMessage ?? combinedMessage(group!)).toBe(message(A).value);
   });
 
   it("keeps an edited message while the group stays, and needs it to be nonempty", () => {

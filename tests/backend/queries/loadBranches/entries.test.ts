@@ -93,13 +93,25 @@ describe("the head", () => {
     expect(result.branches).toEqual(["main", "side"]);
   });
 
-  it("is null when the HEAD read fails, which is not an error", async () => {
-    const { client, settled } = watchedClient("symbolic-ref");
-    try {
-      expect(await branchList({}, client)).toMatchObject({ head: null, branches: ["main"] });
-    } finally {
-      await settled();
-    }
+  it("comes from the one listing of the branches", async () => {
+    git(["branch", "other"], repo());
+    trackRefs("origin/main");
+    git(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], repo());
+    const { client, commands } = watchedClient();
+    const result = await branchList({ showRemoteBranches: true }, client);
+    expect(result).toMatchObject({
+      head: "main",
+      branches: ["main", "other", "remotes/origin/main"]
+    });
+    expect(commands.map((command) => command[0])).toEqual(["for-each-ref"]);
+
+    git(["checkout", "-q", "--detach"], repo());
+    expect(await branchList()).toMatchObject({ head: null, branches: ["main", "other"] });
+  });
+
+  it("rejects when the listing fails", async () => {
+    const { client } = watchedClient("for-each-ref");
+    await expect(branchList({}, client)).rejects.toThrow("Git read denied");
   });
 });
 
@@ -143,11 +155,8 @@ describe("remote-tracking branches", () => {
     const hiddenRemotes = ["origin"];
     const result = await branchList({ hiddenRemotes }, client);
     await settled();
-    expect(commands.map((command) => command[0]).toSorted()).toEqual([
-      "for-each-ref",
-      "symbolic-ref"
-    ]);
-    expect(commands.find((command) => command[0] === "for-each-ref")?.at(-1)).toBe("refs/heads/");
+    expect(commands.map((command) => command[0])).toEqual(["for-each-ref"]);
+    expect(commands[0]?.at(-1)).toBe("refs/heads/");
     expect(result.branches).toEqual(["main"]);
     expect(hiddenRemotes).toEqual(["origin"]);
   });

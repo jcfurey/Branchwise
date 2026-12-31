@@ -8,6 +8,7 @@ import type { SimpleGit } from "simple-git";
 import { gitProcessOf } from "@/backend/gitClient";
 import type { ReplayForecast, ReplayForecastQuery } from "@/backend/types";
 import { gitVersionAtLeast } from "@/backend/utils/gitVersion";
+import { MERGE_TREE, parseMergeTree, scratchObjectsEnv } from "@/backend/utils/mergeTree";
 import { readDirectory, readGitCode } from "@/backend/utils/runGit";
 import { resolveCommit } from "@/backend/utils/validation";
 
@@ -17,14 +18,17 @@ export const REPLAY_FORECAST_LIMIT = 200;
 /** Forecasts remembered at most, oldest dropped first. */
 const CACHE_SIZE = 200;
 
-/** Forecasts by their inputs. Every input is a commit ID, so an answer never goes stale. */
+/**
+ * Forecasts by their inputs. Every input is a commit ID, so an answer never goes stale, except
+ * in a shallow clone, where a fetch can reveal more history: nothing is remembered there.
+ */
 const cache = new Map<string, ReplayForecast>();
 
 /** A commit to replay. `upstream` marks one whose change the target already has. */
 type Commit = { hash: string; parents: string[]; subject: string; upstream: boolean };
 
-/** Where one commit's replay ended: the new commit, or the files left in conflict. */
-type Step = { commit: string } | { files: string[] };
+/** Where one commit's replay ended: the new commit and its tree, or the files left in conflict. */
+type Step = { commit: string; tree: string } | { files: string[] };
 
 /** The parent of a commit that has none: the empty tree. */
 const NO_PARENT = "";
@@ -35,9 +39,9 @@ type Replayer = {
    * commit the result on `parents`, so that the next merge can start from it.
    */
   step(base: string | null, ours: string, theirs: string, parents: string[]): Promise<Step>;
+  /** The tree of a commit. */
+  treeOf(commit: string): Promise<string>;
 };
-
-const OBJECT_ID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 
 /** Fixed details for throwaway commits, which never need the user's identity. */
 const THROWAWAY_IDENTITY = {
@@ -63,14 +67,7 @@ async function withScratchObjects<T>(
   ).trim();
   const cwd = await readDirectory(git);
   const scratch = await mkdtemp(path.join(os.tmpdir(), "branchwise-forecast-"));
-  const env = {
-    ...process.env,
-    ...THROWAWAY_IDENTITY,
-    GIT_OBJECT_DIRECTORY: scratch,
-    GIT_ALTERNATE_OBJECT_DIRECTORIES: [objects, process.env["GIT_ALTERNATE_OBJECT_DIRECTORIES"]]
-      .filter(Boolean)
-      .join(path.delimiter)
-  };
+  const env = { ...scratchObjectsEnv(scratch, objects), ...THROWAWAY_IDENTITY };
   const read = async (args: string[], codes = [0]) => {
     // Each command is short, so a cancelled request stops before its next one.
     gitProcessOf(git)?.abort?.throwIfAborted();
@@ -101,26 +98,26 @@ async function withScratchObjects<T>(
     async step(base, ours, theirs, parents) {
       const { stdout, code } = await read(
         [
-          "merge-tree",
-          "--write-tree",
-          "--name-only",
-          "--no-messages",
-          "-z",
-          ...(base === null ? [] : [`--merge-base=${await orEmpty(base)}`]),
+          ...MERGE_TREE,
+          base === null
+            ? // A rebase repeats such a merge without a question.
+              "--allow-unrelated-histories"
+            : `--merge-base=${await orEmpty(base)}`,
           ours,
           await orEmpty(theirs)
         ],
         [0, 1]
       );
-      // The new tree's ID, then each conflicted path, all ending in NUL. Git also exits with 1
-      // for some arguments it cannot use, and then prints no tree.
-      const [tree = "", ...files] = stdout.split("\0");
-      if (!OBJECT_ID.test(tree)) {
+      // Git also exits with 1 for some arguments it cannot use, and then prints no tree.
+      const { tree, files } = parseMergeTree(stdout);
+      if (tree === null) {
         throw new Error(l10n.t("Git could not forecast this replay."));
       }
-      return code === 0
-        ? { commit: await commit(tree, parents) }
-        : { files: [...new Set(files.filter(Boolean))] };
+      return code === 0 ? { commit: await commit(tree, parents), tree } : { files };
+    },
+    async treeOf(hash) {
+      const { stdout } = await read(["rev-parse", "--verify", `${await orEmpty(hash)}^{tree}`]);
+      return stdout.trim();
     }
   };
   try {
@@ -136,16 +133,20 @@ function stopAt(commit: Commit, files: string[], replayed: number): ReplayForeca
 
 /**
  * Replay `commits` one by one onto `onto`, as `git cherry-pick` or `git revert` would. A merge
- * is taken against its parent `mainline`, and left out without one, as Git would refuse it.
+ * is taken against its parent `mainline`, and left out without one, as Git would refuse it. Git
+ * also stops at a commit of which nothing is left to apply, unless it is one of `folded`.
  */
 async function replayList(
   replayer: Replayer,
   onto: string,
   commits: Commit[],
   revert: boolean,
-  mainline: number
+  mainline: number,
+  folded: Set<string>
 ): Promise<ReplayForecast> {
   let current = onto;
+  /** The tree of `current`, read only once a merge needs it. */
+  let tree: string | undefined;
   let replayed = 0;
   for (const commit of commits) {
     const merge = commit.parents.length > 1;
@@ -156,10 +157,13 @@ async function replayList(
     // A pick onto its own parent changes nothing, so it needs no merge.
     if (!revert && current === parent) {
       current = commit.hash;
+      tree = undefined;
       replayed += 1;
       continue;
     }
     // Each commit starts from where the one before it ended.
+    // eslint-disable-next-line no-await-in-loop
+    tree ??= await replayer.treeOf(current);
     // eslint-disable-next-line no-await-in-loop
     const step = await (revert
       ? replayer.step(commit.hash, current, parent, [current])
@@ -167,44 +171,65 @@ async function replayList(
     if ("files" in step) {
       return stopAt(commit, step.files, replayed);
     }
+    if (step.tree === tree && !folded.has(commit.hash)) {
+      // A rebase keeps a commit that never changed anything, so only a change that got lost counts.
+      // eslint-disable-next-line no-await-in-loop
+      const [own, before] = await Promise.all([commit.hash, parent].map(replayer.treeOf));
+      if (own !== before) {
+        return {
+          stop: { hash: commit.hash, subject: commit.subject, files: [], empty: true },
+          replayed
+        };
+      }
+    }
     current = step.commit;
+    tree = step.tree;
     replayed += 1;
   }
   return { stop: null, replayed };
 }
 
 /**
+ * `commits` of a branch, which come oldest first, in the order Git replays them: the commits that
+ * a merge brings in come before the line it is on, up to a commit that was there already.
+ */
+function inReplayOrder(commits: Commit[]) {
+  const left = new Map(commits.map((commit) => [commit.hash, commit]));
+  const tips = commits.flatMap((commit) => commit.parents.slice(1));
+  return [...tips, commits.at(-1)?.hash ?? ""].flatMap((tip) => {
+    const line: Commit[] = [];
+    for (let commit = left.get(tip); commit; commit = left.get(commit.parents[0] ?? "")) {
+      left.delete(commit.hash);
+      line.push(commit);
+    }
+    return line.toReversed();
+  });
+}
+
+/**
  * Replay a branch onto `onto` as `git rebase --rebase-merges onto` does, which is how Branchwise
- * rebases. The first-parent line from HEAD starts at `onto`. A side branch that forks from
- * outside the range keeps its fork point. Each commit is picked onto the replayed copy of its
- * parent, and each merge is merged afresh from its replayed parents, unless nothing under it
- * changed. Commits whose change `onto` already has are dropped.
+ * rebases. What forks from `base`, the merge base with HEAD, starts at `onto` instead; what forks
+ * from another commit outside the range, as after a merge of `onto`, keeps its fork point. Each
+ * commit is picked onto the replayed copy of its parent, and each merge is merged afresh from its
+ * replayed parents, unless nothing under it changed. Commits whose change `onto` already has are
+ * dropped.
  */
 async function replayBranch(
   replayer: Replayer,
   onto: string,
-  head: string,
+  base: string,
   commits: Commit[]
 ): Promise<ReplayForecast> {
-  const byHash = new Map(commits.map((commit) => [commit.hash, commit]));
-  const firstParentLine = new Set<string>();
-  for (let hash = head; byHash.has(hash); hash = byHash.get(hash)!.parents[0] ?? "") {
-    firstParentLine.add(hash);
-  }
   const replayedAs = new Map<string, string>();
   /** Where parent `index` of `commit` stands once the commits before it are replayed. */
   const placed = (commit: Commit, index: number) => {
     const parent = commit.parents[index];
-    if (parent === undefined) {
-      return onto;
-    }
-    const copy = replayedAs.get(parent);
-    if (copy !== undefined) {
-      return copy;
-    }
-    return index === 0 && firstParentLine.has(commit.hash) ? onto : parent;
+    return parent === undefined || parent === base ? onto : (replayedAs.get(parent) ?? parent);
   };
-  const replay = async (commit: Commit, parents: string[]): Promise<Step> => {
+  const replay = async (
+    commit: Commit,
+    parents: string[]
+  ): Promise<{ commit: string } | { files: string[] }> => {
     const [first = onto, ...others] = parents;
     if (others.length === 0) {
       return replayer.step(commit.parents[0] ?? NO_PARENT, first, commit.hash, [first]);
@@ -222,14 +247,14 @@ async function replayBranch(
     return { commit: current };
   };
   let replayed = 0;
-  for (const commit of commits) {
+  for (const commit of inReplayOrder(commits)) {
     if (commit.upstream) {
       replayedAs.set(commit.hash, placed(commit, 0));
       continue;
     }
     const parents = commit.parents.map((_, index) => placed(commit, index));
-    if (parents.length > 0 && parents.every((parent, index) => parent === commit.parents[index])) {
-      // Nothing under the commit changed, so Git keeps it as it is.
+    if (parents.every((parent, index) => parent === commit.parents[index])) {
+      // Nothing under the commit changed, so Git keeps it as it is, also one without parents.
       replayedAs.set(commit.hash, commit.hash);
       replayed += 1;
       continue;
@@ -312,19 +337,27 @@ async function listedCommits(git: SimpleGit, hashes: string[]) {
   return commits;
 }
 
-function remember(key: string, forecast: ReplayForecast) {
-  if (cache.size >= CACHE_SIZE) {
-    cache.delete(cache.keys().next().value!);
+/** The remembered answer for `key`, or the one `work` gives, remembered unless it can go stale. */
+async function remembered(key: string, complete: boolean, work: () => Promise<ReplayForecast>) {
+  const known = complete ? cache.get(key) : undefined;
+  if (known !== undefined) {
+    return known;
   }
-  cache.set(key, forecast);
+  const forecast = await work();
+  if (complete) {
+    if (cache.size >= CACHE_SIZE) {
+      cache.delete(cache.keys().next().value!);
+    }
+    cache.set(key, forecast);
+  }
   return forecast;
 }
 
 /**
- * Where replaying commits would first stop with conflicts, and in which files, from merges Git
- * runs in memory, one commit at a time: the work tree, the index and every ref stay as they are.
- * Later stops are not forecast, since they depend on how the user resolves the first. Needs
- * `merge-tree --merge-base`, which came in Git 2.40.
+ * Where replaying commits would first stop with conflicts, and in which files, or with nothing
+ * left of a commit's change, from merges Git runs in memory, one commit at a time: the work tree,
+ * the index and every ref stay as they are. Later stops are not forecast, since they depend on
+ * how the user resolves the first. Needs `merge-tree --merge-base`, which came in Git 2.40.
  */
 export async function loadReplayForecast(
   git: SimpleGit,
@@ -333,42 +366,43 @@ export async function loadReplayForecast(
   if (!(await gitVersionAtLeast(git, 2, 40))) {
     return { stop: null, replayed: 0, skipped: "unsupported" };
   }
-  const onto = await resolveCommit(git, query.onto);
+  const [onto, shallow] = await Promise.all([
+    resolveCommit(git, query.onto),
+    git.raw(["rev-parse", "--is-shallow-repository"])
+  ]);
+  const complete = shallow.trim() === "false";
   if (query.mode === "rebase") {
     const head = await resolveCommit(git, "HEAD");
-    const key = JSON.stringify(["rebase", onto, head]);
-    const known = cache.get(key);
-    if (known !== undefined) {
-      return known;
-    }
-    // A branch that already contains `onto` is up to date: Git replays nothing.
-    const { code } = await readGitCode(git, ["merge-base", "--is-ancestor", onto, head], [0, 1]);
-    if (code === 0) {
-      return remember(key, { stop: null, replayed: 0 });
-    }
-    const commits = await branchCommits(git, onto, head);
-    if (commits === null) {
-      return remember(key, { stop: null, replayed: 0, skipped: "limit" });
-    }
-    return remember(
-      key,
-      await withScratchObjects(git, (replayer) => replayBranch(replayer, onto, head, commits))
-    );
+    return remembered(JSON.stringify(["rebase", onto, head]), complete, async () => {
+      // A branch that already contains `onto` is up to date: Git replays nothing.
+      const { code } = await readGitCode(git, ["merge-base", "--is-ancestor", onto, head], [0, 1]);
+      if (code === 0) {
+        return { stop: null, replayed: 0 };
+      }
+      const [commits, bases] = await Promise.all([
+        branchCommits(git, onto, head),
+        // Exits with 1 when the histories have nothing in common.
+        readGitCode(git, ["merge-base", onto, head], [0, 1])
+      ]);
+      if (commits === null) {
+        return { stop: null, replayed: 0, skipped: "limit" };
+      }
+      return withScratchObjects(git, (replayer) =>
+        replayBranch(replayer, onto, bases.stdout.trim(), commits)
+      );
+    });
   }
   if (query.commits.length > REPLAY_FORECAST_LIMIT) {
     return { stop: null, replayed: 0, skipped: "limit" };
   }
   const commits = await listedCommits(git, query.commits);
   const mainline = query.mainline ?? 0;
-  const key = JSON.stringify([query.mode, onto, mainline, commits.map((commit) => commit.hash)]);
-  const known = cache.get(key);
-  if (known !== undefined) {
-    return known;
-  }
-  return remember(
-    key,
-    await withScratchObjects(git, (replayer) =>
-      replayList(replayer, onto, commits, query.mode === "revert", mainline)
+  const folded = query.folded ?? [];
+  const hashes = commits.map((commit) => commit.hash);
+  const key = JSON.stringify([query.mode, onto, mainline, hashes, folded]);
+  return remembered(key, complete, () =>
+    withScratchObjects(git, (replayer) =>
+      replayList(replayer, onto, commits, query.mode === "revert", mainline, new Set(folded))
     )
   );
 }

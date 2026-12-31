@@ -510,8 +510,9 @@ export function WorkspacePane() {
         </div>
         <Button onClick={openWorkspaceSync}>{window.l10n.workspaceSync}</Button>
       </div>
-      <QueryStatus {...query} />
       {rows}
+      {/* Last, so that the rows stay under the pointer whenever the workspace is read again. */}
+      <QueryStatus {...query} />
     </aside>
   );
 }

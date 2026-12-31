@@ -55,12 +55,15 @@ export function forecastFiles(files: string[]) {
     : listed;
 }
 
-function stopTemplate(operation: ReplayOperation) {
+function stopTemplate(operation: ReplayOperation, empty: boolean) {
   const l10n = window.l10n;
   if (operation === "revert") {
-    return l10n.forecastRevertStop;
+    return empty ? l10n.forecastRevertEmpty : l10n.forecastRevertStop;
   }
-  return operation === "cherry-pick" ? l10n.forecastCherryPickStop : l10n.forecastRebaseStop;
+  if (operation === "cherry-pick") {
+    return empty ? l10n.forecastCherryPickEmpty : l10n.forecastCherryPickStop;
+  }
+  return empty ? l10n.forecastRebaseEmpty : l10n.forecastRebaseStop;
 }
 
 function cleanText(operation: ReplayOperation, count: number) {
@@ -73,7 +76,7 @@ function cleanText(operation: ReplayOperation, count: number) {
 }
 
 /**
- * One line saying where `operation` would stop with conflicts, or that it would apply cleanly.
+ * One line saying where `operation` would stop, and why, or that it would apply cleanly.
  * It only informs: nothing waits for it. The region stays in place while empty, so that a screen
  * reader announces the answer when it arrives.
  */
@@ -99,14 +102,14 @@ export function ReplayForecastLine({
       </span>
     );
   } else if (forecast?.stop) {
-    const { hash, subject, files } = forecast.stop;
+    const { hash, subject, files, empty = false } = forecast.stop;
     kind = "stop";
     content = (
       <span class="flex items-start gap-1 text-git-conflict">
         <ConflictIcon class="mt-px size-3.5 shrink-0" />
         <span class="min-w-0 break-words">
           {format(
-            stopTemplate(operation),
+            stopTemplate(operation, empty),
             <>
               <code>{abbrevCommit(hash)}</code> {subject}
             </>,
@@ -137,13 +140,15 @@ export function ReplayForecastFor({
   return <ReplayForecastLine state={useReplayForecast(query)} operation={operation} />;
 }
 
-/** The mark on an editor's entry where the replay would stop, with the files in conflict. */
-export function ForecastStopMark({ files }: { files: string[] }) {
+/** The mark on an editor's entry where the replay would stop, with the files in conflict if any. */
+export function ForecastStopMark({ stop }: { stop: NonNullable<ReplayForecast["stop"]> }) {
   return (
     <p data-forecast-stop class="flex items-start gap-1 text-xs text-git-conflict">
       <ConflictIcon class="mt-px size-3.5 shrink-0" />
       <span class="min-w-0 break-words">
-        {format(window.l10n.forecastStopsHere, forecastFiles(files))}
+        {stop.empty
+          ? window.l10n.forecastStopsHereEmpty
+          : format(window.l10n.forecastStopsHere, forecastFiles(stop.files))}
       </span>
     </p>
   );

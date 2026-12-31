@@ -43,7 +43,7 @@ import { repositoryState, sendRepositoryAction } from "@/webview/lib/repository-
 import type { ShortcutId } from "@/webview/lib/shortcuts";
 import { commitHead } from "@/webview/lib/stores";
 import { patternLike } from "@/webview/lib/stores/hidden-branches.store";
-import { branchWorktree, type WorktreeMarker } from "@/webview/lib/worktrees";
+import { branchWorktree, checkedOutElsewhere, type WorktreeMarker } from "@/webview/lib/worktrees";
 import type { ContextMenuEntry } from "@/webview/types";
 import { format } from "@/webview/utils/format";
 
@@ -544,12 +544,16 @@ function localBranchMenu(gitRef: GitRef, isHeadBranch: boolean) {
   const push = { title: more(l10n.pushBranch), onClick: () => openRemoteAction("push", name) };
   const rename = { title: more(l10n.renameBranch), onClick: () => renameBranch(gitRef) };
 
+  // Git neither checks out nor deletes a branch that another worktree has checked out.
+  const elsewhere = checkedOutElsewhere(name);
   // What is done with the branch, the commonest first. Checking out, merging, rebasing onto or
   // deleting the checked-out branch has nothing to do; pulling into it is offered instead.
   const act: Array<Entry> = isHeadBranch
     ? [{ title: more(l10n.pullBranch), onClick: () => openRemoteAction("pull", name) }, push]
     : [
-        { title: l10n.checkoutBranch, onClick: () => checkoutBranchAction(gitRef) },
+        ...(elsewhere
+          ? []
+          : [{ title: l10n.checkoutBranch, onClick: () => checkoutBranchAction(gitRef) }]),
         { title: more(l10n.merge), onClick: () => mergeBranch(gitRef), shortcut: "merge" },
         { title: more(l10n.rebaseOnto), onClick: () => openRebase(fullName), shortcut: "rebase" }
       ];
@@ -561,7 +565,9 @@ function localBranchMenu(gitRef: GitRef, isHeadBranch: boolean) {
         upstream,
         rename,
         worktree,
-        { title: more(l10n.deleteBranch), onClick: () => deleteBranch(gitRef) }
+        ...(elsewhere
+          ? []
+          : [{ title: more(l10n.deleteBranch), onClick: () => deleteBranch(gitRef) }])
       ];
   const held = branchWorktree(name);
   // Looking comes first: the entry under the pointer when the menu opens changes nothing.

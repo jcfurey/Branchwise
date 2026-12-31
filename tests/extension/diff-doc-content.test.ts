@@ -36,12 +36,23 @@ vi.mock("vscode", () => ({
     event = () => ({ dispose() {} });
     dispose() {}
   },
+  l10n: {
+    t: (message: string, ...values: unknown[]) =>
+      values.reduce<string>(
+        (sentence, value, index) => sentence.replace(`{${index}}`, String(value)),
+        message
+      )
+  },
   workspace: {
     onDidCloseTextDocument: () => ({ dispose() {} }),
     // As VS Code decodes: by the encoding its settings give the file, here ISO-8859-1 for
-    // `latin1.txt` and UTF-8 for the rest, and with a refusal of content that is not text.
+    // `latin1.txt` and UTF-8 for the rest, and with a refusal of content that is not text. The
+    // zero bytes of UTF-16, which it recognises, do not make a file binary.
     decode: async (content: Uint8Array, options: { uri: { fsPath: string } }) => {
       decoded.push(options.uri.fsPath);
+      if (options.uri.fsPath.endsWith("utf16.txt")) {
+        return Buffer.from(content).toString("utf16le");
+      }
       if (content.includes(0)) {
         throw new Error("The content is binary");
       }
@@ -105,6 +116,7 @@ beforeAll(() => {
     "bom.txt": "﻿bom",
     "latin1.txt": Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]),
     "bin.dat": Buffer.from([0x00, 0x01, 0x02, 0xff, 0x0a]),
+    "utf16.txt": Buffer.from("wide é\n", "utf16le"),
     "empty.txt": "",
     "conv.txt": "raw text\n",
     "x.eol": "e1\ne2\n",
@@ -114,7 +126,12 @@ beforeAll(() => {
   // Both drivers would shout; `git show` must use neither.
   run(repo, ["config", "diff.shout.textconv", "tr a-z A-Z <"]);
   run(repo, ["config", "filter.shout.smudge", "tr a-z A-Z"]);
-  third = commitEntries(repo, "submodule", { sm: { gitlink: "9d".repeat(20) } });
+  third = commitEntries(repo, "submodule", {
+    sm: { gitlink: "9d".repeat(20) },
+    // A submodule whose commit this repository has as well, as one on a branch of its own does.
+    "pages/own": { gitlink: root },
+    "bin.dat": Buffer.from([0x00, 0x01, 0x03, 0xff, 0x0a])
+  });
   // A merge whose second parent changed `f`, so its first parent is told apart.
   const side = run(repo, [
     "commit-tree",
@@ -157,7 +174,7 @@ describe("files at a commit", () => {
     ["bom.txt", "﻿bom"],
     // Read as VS Code reads the file itself, where UTF-8 would put a replacement character.
     ["latin1.txt", "café\n"],
-    ["bin.dat", "\u0000\u0001\u0002�\n"],
+    ["utf16.txt", "wide é\n"],
     ["empty.txt", ""],
     ["conv.txt", "raw text\n"],
     ["x.eol", "e1\ne2\n"],
@@ -166,6 +183,23 @@ describe("files at a commit", () => {
     ["dir/b.txt", "B"]
   ])("shows %j exactly as stored", async (file, text) => {
     expect(await fileAt(file, second)).toBe(text);
+  });
+
+  test("names a binary file by its size and Git object, which differ with its content", async () => {
+    // Raw bytes as text are unreadable, and tens of megabytes of them hold VS Code up for long.
+    const line = (commit: string) =>
+      `Binary file, 5 bytes, Git object ${run(repo, ["rev-parse", `${commit}:bin.dat`])}\n`;
+    expect(await fileAt("bin.dat", second)).toBe(line(second));
+    expect(await fileAt("bin.dat", third)).toBe(line(third));
+    expect(line(second)).not.toBe(line(third));
+  });
+
+  test("names the commit of a submodule, as Git's own diffs do", async () => {
+    expect(await fileAt("sm", third)).toBe(`Subproject commit ${"9d".repeat(20)}\n`);
+    expect(await fileAt("sm", merge + "^")).toBe(`Subproject commit ${"9d".repeat(20)}\n`);
+    expect(await fileAt("pages/own", third)).toBe(`Subproject commit ${root}\n`);
+    // It is not in the commit before.
+    expect(await fileAt("sm", second)).toBe("");
   });
 
   test("is decoded as VS Code decodes the work tree's file of that name", async () => {
@@ -191,7 +225,7 @@ describe("files at a commit", () => {
     ["a file the commit lacks", "nope.txt", () => second],
     ["an absolute path", "/f", () => second],
     ["a path through ..", "dir/../f", () => second],
-    ["a submodule whose commit is missing", "sm", () => third]
+    ["a file inside a submodule", "sm/f", () => third]
   ])("shows an empty document for %s", async (_name, file, commit) => {
     expect(await fileAt(file, commit())).toBe("");
   });
@@ -246,6 +280,197 @@ describe("objects by ID", () => {
     expect(await objectText(tree)).toMatch(new RegExp(`^tree ${tree}\n\n\\.gitattributes\n`));
     expect(await objectText(root)).toContain("diff --git a/f b/f");
   });
+});
+
+/** A document of the test repository, or of `folder`, and what it holds. */
+type Expected = [uri: import("vscode").Uri, text: string];
+
+describe("many documents at once", () => {
+  // VS Code asks for both sides of every file of a multi-file diff in one go. One process for
+  // each took seconds in which no extension could run, and those that could not start came
+  // out as empty documents.
+
+  /** A stand-in Git that writes down the command of every process. */
+  function countingGit() {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), "branchwise-count-"));
+    temporary.push(folder);
+    const log = path.join(folder, "calls.log");
+    const binary = path.join(folder, "git");
+    fs.writeFileSync(binary, `#!/bin/sh\necho "$*" >> '${log}'\nexec git "$@"\n`, { mode: 0o755 });
+    const commands = () =>
+      (fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").filter(Boolean) : []).map(
+        (line) => /cat-file|show|ls-tree|config|rev-parse/.exec(line.replace(/ -c \S+/g, ""))?.[0]
+      );
+    return { binary, commands };
+  }
+
+  async function answers(expected: Expected[], binary = "git") {
+    const provider = new DiffDocProvider(
+      (folder) => createGit(folder, binary),
+      () => false
+    );
+    const texts = await Promise.all(
+      expected.map(([uri]) => provider.provideTextDocumentContent(uri))
+    );
+    provider.dispose();
+    return texts;
+  }
+
+  function manyFiles(count: number): Expected[] {
+    const names = Array.from({ length: count }, (_, index) => `many/${index}.txt`);
+    const commit = commitEntries(
+      repo,
+      "many files",
+      Object.fromEntries(names.map((name) => [name, `text of ${name}\n`]))
+    );
+    return names.flatMap((name): Expected[] => [
+      [encodeDiffDocUri(repo, name, `${commit}^`), ""],
+      [encodeDiffDocUri(repo, name, commit), `text of ${name}\n`]
+    ]);
+  }
+
+  test.skipIf(process.platform === "win32")("start a few processes for all of them", async () => {
+    const expected = manyFiles(40);
+    const { binary, commands } = countingGit();
+    expect(await answers(expected, binary)).toEqual(expected.map(([, text]) => text));
+    // One asks whether the clone is a partial one, one reads, and one tells the files missing
+    // on one side from submodules.
+    expect(commands()).toEqual(["config", "cat-file", "ls-tree"]);
+  });
+
+  test("answer each as they do alone, whatever else is asked for", async () => {
+    const newline = process.platform === "win32" ? "no newline" : "a\nname\r";
+    const commit = commitEntries(repo, "a newline in a name", { [newline]: "found" });
+    const expected: Expected[] = [
+      [encodeDiffDocUri(repo, "dir/a.txt", second), "A\n"],
+      [encodeDiffDocUri(repo, "dir", second), `tree ${second}:dir\n\na.txt\nb.txt\n`],
+      [encodeDiffDocUri(repo, "nope.txt", second), ""],
+      [encodeDiffDocUri(repo, "dir/../f", third), ""],
+      [encodeDiffDocUri(repo, "sm", third), `Subproject commit ${"9d".repeat(20)}\n`],
+      [encodeDiffDocUri(repo, newline, commit), "found"],
+      [encodeDiffDocUri(repo, "pages/own", third), `Subproject commit ${root}\n`],
+      [encodeDiffDocUri(repo, "empty.txt", second), ""],
+      [encodeDiffDocUri(repo, "f", "e".repeat(40)), ""],
+      [encodeDiffBlobUri(repo, "x", run(repo, ["rev-parse", `${second}:dir/b.txt`])), "B"],
+      [encodeDiffBlobUri(repo, "x", "e".repeat(40)), ""],
+      [encodeDiffDocUri(repo, "latin1.txt", second), "café\n"]
+    ];
+    expect(await answers(expected)).toEqual(expected.map(([, text]) => text));
+  });
+
+  test("lose none to an object that cannot be read", async () => {
+    const damaged = makeRepo();
+    temporary.push(damaged);
+    const commit = commitEntries(damaged, "files", { one: "1", two: "2", three: "3" });
+    const blob = run(damaged, ["rev-parse", `${commit}:two`]);
+    const object = path.join(damaged, ".git", "objects", blob.slice(0, 2), blob.slice(2));
+    fs.chmodSync(object, 0o644);
+    fs.writeFileSync(object, "not an object");
+    const texts = await answers(
+      ["one", "two", "three"].map((name) => [encodeDiffDocUri(damaged, name, commit), ""])
+    );
+    expect(texts).toEqual(["1", "", "3"]);
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "are read one by one in a partial clone, which downloads what it lacks",
+    async () => {
+      const partial = makeRepo();
+      temporary.push(partial);
+      const commit = commitEntries(partial, "files", { one: "1", two: "2", three: "3" });
+      run(partial, ["config", "remote.origin.promisor", "true"]);
+      run(partial, ["config", "remote.origin.partialclonefilter", "blob:none"]);
+      const { binary, commands } = countingGit();
+      const texts = await answers(
+        ["one", "two", "three"].map((name) => [encodeDiffDocUri(partial, name, commit), ""]),
+        binary
+      );
+      expect(texts).toEqual(["1", "2", "3"]);
+      expect(commands()).toEqual(["config", "show", "show", "show"]);
+    }
+  );
+
+  test("name a submodule's commit wherever this repository has it as well", async () => {
+    const own = makeRepo();
+    temporary.push(own);
+    const pages = run(own, ["rev-parse", "HEAD"]);
+    // A file that holds what Git shows for a commit is still a file, and the user's settings
+    // for how it shows one make no difference.
+    const log = `commit ${pages}\n`;
+    run(own, ["config", "format.pretty", "oneline"]);
+    run(own, ["config", "log.abbrevCommit", "true"]);
+    run(own, ["config", "color.ui", "always"]);
+    const cut = Array.from({ length: 5000 }, (_, index) => index).join();
+    const commit = commitEntries(own, "submodule", { pages: { gitlink: pages }, log, cut });
+    const wanted: Expected[] = [
+      [encodeDiffDocUri(own, "pages", commit), `Subproject commit ${pages}\n`],
+      [encodeDiffDocUri(own, "log", commit), log]
+    ];
+    expect(await answers(wanted)).toEqual(wanted.map(([, text]) => text));
+
+    // One object that cannot be read has each of the others read by itself.
+    const blob = run(own, ["rev-parse", `${commit}:cut`]);
+    const object = path.join(own, ".git", "objects", blob.slice(0, 2), blob.slice(2));
+    fs.chmodSync(object, 0o644);
+    fs.truncateSync(object, 2000);
+    const all: Expected[] = [...wanted, [encodeDiffDocUri(own, "cut", commit), ""]];
+    expect(await answers(all)).toEqual(all.map(([, text]) => text));
+
+    // So does a partial clone.
+    run(own, ["config", "remote.origin.promisor", "true"]);
+    run(own, ["config", "remote.origin.partialclonefilter", "blob:none"]);
+    expect(await answers(wanted)).toEqual(wanted.map(([, text]) => text));
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "do not wait in a partial clone for one whose download hangs, which is tried once",
+    async () => {
+      const origin = makeRepo();
+      const clone = `${origin}-partial`;
+      temporary.push(origin, clone);
+      commitEntries(origin, "earlier", { "a.txt": "earlier" });
+      fs.writeFileSync(path.join(origin, "a.txt"), "now");
+      run(origin, ["add", "a.txt"]);
+      run(origin, ["commit", "-q", "-m", "now"]);
+      run(origin, ["config", "uploadpack.allowFilter", "true"]);
+      run(origin, ["clone", "-q", "--filter=blob:none", `file://${origin}`, clone]);
+      const head = run(clone, ["rev-parse", "HEAD"]);
+      // The server cannot be reached any more, and only says so once `down` is there.
+      const attempts = path.join(clone, "attempts");
+      const down = path.join(clone, "down");
+      const ssh = path.join(clone, "ssh");
+      fs.writeFileSync(
+        ssh,
+        `#!/bin/sh\necho x >> '${attempts}'\nuntil [ -e '${down}' ]; do sleep 0.05; done\nexit 1\n`,
+        { mode: 0o755 }
+      );
+      run(clone, ["config", "core.sshCommand", ssh]);
+      run(clone, ["config", "ssh.variant", "simple"]);
+      run(clone, ["config", "remote.origin.url", "ssh://host.invalid/repository"]);
+      const tried = () => fs.readFileSync(attempts, "utf8").length / 2;
+
+      const { provider } = realGit();
+      const lacking = provider.provideTextDocumentContent(
+        encodeDiffDocUri(clone, "a.txt", `${head}^`)
+      );
+      try {
+        await vi.waitFor(() => expect(tried()).toBe(1), { timeout: 10_000 });
+        // The checkout brought this version, so nothing has to be downloaded for it.
+        const here = provider.provideTextDocumentContent(encodeDiffDocUri(clone, "a.txt", head));
+        const late = new Promise((resolve) => setTimeout(resolve, 5000, "still waiting"));
+        expect(await Promise.race([here, late])).toBe("now");
+      } finally {
+        fs.writeFileSync(down, "");
+      }
+      expect(await lacking).toBe("");
+
+      // Git may try more than once to read one file. Telling whether a submodule is there
+      // instead must not try again.
+      const times = tried();
+      expect(() => run(clone, ["show", `${head}^:a.txt`])).toThrow();
+      expect(tried()).toBe(2 * times);
+    }
+  );
 });
 
 describe("where Git runs", () => {

@@ -1,6 +1,9 @@
 import type { OptionalColumn } from "@/types";
 import { ALL_COLUMNS, OPTIONAL_COLUMNS, RESIZABLE_COLUMNS } from "@/webview/constants";
 
+/** The cell the graph is drawn over. */
+export const GRAPH_COLUMN = 0;
+
 /** Narrowest, in pixels, a move may make a stored column: graph, date, author or commit. */
 export const MIN_COLUMN = 40;
 

@@ -4,17 +4,21 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { extConfig } from "@/extension/config";
+import { extConfig, resolveBuiltInGitPath } from "@/extension/config";
 import { createMessageProtocol } from "@/extension/legacy";
 import { DiffDocProvider } from "@/old-extension/diffDocProvider";
+import { DiffFileProvider } from "@/old-extension/diffFileProvider";
 
 type Listener<T> = (event: T) => void;
 
 const fake = vi.hoisted(() => ({
   gitPath: undefined as unknown,
+  /** VS Code's own Git extension, where it has one. */
+  gitExtension: undefined as { isActive: boolean; activate: () => Promise<unknown> } | undefined,
   /** Every `dispose` the code under test makes on the fakes, in order. */
   disposed: [] as string[],
   registrations: [] as { scheme: string; provider: unknown }[],
+  fileRegistrations: [] as { scheme: string; provider: unknown; options: unknown }[],
   /** Handlers the fake message handler registration returned, newest last. */
   handlers: [] as { onPanelShown: () => void; dispose: () => void }[],
   registerHandlers: vi.fn(),
@@ -25,6 +29,7 @@ const fake = vi.hoisted(() => ({
 const tracked = (name: string) => ({ dispose: () => fake.disposed.push(name) });
 
 vi.mock("vscode", () => ({
+  extensions: { getExtension: () => fake.gitExtension },
   workspace: {
     getConfiguration: (section: string) => ({
       get: (key: string, fallback?: unknown) =>
@@ -33,6 +38,10 @@ vi.mock("vscode", () => ({
     registerTextDocumentContentProvider: (scheme: string, provider: unknown) => {
       fake.registrations.push({ scheme, provider });
       return tracked("registration");
+    },
+    registerFileSystemProvider: (scheme: string, provider: unknown, options: unknown) => {
+      fake.fileRegistrations.push({ scheme, provider, options });
+      return tracked("file registration");
     },
     onDidCloseTextDocument: () => tracked("closed-document listener")
   },
@@ -69,8 +78,10 @@ let storage: string;
 beforeEach(() => {
   storage = mkdtempSync(join(tmpdir(), "branchwise protocol "));
   fake.gitPath = undefined;
+  fake.gitExtension = undefined;
   fake.disposed.length = 0;
   fake.registrations.length = 0;
+  fake.fileRegistrations.length = 0;
   fake.handlers.length = 0;
   fake.registerHandlers.mockClear();
   fake.gitClientFactory.mockClear();
@@ -144,6 +155,17 @@ describe("creating the protocol", () => {
     expect(fake.registerHandlers).not.toHaveBeenCalled();
   });
 
+  test("registers one provider for the files of previews, which cannot be written", () => {
+    start();
+    expect(fake.fileRegistrations).toEqual([
+      {
+        scheme: "branchwise-file",
+        provider: expect.any(DiffFileProvider),
+        options: { isCaseSensitive: true, isReadonly: true }
+      }
+    ]);
+  });
+
   // Decision legacy Q1: deactivation disposes the provider as well as its registration.
   test("disposes the provider itself along with its registration at deactivation", () => {
     const { ctx } = start();
@@ -152,7 +174,7 @@ describe("creating the protocol", () => {
       subscription.dispose();
     }
     expect(fake.disposed.toSorted()).toEqual(
-      ["change emitter", "closed-document listener", "registration"].toSorted()
+      ["change emitter", "closed-document listener", "file registration", "registration"].toSorted()
     );
   });
 
@@ -170,6 +192,36 @@ describe("creating the protocol", () => {
     fake.gitPath = "/opt/other/git";
     await provider.provideTextDocumentContent(documentUri("/repo/a", "3"));
     expect(fake.gitClientFactory).toHaveBeenLastCalledWith("/repo/a", "/opt/other/git");
+  });
+});
+
+describe("a diff restored with the window", () => {
+  test("is read by the Git that VS Code found, once it has", async () => {
+    // Restoring it starts the extension while VS Code still looks for Git, which may be in no
+    // folder of the PATH, as on Windows. An empty document would stay until its tab is closed.
+    const { promise, resolve } = Promise.withResolvers<unknown>();
+    fake.gitExtension = { isActive: false, activate: () => promise };
+    const lookup = resolveBuiltInGitPath();
+    start({ "/repo/a": { columnWidths: null } });
+    const documents = fake.registrations[0]!.provider as DiffDocProvider;
+    const files = fake.fileRegistrations[0]!.provider as DiffFileProvider;
+    const text = documents.provideTextDocumentContent(documentUri("/repo/a", "restored"));
+    const bytes = files.readFile(documentUri("/repo/a", "restored picture"));
+    await new Promise((settled) => setTimeout(settled, 20));
+
+    resolve({ getAPI: () => ({ git: { path: "/program files/git" } }) });
+    try {
+      expect(await text).toBe("content");
+      expect(Buffer.from(await bytes).toString()).toBe("content");
+      expect(fake.gitClientFactory.mock.calls).toEqual([
+        ["/repo/a", "/program files/git"],
+        ["/repo/a", "/program files/git"]
+      ]);
+    } finally {
+      await lookup;
+      fake.gitExtension = undefined;
+      await resolveBuiltInGitPath();
+    }
   });
 });
 
@@ -274,5 +326,27 @@ describe("attaching a panel", () => {
     expect(fake.disposed.toSorted()).toEqual(
       ["handlers", "page listener", "view-state listener"].toSorted()
     );
+  });
+
+  test("lets go of an open panel at deactivation, which stops the reads it started", () => {
+    // A window that closes or reloads disposes the subscriptions, not the panel. A search still
+    // running then would go on by itself, with nobody left to read what it finds.
+    const { ctx, protocol } = start();
+    const closed = protocol.attach(panelShowing(true).panel);
+    const open = protocol.attach(panelShowing(true).panel);
+    closed.dispose();
+    fake.disposed.length = 0;
+
+    for (const subscription of ctx.subscriptions) {
+      subscription.dispose();
+    }
+    expect(fake.handlers[0]!.dispose).toHaveBeenCalledOnce();
+    expect(fake.handlers[1]!.dispose).toHaveBeenCalledOnce();
+    expect(fake.disposed).toEqual(
+      expect.arrayContaining(["handlers", "page listener", "view-state listener", "registration"])
+    );
+
+    open.dispose();
+    expect(fake.handlers[1]!.dispose).toHaveBeenCalledOnce();
   });
 });

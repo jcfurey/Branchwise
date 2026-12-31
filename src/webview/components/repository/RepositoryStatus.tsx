@@ -146,30 +146,34 @@ function StatusStrip({ state }: { state: RepositoryState }) {
       {state.conflicts.length > 0 && (
         <div class="space-y-2">
           <b>{window.l10n.conflictedFiles}</b>
-          {state.conflicts.map((file) => (
-            <div key={file} class="flex flex-wrap items-center gap-2">
-              <span class="break-all">{file}</span>
-              <Button
-                onClick={() =>
-                  sendRepositoryAction({ kind: "conflict", path: file, operation: "open" }, repo)
-                }
-              >
-                {window.l10n.openConflict}
-              </Button>
-              <Button
-                onClick={() =>
-                  confirmRepositoryAction(
-                    format(window.l10n.stageResolutionConfirm, <b>{file}</b>),
-                    window.l10n.stageResolution,
-                    { kind: "conflict", path: file, operation: "stage" },
-                    repo
-                  )
-                }
-              >
-                {window.l10n.stageResolution}
-              </Button>
-            </div>
-          ))}
+          {/* The strip is above the graph, so a long list scrolls here instead of pushing the graph
+              off the screen. The padding keeps the outline of a focused button whole. */}
+          <div data-conflicted-files class="max-h-60 space-y-2 overflow-auto p-px">
+            {state.conflicts.map((file) => (
+              <div key={file} class="flex flex-wrap items-center gap-2">
+                <span class="break-all">{file}</span>
+                <Button
+                  onClick={() =>
+                    sendRepositoryAction({ kind: "conflict", path: file, operation: "open" }, repo)
+                  }
+                >
+                  {window.l10n.openConflict}
+                </Button>
+                <Button
+                  onClick={() =>
+                    confirmRepositoryAction(
+                      format(window.l10n.stageResolutionConfirm, <b>{file}</b>),
+                      window.l10n.stageResolution,
+                      { kind: "conflict", path: file, operation: "stage" },
+                      repo
+                    )
+                  }
+                >
+                  {window.l10n.stageResolution}
+                </Button>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>

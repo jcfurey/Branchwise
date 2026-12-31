@@ -220,6 +220,15 @@ describe("checking a signature without a program to check it", () => {
     expect(snapshot(repo)).toStrictEqual(before);
   });
 
+  it("says it can't be checked when no file names the allowed signers", async () => {
+    const repo = repository();
+    const ssh = commitWithHeader(repo, "ssh", SSH);
+    // Git says so before it would start ssh-keygen.
+    expect((await verifySignature(createGit(repo, "git"), ssh)).check).toStrictEqual(
+      unchecked("ssh", "allowedSigners")
+    );
+  });
+
   it("says an unsigned commit is unsigned, by any name of it", async () => {
     const repo = repository();
     const hash = gitOutput(["rev-parse", "HEAD"], repo);

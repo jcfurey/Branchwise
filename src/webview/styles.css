@@ -172,6 +172,16 @@
     scroll-margin-top: calc(var(--main-header-height, 0px) + var(--graph-top, 32px));
   }
 
+  /*
+   * No row has a border, but in a table with collapsed borders the empty ones still take the
+   * text's colour, and the browser lays out every row again when that colour changes, as it does
+   * on a row under the pointer.
+   */
+  .branch-focus-row,
+  .branch-focus-row > td {
+    border-color: transparent;
+  }
+
   /* A var() in a fallback declaration would hide it, so the mix is kept behind @supports. */
   .branch-focus-row[data-branch-relation="merged"] {
     color: var(--color-fg);
@@ -197,12 +207,15 @@
     }
   }
 
-  /* Same specificity as the relations, and later, so a row in use always shows in full. */
+  /*
+   * Same specificity as the relations, and later, so a row in use always shows in full: in the
+   * colour the page gives every row, since a theme's `foreground` can be paler than that.
+   */
   .branch-focus-row:hover,
   .branch-focus-row:focus-within,
   .branch-focus-row[data-emphasized="true"] {
     --color-graph: var(--branch-colour);
-    color: var(--color-fg);
+    color: inherit;
   }
 
   /*

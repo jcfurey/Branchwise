@@ -1,18 +1,24 @@
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
+import path from "node:path";
 
 import { afterEach, expect, it, vi } from "vitest";
 
+import { deleteBranch } from "@/backend/actions/branch";
 import { manageRemote } from "@/backend/actions/remotes";
+import { recordedAction } from "@/backend/actions/safetyNet";
 import * as gitClient from "@/backend/gitClient";
 import { loadBatchPlan } from "@/backend/queries/history";
-import { loadRebasePlan } from "@/backend/queries/repository";
+import { gitDirectory, loadRebasePlan } from "@/backend/queries/repository";
+import type { ActionRequest } from "@/backend/types";
+import { protectFromChanges } from "@/backend/utils/untracked";
 
 import { git, gitOutput, makeRepo } from "@tests/backend/helpers";
 
 let repo: string;
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   fs.rmSync(repo, { recursive: true, force: true });
 });
 
@@ -116,4 +122,59 @@ it("reads a batch plan in the order given, in one log", async () => {
   expect(plan.entries[1]).toMatchObject({ message: "batch 40" });
   expect(processes()).toBeLessThan(10);
   await expect(loadBatchPlan(client, [hashes[0]!, "f".repeat(40)])).rejects.toThrow();
+});
+
+it("asks once per action where the repository and its Git directory are", async () => {
+  repo = makeRepo();
+  git(["branch", "gone"], repo);
+  const client = gitClient.createGit(repo, "git");
+  const raw = vi.spyOn(client, "raw");
+  const request = {
+    command: "deleteBranch",
+    repo,
+    branchName: "gone",
+    forceDelete: false
+  } satisfies ActionRequest;
+  await recordedAction(client, request, () => deleteBranch(client, request));
+  expect(gitOutput(["branch", "--list", "gone"], repo)).toBe("");
+  const questions = raw.mock.calls.map(([args]) => String(args));
+  expect(questions.filter((args) => args === "rev-parse,--absolute-git-dir")).toHaveLength(1);
+  expect(questions.filter((args) => args === "rev-parse,--show-toplevel").length).toBeLessThan(2);
+});
+
+it("asks again for a Git directory it could not learn", async () => {
+  repo = makeRepo();
+  const client = gitClient.createGit(repo, "git");
+  vi.spyOn(client, "raw").mockRejectedValueOnce(new Error("no answer"));
+  await expect(gitDirectory(client)).rejects.toThrow("no answer");
+  expect(fs.realpathSync(await gitDirectory(client))).toBe(fs.realpathSync(repo + "/.git"));
+});
+
+it("looks for files in the way of 500 commits in as few Git processes as for one", async () => {
+  repo = makeRepo();
+  const hashes = emptyCommits(Array.from({ length: 498 }, (_, i) => `commit ${i}\n`));
+  fs.writeFileSync(path.join(repo, "settings"), "tracked for a while");
+  git(["add", "settings"], repo);
+  git(["commit", "-qm", "with settings"], repo);
+  hashes.push(gitOutput(["rev-parse", "HEAD"], repo));
+  git(["rm", "-q", "settings"], repo);
+  git(["commit", "-qm", "without settings"], repo);
+  hashes.push(gitOutput(["rev-parse", "HEAD"], repo));
+
+  const trace = path.join(repo, ".git", "trace");
+  vi.stubEnv("GIT_TRACE", trace);
+  const processes = async (commits: string[]) => {
+    fs.writeFileSync(trace, "");
+    await protectFromChanges(
+      gitClient.createGit(repo, "git"),
+      commits.map((commit) => [commit])
+    );
+    return fs.readFileSync(trace, "utf8").split("built-in: git").length - 1;
+  };
+  const one = await processes(hashes.slice(-2, -1));
+  expect(one).toBeGreaterThan(0);
+  expect(one).toBeLessThan(6);
+  expect(await processes(hashes)).toBe(one);
+  fs.writeFileSync(path.join(repo, "settings"), "my own");
+  await expect(processes(hashes)).rejects.toThrow(/settings/);
 });

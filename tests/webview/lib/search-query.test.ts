@@ -48,6 +48,22 @@ describe("search text prefixes", () => {
     expect(typed("tag:v1 tag:v2").tag).toBe("v2");
   });
 
+  it("lets go of the lines of a line history once the text names a path", () => {
+    // The lines belong to the file the history was opened for.
+    const lines = { ...EMPTY, path: "src/a.ts", lines: "10,20" };
+    expect(applySearchPrefixes({ ...lines, text: "fix path:src/b.ts" })).toStrictEqual({
+      ...EMPTY,
+      text: "fix",
+      path: "src/b.ts",
+      lines: ""
+    });
+    expect(applySearchPrefixes({ ...lines, text: "author:ann" })).toStrictEqual({
+      ...lines,
+      text: "",
+      author: "ann"
+    });
+  });
+
   it("searches changes with changes: or diff:, keeping text that looks like an option", () => {
     expect(typed("changes:parseConfig")).toStrictEqual({ ...EMPTY, changes: "parseConfig" });
     expect(typed('fix Diff:"return null;" path:src')).toStrictEqual({

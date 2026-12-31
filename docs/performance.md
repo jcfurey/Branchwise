@@ -8,8 +8,9 @@ pnpm benchmark:ui
 ```
 
 The backend benchmark creates a disposable repository with merges, remote-only history, and
-submodules. It measures history/search, workspace scanning, loading 300/1,000/3,000 rows, finding the
-signed commits among 3,000, hiding one remote, focusing local/remote branches, and cancellation.
+submodules. It measures history/search, workspace scanning, loading 300/1,000/3,000 rows and
+loading the same rows again, finding the signed commits among 3,000, hiding one remote, focusing
+local/remote branches, and cancellation.
 It also lays out 10,000 rows with merges and a wide page of 1,000 tips whose parent lies beyond
 the page. The last case previews **Push All** with 25 branches one commit ahead of their
 upstreams, without contacting a remote. Each case runs three sequential samples.
@@ -87,9 +88,11 @@ Keyboard, hover, selection, focus, expanded details, and graph geometry remain r
 
 A trial replacing the two concurrent ancestry walks with a single parent-list walk did not improve
 the backend measurement (about 340–350 ms versus 300–310 ms), so the existing implementation is
-retained. No ancestry cache was added: branch tips alone would not invalidate cached ancestry after
+retained; it was bounded later, [as measured below](#branch-focus-in-long-histories-2026-12-26).
+No ancestry cache was added here: branch tips alone would not invalidate cached ancestry after
 shallow fetches or replacement-ref changes. Tests cover moved refs, skewed dates, and deepening a
-shallow repository.
+shallow repository. The graph's own log is remembered since, under a key that covers both; see
+[Refreshes that change no commit](#refreshes-that-change-no-commit-2026-12-26).
 
 The graph still renders every loaded row. This batch removes measured repeated work without
 changing scrolling, selection, or expanded-details behavior through virtualization. Large page
@@ -164,3 +167,81 @@ whole load it adds to (where it runs after the log, alongside the working-tree s
 The machine was shared and busy, so absolute times vary by tens of milliseconds between runs;
 `pnpm benchmark` reports the read as `signedMarks3000`. Since it adds a measurable share to a
 large load, the `branchwise.showSignatures` setting turns the marks, and the read, off.
+
+## Refreshes that change no commit, 2026-12-26
+
+Most refreshes come from a saved file, which changes no commit, yet each ran `git log --date-order`
+again. Without a commit-graph file, which a fresh clone does not have, Git reads the whole history
+before it prints the first row. The graph now keeps the last page of up to eight repositories, with
+the signed commits found on it, and shows it again when Git would print the same.
+
+That is known without asking for the log, because the log starts from commit IDs rather than branch
+names, and an ID fixes a commit's contents and its parents. Three things can still give a commit
+other parents. The `shallow` and `info/grafts` files are part of the key, with their contents and
+the time of their last change, and are read again after the log, so that a page is not kept when one
+of them changed meanwhile. While a `refs/replace/` ref exists nothing is kept, and otherwise the log
+runs with `--no-replace-objects`, so one made while Git reads counts from the next load on. The refs
+themselves are read on every load, so a commit, a fetch or a reset from anywhere is always seen.
+
+Medians in milliseconds on the 53,158-commit benchmark repository, without the working-tree status:
+
+| Loaded rows | Load the graph | Load it again |
+| ----------- | -------------- | ------------- |
+| 300         | 339.7          | 9             |
+| 1,000       | 334            | 8.8           |
+| 3,000       | 313            | 5.2           |
+
+The machine was shared and busy. `pnpm benchmark` reports the second column as `graphReload300` to
+`graphReload3000`.
+
+## Branch focus in long histories, 2026-12-26
+
+Branch focus, and the preview while the pointer rests on a branch, need to know which of the loaded
+rows are in the branch's history, and which of those are on its first-parent line. A history of up
+to 5,000 commits is still read whole. A longer one was printed whole as well, for a few hundred
+rows. Git now lists only what the rows have and the branch lacks (`rev-list <rows> ^<tip>`), and the
+first-parent line down to the common ancestor of the rows it has (`merge-base --octopus`). That is
+the common ancestor of the rows without a parent on the page, often few however long the page is.
+With more than 100 of them, as where many branches fork from far back, the first-parent line is read
+whole instead: Git looks for the ancestor one row after another, which took 2 seconds for 375 of
+them.
+
+Medians of four runs in milliseconds (before → after), for the 300 newest rows of a repository with
+300,000 commits:
+
+| Commit-graph | Branch focus |
+| ------------ | ------------ |
+| Written      | 744.5 → 71   |
+| None         | 2375.5 → 113 |
+
+For 3,000 rows of the 53,158-commit benchmark repository, without a commit-graph, it is 374.5 → 95.
+
+Git walks such a range by commit date, as it does for ahead and behind counts. An ancestor could be
+missed only behind several commits that are dated before it and are not loaded rows themselves. The
+graph lists children before their parents, so this takes a page of search results, or a branch the
+graph does not show.
+
+## Workspace scans and crowded branch labels, 2026-12-31
+
+On an Apple M1 Pro with Node 24.24.0, Git 2.98.0 and VS Code 1.151.1, the median time to
+list a repository and its 40 submodules fell from 660 to 412 ms. This is the
+`workspaceSubmodules` case in `pnpm benchmark`, with three samples per build. The scan now
+starts reading submodules as soon as Git identifies them, while the parent's status is still
+running. The limit stays at eight repositories at a time. To place a nested repository, the
+scan looks up its parent folders in a map instead of comparing every pair of repositories.
+
+Two separate measurements isolate the work done in JavaScript. Each alternated the order of
+the builds after a warm-up and checked that both produced the same answers.
+
+| Operation                                                                      | Samples per build | Median before | Median after |
+| ------------------------------------------------------------------------------ | ----------------: | ------------: | -----------: |
+| Count 100,000 status records, including 5,000 renames                          |                15 |       8.14 ms |      2.87 ms |
+| Group 1,000 local branches, their remote branches and 1,000 tags at one commit |                 7 |      91.14 ms |      0.32 ms |
+| Group 3,000 of each at one commit                                              |                 7 |     770.85 ms |      0.80 ms |
+
+Counting starts with the NUL-delimited output of `git status` already in memory. Grouping
+measures `shownRefs` with the three kinds of refs interleaved, before drawing any labels.
+Most commits have few labels and see little difference. The [comparison data](benchmarks/2026-12-31.json)
+also records the normal VS Code benchmark against `c8df635`. At 3,000 rows, loading 100 more
+still took about 0.7 seconds and hiding a remote about 0.75 seconds. Both still produced
+main-thread tasks over 50 ms.

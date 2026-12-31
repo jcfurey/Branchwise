@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createGit } from "@/backend/gitClient";
 import { loadHistory, loadRestorePlan, sourceFile } from "@/backend/queries/history";
+import { repositoryQuery } from "@/backend/queries/repository";
 import type { HistoryFilter } from "@/backend/types";
 
 import { freshRepo, git, gitOutput, makeRepo } from "@tests/backend/helpers";
@@ -126,5 +127,30 @@ describe("a restore plan", () => {
     const edited = await loadRestorePlan(client, "HEAD", "f", "f");
     expect([clean.dirty, edited.dirty]).toStrictEqual([false, true]);
     expect(edited.snapshot).not.toBe(clean.snapshot);
+  });
+});
+
+describe("the date a history shows", () => {
+  const repo = freshRepo((dir) => {
+    git(["commit", "-q", "--amend", "--no-edit", "--date=@1600000000 +0000"], dir);
+  });
+
+  it.each([
+    ["a search", {}],
+    ["a file", { path: "f", follow: true }],
+    ["lines of a file", { path: "f", lines: "1,1" }]
+  ])("is the author's or the committer's, as asked, for %s", async (_, filter) => {
+    const client = createGit(repo(), "git");
+    const committed = Number(gitOutput(["log", "-1", "--format=%ct"], repo()));
+    expect(committed).not.toBe(1_600_000_000);
+    const dates = await Promise.all(
+      ([undefined, "Author Date", "Commit Date"] as const).map(async (dateType) => {
+        const query = { kind: "history" as const, filter: { ...ANY, ...filter }, offset: 0 };
+        const workspace = { repos: [], binary: "git", ...(dateType ? { dateType } : {}) };
+        const answer = await repositoryQuery(client, query, workspace);
+        return answer.kind === "history" && answer.page.entries.map((entry) => entry.date);
+      })
+    );
+    expect(dates).toStrictEqual([[1_600_000_000], [1_600_000_000], [committed]]);
   });
 });

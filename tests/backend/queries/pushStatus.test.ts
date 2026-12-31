@@ -1,4 +1,4 @@
-import { rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 
 import { afterEach, beforeEach, expect, it } from "vitest";
 
@@ -6,6 +6,7 @@ import { createGit } from "@/backend/gitClient";
 import { repositoryQuery } from "@/backend/queries/repository";
 
 import { git, gitOutput, makeRepo } from "@tests/backend/helpers";
+import { recordingGit } from "@tests/backend/queries/loadCommits/fixtures";
 
 let repo: string;
 beforeEach(() => {
@@ -49,3 +50,29 @@ it("finds the commits only this computer has and the tracked commits it has not 
     [first, second, topic].toSorted()
   );
 });
+
+it.skipIf(process.platform === "win32")(
+  "lists the refs once and does not ask Git for a folder it knows",
+  async () => {
+    const bin = mkdtempSync(repo + "-bin-");
+    try {
+      const recorder = recordingGit(bin);
+      const read = () => repositoryQuery(createGit(repo, recorder.gitPath), { kind: "pushStatus" });
+      await read();
+      expect(recorder.runs()).toEqual([expect.stringMatching(/^for-each-ref /)]);
+
+      git(["update-ref", "refs/remotes/origin/main", "HEAD"], repo);
+      git(["remote", "add", "origin", "https://example.invalid/repo.git"], repo);
+      git(["branch", "-q", "--set-upstream-to=origin/main"], repo);
+      await read();
+      expect(
+        recorder
+          .runs()
+          .slice(1)
+          .map((run) => run.split(" ")[0])
+      ).toEqual(["for-each-ref", "rev-list", "rev-list"]);
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  }
+);

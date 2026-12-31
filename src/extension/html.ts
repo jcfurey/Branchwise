@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
 
 import { EXTENSION_NAME } from "@/extension/constants";
+import { RELOAD_BUNDLE } from "@/extension/reload-bundle";
 
 const ATTRIBUTE_ENTITIES: Readonly<Record<string, string>> = {
   "&": "&amp;",
@@ -63,6 +64,7 @@ export function createWebviewHtml(ctx: vscode.ExtensionContext, webview: vscode.
   <body>
     <div id="app"></div>
     <script nonce="${nonce}" src="${bundled("web.min.js")}"></script>
+    <script nonce="${nonce}">${RELOAD_BUNDLE}</script>
   </body>
 </html>
 `;

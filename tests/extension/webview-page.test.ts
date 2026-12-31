@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import { createWebviewHtml, escapeAttribute } from "@/extension/html";
+import { RELOAD_BUNDLE } from "@/extension/reload-bundle";
 
 const fake = vi.hoisted(() => ({
   env: { language: "en" },
@@ -66,6 +67,15 @@ describe("graph page", () => {
       expect(policyOf(html)).toContain(`'nonce-${scriptNonceOf(html)}'`);
     }
     expect(scriptNonceOf(first)).not.toBe(scriptNonceOf(second));
+  });
+
+  test("follows the bundle at once with the script that checks it ran, under the same nonce", () => {
+    const html = page();
+    const nonce = scriptNonceOf(html);
+    const check = `<script nonce="${nonce}">${RELOAD_BUNDLE}</script>`;
+    expect(html).toMatch(/<script [^>]*><\/script>\s*<script nonce="[^"]*">/);
+    expect(html).toContain(check);
+    expect(html.match(/<script/g)).toHaveLength(2);
   });
 
   test("loads the bundled stylesheet and script through webview URIs", () => {

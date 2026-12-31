@@ -3,10 +3,14 @@ import type { SimpleGit } from "simple-git";
 
 /**
  * Settings pinned for every backend Git process, whatever the user configured, because the
- * parsers expect them: UTF-8 logs, no signature checks, no colour codes, and every untracked file.
+ * queries and their parsers expect them: UTF-8 logs, no signature checks, the changes of a first
+ * commit, renames followed only where a command asks for it, no colour codes, and every
+ * untracked file.
  */
 export const PARSED_OUTPUT_CONFIG: string[] = [
   "log.showSignature=false",
+  "log.showRoot=true",
+  "log.follow=false",
   "i18n.logOutputEncoding=UTF-8",
   "status.showUntrackedFiles=all",
   "color.ui=never",
@@ -25,6 +29,51 @@ export const PARSED_OUTPUT_ARGS: string[] = [
   "--no-optional-locks",
   ...PARSED_OUTPUT_CONFIG.flatMap((setting) => ["-c", setting])
 ];
+
+/** What Git tells the hooks and editors of one running command, and of no other. */
+const COMMAND_VARIABLES = [
+  "GIT_INDEX_FILE",
+  "GIT_PREFIX",
+  "GIT_AUTHOR_DATE",
+  "GIT_REFLOG_ACTION",
+  "GIT_CHERRY_PICK_HELP"
+];
+
+/** What `git commit` sets for its editor besides, and a person may set for themselves. */
+const COMMIT_VARIABLES = ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_DATE"];
+
+/** What any Git command may set for its editor, and a person may set for themselves. */
+const REPOSITORY_VARIABLES = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_COMMON_DIR",
+  "GIT_CONFIG_PARAMETERS"
+];
+
+/**
+ * The environment for Git's processes: this process's own, without what a Git command told it
+ * about itself. With `code --wait` as Git's editor and no window open, that command starts VS
+ * Code, which then keeps those variables until it quits. Passed on, they would point every
+ * later command at the first one's index and repository, and give each commit its author and date.
+ *
+ * An identity, a repository or a work tree can also be set there on purpose, as development
+ * containers do. The first is left out only where the index of a running commit is named too,
+ * and the others only where Git says where its own programs are, as it does for what it starts.
+ */
+export function gitEnvironment(): NodeJS.ProcessEnv {
+  // Windows compares the names of variables without regard to case.
+  const present = new Set(Object.keys(process.env).map((name) => name.toUpperCase()));
+  const committing = present.has("GIT_INDEX_FILE");
+  const startedByGit = committing || present.has("GIT_EXEC_PATH");
+  const left = new Set([
+    ...COMMAND_VARIABLES,
+    ...(committing ? COMMIT_VARIABLES : []),
+    ...(startedByGit ? REPOSITORY_VARIABLES : [])
+  ]);
+  return Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !left.has(name.toUpperCase()))
+  );
+}
 
 type GitProcess = { gitPath: string; abort?: AbortSignal };
 
@@ -82,8 +131,12 @@ function makeClient(repoPath: string, gitPath: string, abort?: AbortSignal, sett
       // simple-git adds its `-c` settings to the command, then puts this second entry first.
       binary: [gitPath, "--no-optional-locks"],
       config: [...PARSED_OUTPUT_CONFIG],
-      // Keep log output parseable even when the user enables signature verification.
-      allowConfig: setting === undefined ? ["log.showSignature"] : ["log.showSignature", setting],
+      // simple-git refuses or warns about these two unless they are named.
+      allowConfig: [
+        "log.showSignature",
+        "log.showRoot",
+        ...(setting === undefined ? [] : [setting])
+      ],
       maxConcurrentProcesses: 6,
       // Finished means Git's output has closed. simple-git's default also counts a process as
       // finished 50 ms after it exits, which on a busy machine cut a large output short, such
@@ -95,10 +148,17 @@ function makeClient(repoPath: string, gitPath: string, abort?: AbortSignal, sett
       // that way, as containers do, must count for these commands as it does in a terminal and
       // for the commands started with `runGit`, or the same repository is trusted by one and
       // refused by the other. An editor or a pager named there stays out.
-      allowEnvironment: Object.keys(process.env).filter((name) => /^GIT_/i.test(name)),
+      allowEnvironment: Object.keys(gitEnvironment()).filter((name) => /^GIT_/i.test(name)),
       ...(abort ? { abort } : {})
     })
   );
+  // simple-git holds a command that printed nothing back for another 50 ms after it closed, in
+  // case output is still to come. The end of standard output shows that none is, and an empty
+  // chunk there counts as output. It must not go to standard error, where any chunk turns a
+  // status other than zero into a failure.
+  git.outputHandler((_command, stdout) => {
+    stdout.once("end", () => stdout.emit("data", Buffer.alloc(0)));
+  });
   processes.set(git, abort ? { gitPath, abort } : { gitPath });
   folders.set(git, repoPath);
   return git;

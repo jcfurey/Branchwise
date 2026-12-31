@@ -182,9 +182,12 @@ async function focusGraphControl(selector) {
   await until(
     () =>
       graph.evaluate(`(() => {
+      // Older VS Code gives a revealed panel the focus, takes it back and gives it again, so
+      // the control has to have kept it since the last look.
       const control = document.querySelector(${JSON.stringify(selector)});
+      const kept = document.hasFocus() && document.activeElement === control;
       control?.focus({ preventScroll: true });
-      return document.hasFocus() && document.activeElement === control;
+      return kept;
     })()`),
     `keyboard focus on ${selector}`
   );
@@ -433,10 +436,32 @@ async function button(text, scope = '(document.querySelector("[role=dialog]") ||
   await until(
     () =>
       graph.evaluate(
-        `(() => { const root = ${scope}; const button = [...root.querySelectorAll('button')].find(b => (b.textContent.trim() === ${JSON.stringify(text)} || b.getAttribute('aria-label') === ${JSON.stringify(text)}) && !b.disabled); if (!button) return false; button.click(); return true; })()`
+        `(() => { const root = ${scope}; const button = [...root.querySelectorAll('button')].find(b => (b.textContent.trim() === ${JSON.stringify(text)} || b.getAttribute('aria-label') === ${JSON.stringify(text)}) && !b.disabled && b.getAttribute('aria-disabled') !== 'true'); if (!button) return false; button.click(); return true; })()`
       ),
     "button " + text
   );
+}
+/** What `expression` gives in the workbench's page and in every webview, those just opened too. */
+async function fromFrames(expression) {
+  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  for (const target of targets.filter((t) => t.webSocketDebuggerUrl && t.type === "iframe")) {
+    if (
+      !connections.some(
+        (c) => c.url === target.webSocketDebuggerUrl && c.ws.readyState === WebSocket.OPEN
+      )
+    ) {
+      await connect(target.webSocketDebuggerUrl, target.type);
+    }
+  }
+  const values = [];
+  for (const connection of connections.filter((c) => c.ws.readyState === WebSocket.OPEN)) {
+    for (const context of connection.contexts) {
+      try {
+        values.push(await connection.evaluate(expression, context));
+      } catch {}
+    }
+  }
+  return values;
 }
 /**
  * Choose `text` from the Settings & Tools menu. Any scroll closes a menu, and a refresh that
@@ -2324,32 +2349,15 @@ suite("Branchwise workflow UI", function () {
         );
       }, "image comparison panel");
       // Both versions show as images, with their sizes in pixels.
-      await until(async () => {
-        const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-        for (const target of targets.filter((t) => t.webSocketDebuggerUrl && t.type === "iframe")) {
-          if (
-            !connections.some(
-              (c) => c.url === target.webSocketDebuggerUrl && c.ws.readyState === WebSocket.OPEN
+      await until(
+        async () =>
+          (
+            await fromFrames(
+              `document.querySelector('[data-image-diff]') ? [...document.querySelectorAll('img')].map(i => i.naturalWidth + 'x' + i.naturalHeight + ' ' + i.closest('figure').querySelector('[data-dimensions]').textContent).join('|') : null`
             )
-          ) {
-            await connect(target.webSocketDebuggerUrl, target.type);
-          }
-        }
-        for (const connection of connections.filter((c) => c.ws.readyState === WebSocket.OPEN)) {
-          for (const context of connection.contexts) {
-            try {
-              const shown = await connection.evaluate(
-                `document.querySelector('[data-image-diff]') ? [...document.querySelectorAll('img')].map(i => i.naturalWidth + 'x' + i.naturalHeight + ' ' + i.closest('figure').querySelector('[data-dimensions]').textContent).join('|') : null`,
-                context
-              );
-              if (shown === "2x2 2 × 2 pixels|3x3 3 × 3 pixels") {
-                return true;
-              }
-            } catch {}
-          }
-        }
-        return false;
-      }, "both versions of the picture");
+          ).includes("2x2 2 × 2 pixels|3x3 3 × 3 pixels"),
+        "both versions of the picture"
+      );
       await backToGraph();
     } finally {
       // Later scenarios expect the changed files.
@@ -2358,6 +2366,97 @@ suite("Branchwise workflow UI", function () {
         choice?.click();
       })()`);
     }
+  });
+
+  test("opens pictures in VS Code's preview, and an SVG's source as text", async () => {
+    const dir = directory();
+    init(dir);
+    const svg = (size) =>
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"/>\n`;
+    fs.writeFileSync(path.join(dir, "pic #1.png"), png(2, 2, [255, 0, 0]));
+    fs.writeFileSync(path.join(dir, "icon.svg"), svg(5));
+    git(["add", "-A"], dir);
+    git(["commit", "-q", "-m", "pictures"], dir);
+    fs.writeFileSync(path.join(dir, "icon.svg"), svg(6));
+    git(["commit", "-q", "-am", "icon"], dir);
+    const hash = git(["rev-parse", "HEAD"], dir);
+    fs.writeFileSync(path.join(dir, "pic #1.png"), png(3, 3, [0, 0, 255]));
+    fs.writeFileSync(path.join(dir, "new.png"), png(4, 4, [0, 255, 0]));
+    await openRepo(dir);
+
+    /** Click the entry for the file `name` in the open details, once it shows. */
+    const click = (name) =>
+      until(
+        () =>
+          graph.evaluate(`(() => {
+            const entry = [...document.querySelectorAll('[data-details-row] li button')].find(b => b.title === ${JSON.stringify(name)} || b.textContent.trim().startsWith(${JSON.stringify(name)}));
+            if (!entry || entry.getAttribute('aria-disabled') === 'true') return false;
+            entry.click();
+            return true;
+          })()`),
+        "entry of " + name
+      );
+    /**
+     * Wait for the active tab to be of the file `name` and show pictures of the `sizes` in pixels.
+     * Newer versions of VS Code title a preview after its file, whatever title they are asked for.
+     */
+    const showsPictures = async (name, sizes) => {
+      await until(
+        () => vscode.window.tabGroups.activeTabGroup.activeTab?.label.startsWith(name),
+        "tab of " + name
+      );
+      await until(async () => {
+        // VS Code shows them in the workbench's own page, or in a webview in older versions.
+        const shown = await fromFrames(
+          `[...document.querySelectorAll('img')].map(i => i.naturalWidth)`
+        );
+        return sizes.every((size) => shown.flat().includes(size));
+      }, `the pictures of ${name}`);
+      await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+      await vscode.commands.executeCommand("branchwise.view", { rootUri: vscode.Uri.file(dir) });
+    };
+
+    await until(() => graph.evaluate(visible("*")), "uncommitted changes");
+    await graph.evaluate(`document.querySelector('tr[data-commit-hash="*"]').click()`);
+    await click("pic #1.png");
+    await showsPictures("pic #1.png", [2, 3]);
+    await click("new.png");
+    await showsPictures("new.png", [4]);
+
+    await graph.evaluate(`document.querySelector('tr[data-commit-hash="${hash}"]').click()`);
+    const header = 'document.querySelector("[data-details-row] [data-file-list-header]")';
+    await until(() => graph.evaluate(`!!${header}`), "file list header");
+    try {
+      await button("All Files", header);
+      await click("pic #1.png");
+      await showsPictures("pic #1.png", [2]);
+    } finally {
+      // Later scenarios expect the changed files.
+      await graph.evaluate(
+        `[...(${header}?.querySelectorAll('button') ?? [])].find(b => b.textContent.startsWith('Changed Files'))?.click()`
+      );
+    }
+
+    await until(
+      () => graph.evaluate("!document.querySelector('[data-all-files]')"),
+      "changed files"
+    );
+    await click("icon.svg");
+    await until(
+      async () =>
+        (
+          await fromFrames(
+            `(() => { const button = document.querySelector('[data-image-diff] [data-text-diff]'); button?.click(); return !!button; })()`
+          )
+        ).includes(true),
+      "Open Text Diff"
+    );
+    const input = await until(() => {
+      const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
+      return tab?.input instanceof vscode.TabInputTextDiff ? tab.input : null;
+    }, "text diff of the SVG");
+    assert.equal((await vscode.workspace.openTextDocument(input.original)).getText(), svg(5));
+    assert.equal((await vscode.workspace.openTextDocument(input.modified)).getText(), svg(6));
   });
 
   test("counts contributors and daily activity in the Statistics tab", async () => {
@@ -4453,6 +4552,50 @@ suite("Branchwise workflow UI", function () {
       mobile: false
     });
   });
+  test("recovers when VS Code cached the page's script and stylesheet empty", async () => {
+    const dir = directory();
+    init(dir);
+    commit("f", "cached base", dir);
+    await openRepo(dir);
+    // Closing the graph while it first loads can leave its files empty in the cache of VS Code's
+    // webviews, under the ETag of the whole file. Leave them that way, then open a new page.
+    const emptied = await until(
+      () =>
+        graph.evaluate(`(async () => {
+        const emptied = [];
+        for (const name of await caches.keys()) {
+          const cache = await caches.open(name);
+          for (const request of await cache.keys()) {
+            const file = /web\\.min\\.(?:css|js)$/.exec(request.url)?.[0];
+            if (file === undefined) continue;
+            const { headers } = await cache.match(request);
+            await cache.put(request, new Response("", { headers }));
+            emptied.push(file);
+          }
+        }
+        return emptied.length === 2 ? emptied.toSorted() : null;
+      })()`),
+      "cached page files"
+    );
+    assert.deepEqual(emptied, ["web.min.css", "web.min.js"]);
+    try {
+      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+      await openRepo(dir);
+      const page = await graph.evaluate(`({
+        scripts: [...document.querySelectorAll("script[src]")].map((script) => new URL(script.src).search),
+        styles: [...document.querySelectorAll('link[rel="stylesheet"]')].map((link) => new URL(link.href).search),
+        rules: document.querySelector('link[rel="stylesheet"]').sheet.cssRules.length
+      })`);
+      assert.deepEqual(page.scripts, ["", "?reload=1"]);
+      assert.deepEqual(page.styles, ["?reload=1"]);
+      assert.ok(page.rules > 0, "the page has its styles");
+    } finally {
+      await graph.evaluate(
+        "(async () => { for (const name of await caches.keys()) await caches.delete(name); return true; })()"
+      );
+    }
+  });
+
   test("shows a graph error and retries after a Git configuration failure is repaired", async () => {
     const dir = directory();
     init(dir);
@@ -4560,7 +4703,7 @@ suite("Branchwise workflow UI", function () {
       git(["remote", "add", "origin", dir], dir);
       const base = git(["rev-parse", "HEAD"], dir);
       const tree = git(["rev-parse", "HEAD^{tree}"], dir);
-      sideBranches(dir, base, "lane-", 16, (i) => `preferences-lane-${i}`);
+      sideBranches(dir, base, "lane-", 24, (i) => `preferences-lane-${i}`);
       const remote = git(["commit-tree", tree, "-p", base, "-m", "preferences-remote-only"], dir);
       git(["update-ref", "refs/remotes/origin/topic", remote], dir);
     }
@@ -4982,7 +5125,7 @@ suite("Branchwise workflow UI", function () {
         init(dir);
         commit("base", "wide-base", dir);
         const base = git(["rev-parse", "HEAD"], dir);
-        sideBranches(dir, base, "lane-", 14, (i) => `wide-lane-${i}`);
+        sideBranches(dir, base, "lane-", 24, (i) => `wide-lane-${i}`);
         await openRepo(dir);
         const measure = () =>
           graph.evaluate(`(() => {
@@ -4998,9 +5141,13 @@ suite("Branchwise workflow UI", function () {
     })()`);
         await until(async () => {
           const state = await measure();
-          return state.rows.length === 15 && state.scrollWidth > state.width;
+          return state.rows.length === 25 && state.scrollWidth > state.width;
         }, "wide graph overflow");
         let before = await measure();
+        assert.ok(
+          Math.abs(before.width - 240) <= 1,
+          `the column is as wide as lanes may make it, not ${before.width}px`
+        );
         assert.ok(
           before.clipRight <= before.descriptionLeft + 1,
           "graph cannot paint over description"

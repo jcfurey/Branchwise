@@ -65,7 +65,10 @@ export async function loadBisect(git: SimpleGit): Promise<BisectState | null> {
       .digest("hex"),
     original: original.trim(),
     head,
-    subject: (await git.raw(["show", "-s", "--format=%s", firstBad ?? head])).trimEnd(),
+    // Without `--no-renames`, `show` would look for renames in changes it does not print.
+    subject: (
+      await git.raw(["show", "-s", "--no-renames", "--format=%s", firstBad ?? head])
+    ).trimEnd(),
     good,
     bad,
     skipped,

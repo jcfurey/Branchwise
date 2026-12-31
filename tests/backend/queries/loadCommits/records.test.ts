@@ -5,8 +5,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createGit } from "@/backend/gitClient";
 import { loadCommits, parseLog } from "@/backend/queries/loadCommits";
+import { readGit } from "@/backend/utils/runGit";
 
 import { gitOutput, makeRepo } from "@tests/backend/helpers";
+
+vi.mock(import("@/backend/utils/runGit"), { spy: true });
 
 const input = {
   branchName: "",
@@ -90,13 +93,9 @@ describe("graph log records", () => {
 
   it("reports a malformed log instead of showing a truncated graph", async () => {
     repo = makeRepo();
-    const client = createGit(repo, "git");
-    const raw = client.raw.bind(client);
-    vi.spyOn(client, "raw").mockImplementation((...args) =>
-      Array.isArray(args[0]) && args[0][0] === "log"
-        ? (Promise.resolve(`${hash}\0\0A\0`) as ReturnType<typeof client.raw>)
-        : raw(...args)
-    );
-    await expect(loadCommits(client, input)).rejects.toThrow(INCOMPLETE);
+    vi.mocked(readGit).mockResolvedValueOnce(`${hash}\0\0A\0`);
+    await expect(loadCommits(createGit(repo, "git"), input)).rejects.toThrow(INCOMPLETE);
+    // The next load asks Git again.
+    expect((await loadCommits(createGit(repo, "git"), input)).commits).toHaveLength(1);
   });
 });

@@ -9,6 +9,7 @@ import {
   focusedCommit,
   historyActive,
   pendingReveal,
+  restoreScroll,
   revealDetails,
   setHistoryFilter,
   showTab
@@ -38,6 +39,8 @@ export function jumpToHead() {
     focusHistory(head);
     return;
   }
+  // Coming back to the graph's tab would scroll to where it was left, after the jump.
+  restoreScroll.value = null;
   focusedCommit.value = head;
   // The graph may only now be replacing the search results.
   requestAnimationFrame(() => {

@@ -26,7 +26,7 @@ import {
   searchVisible,
   workspaceVisible
 } from "./lib/navigation";
-import { pageScrollTop, scrollPageTo } from "./lib/page-scroll";
+import { pageScrollTop, scrollPageTo, SCROLLER_ID } from "./lib/page-scroll";
 import { expandedCommit, selectedRepo } from "./lib/stores";
 
 /**
@@ -74,6 +74,7 @@ function DockedLayout({
       style={dock}
     >
       <div
+        id={SCROLLER_ID}
         data-graph-scroller
         class="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto"
         style={{ "--main-header-height": "0px" } as CSSProperties}

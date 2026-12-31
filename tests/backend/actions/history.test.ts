@@ -238,6 +238,24 @@ describe("file restoration", () => {
     expect(fs.readFileSync(path.join(repo, "f"), "utf8")).toBe("edited after the restore");
   });
 
+  it("undoes a restore after the file was staged, and leaves the staged version alone", async () => {
+    const historical = commit("f", "historical", "historical");
+    commit("f", "later", "later");
+    fs.writeFileSync(path.join(repo, "f"), "local");
+    const plan = await loadRestorePlan(git(), historical, "f", "f");
+    const effect = await run({ kind: "restoreFile", plan });
+    if (effect?.kind !== "restored" || effect.backup === null) {
+      throw new Error("no backup");
+    }
+    read(["add", "--", "f"]);
+    fs.writeFileSync(path.join(repo, "f"), "edited after the restore");
+    await expect(run({ kind: "undoRestore", backup: effect.backup })).rejects.toThrow("changed");
+    fs.writeFileSync(path.join(repo, "f"), "historical");
+    await run({ kind: "undoRestore", backup: effect.backup });
+    expect(fs.readFileSync(path.join(repo, "f"), "utf8")).toBe("local");
+    expect(read(["show", ":f"])).toBe("historical");
+  });
+
   it("refuses stale previews and paths through a symlink or outside the repository", async () => {
     const plan = await loadRestorePlan(git(), "HEAD", "f", "f");
     fs.writeFileSync(path.join(repo, "f"), "new local edits");
@@ -420,6 +438,15 @@ describe("ordered actions and fixup", () => {
     await expect(run({ kind: "batch", operation: "revert", plan, mainline: 0 })).rejects.toThrow();
   });
 
+  /** The commits after `base` as Arrange Fixup / Squash Commits puts them. */
+  async function arranged(base: string) {
+    const data = await repositoryQuery(git(), { kind: "rebasePlan", base, autosquash: true });
+    if (data.kind !== "rebasePlan") {
+      throw new Error("No plan");
+    }
+    return data.plan.entries.map((entry) => [entry.action, entry.message]);
+  }
+
   it("creates a staged fixup and autosquashes it into the selected commit", async () => {
     const base = read(["rev-parse", "HEAD"]);
     const target = commit("a", "a", "target change");
@@ -439,6 +466,65 @@ describe("ordered actions and fixup", () => {
       "target change\nunrelated change"
     );
     expect(fs.readFileSync(path.join(repo, "a"), "utf8")).toBe("fixed");
+  });
+
+  it("lists a staged submodule for a fixup even when it is left out of diffs", async () => {
+    const child = makeRepo();
+    dirs.push(child);
+    read(["-c", "protocol.file.allow=always", "submodule", "add", "-q", child, "module"]);
+    read(["commit", "-q", "-m", "module"]);
+    read(["config", "submodule.module.ignore", "all"]);
+    commit("g", "g", "later", path.join(repo, "module"));
+    read(["add", "--", "module"]);
+    const plan = await loadStagedPlan(git(), "HEAD");
+    expect(plan.files).toEqual(["module"]);
+    await run({ kind: "fixup", plan });
+    expect(read(["log", "-1", "--format=%s"])).toBe("fixup! module");
+  });
+
+  it("arranges the fixup of a commit whose subject takes two lines", async () => {
+    const base = read(["rev-parse", "HEAD"]);
+    const target = commit("a", "a", "Fix the parser\nand the lexer\n\nbody");
+    commit("b", "b", "unrelated change");
+    fs.writeFileSync(path.join(repo, "a"), "fixed");
+    read(["add", "a"]);
+    await run({ kind: "fixup", plan: await loadStagedPlan(git(), target) });
+    expect(read(["log", "-1", "--format=%s"])).toBe("fixup! Fix the parser and the lexer");
+    expect(await arranged(base)).toEqual([
+      ["pick", "Fix the parser\nand the lexer\n\nbody"],
+      ["fixup", "fixup! Fix the parser and the lexer"],
+      ["pick", "unrelated change"]
+    ]);
+  });
+
+  it("arranges a fixup of a fixup, and one with text right below its subject", async () => {
+    const base = read(["rev-parse", "HEAD"]);
+    commit("a", "1", "Fix the parser");
+    commit("b", "b", "unrelated change");
+    commit("a", "2", "fixup! fixup! Fix the parser");
+    commit("a", "3", "squash! Fix the parser\nwhy it was wrong");
+    expect(await arranged(base)).toEqual([
+      ["pick", "Fix the parser"],
+      ["fixup", "fixup! fixup! Fix the parser"],
+      ["squash", "squash! Fix the parser\nwhy it was wrong"],
+      ["pick", "unrelated change"]
+    ]);
+  });
+
+  it("puts a fixup of a fixup after the one it names when that is there", async () => {
+    const base = read(["rev-parse", "HEAD"]);
+    commit("a", "1", "Fix the parser");
+    commit("b", "b", "unrelated change");
+    commit("a", "2", "fixup! Fix the parser");
+    commit("c", "c", "another change");
+    commit("a", "3", "fixup! fixup! Fix the parser");
+    expect(await arranged(base)).toEqual([
+      ["pick", "Fix the parser"],
+      ["fixup", "fixup! Fix the parser"],
+      ["fixup", "fixup! fixup! Fix the parser"],
+      ["pick", "unrelated change"],
+      ["pick", "another change"]
+    ]);
   });
 
   it("rejects a fixup when the index changes after its preview", async () => {
@@ -535,5 +621,342 @@ describe("workspace overview", () => {
     read(["branch", "-D", "kept"], module);
     await update();
     expect(read(["rev-parse", "HEAD"], module)).toBe(entry.recorded);
+  });
+
+  describe("a submodule that was removed from its folder", () => {
+    let module: string;
+    let inner: string;
+    const write = (file: string, contents: string) => {
+      fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+      fs.writeFileSync(path.join(repo, file), contents);
+    };
+    const initialize = () =>
+      run({
+        kind: "submodule",
+        operation: "initialize",
+        path: "module",
+        recorded: read(["rev-parse", ":module"])
+      });
+    const deinit = (name: string, cwd = repo) =>
+      read(["submodule", "deinit", "-q", "-f", "--", name], cwd);
+
+    beforeEach(() => {
+      vi.stubEnv("GIT_CONFIG_COUNT", "1");
+      vi.stubEnv("GIT_CONFIG_KEY_0", "protocol.file.allow");
+      vi.stubEnv("GIT_CONFIG_VALUE_0", "always");
+      const [child, nested] = [makeRepo(), makeRepo()];
+      dirs.push(child, nested);
+      commit("file", "nested", "file", nested);
+      commit("file", "child", "file", child);
+      fs.mkdirSync(path.join(child, "folder"));
+      commit("folder/file", "child", "folder", child);
+      read(["submodule", "add", "--name", "other name", nested, "inner"], child);
+      read(["commit", "-m", "inner"], child);
+      read(["submodule", "add", child, "module"]);
+      read(["submodule", "update", "--init", "--recursive"]);
+      read(["commit", "-m", "module"]);
+      module = path.join(repo, "module");
+      inner = path.join(module, "inner");
+    });
+
+    it.each([
+      ["a changed file", "module/file", "module/file"],
+      ["a file where a folder goes", "module/folder", "module/folder"],
+      ["a folder where a file goes", "module/file/mine", "module/file/"],
+      ["a folder of folders where a file goes", "module/file/deep/mine", "module/file/"],
+      ["a file where a submodule goes", "module/inner", "module/inner"],
+      ["a changed file of a submodule in it", "module/inner/file", "module/inner/file"]
+    ])("is not initialized over %s", async (_what, file, named) => {
+      deinit("module");
+      write(file, "mine");
+      await expect(initialize()).rejects.toThrow(
+        `Files are in the way of the submodule module: ${named}. Move or delete them first.`
+      );
+      expect(fs.readFileSync(path.join(repo, file), "utf8")).toBe("mine");
+      expect(read(["submodule", "status"])).toMatch(/^-/);
+
+      // The folders that stay where a file goes are empty now and do not matter.
+      fs.rmSync(path.join(repo, file));
+      await initialize();
+      expect(fs.readFileSync(path.join(module, "file"), "utf8")).toBe("child");
+      expect(fs.readFileSync(path.join(inner, "file"), "utf8")).toBe("nested");
+    });
+
+    it("is not initialized over a file where a submodule goes that .gitmodules does not name", async () => {
+      read(["rm", "-q", "--cached", ".gitmodules"], module);
+      read(["commit", "-m", "without .gitmodules"], module);
+      read(["commit", "-am", "module"]);
+      deinit("module");
+      write("module/inner", "mine");
+      await expect(initialize()).rejects.toThrow("module/inner. Move");
+      expect(fs.readFileSync(inner, "utf8")).toBe("mine");
+    });
+
+    it("is initialized beside files that lose nothing", async () => {
+      deinit("module");
+      write("module/file", "child");
+      write("module/mine", "mine");
+      write("module/inner/file", "nested");
+      write("module/inner/mine", "mine");
+      await initialize();
+      expect(read(["submodule", "status", "--recursive"])).not.toMatch(/^[-+]/m);
+      for (const folder of [module, inner]) {
+        expect(fs.readFileSync(path.join(folder, "mine"), "utf8")).toBe("mine");
+        const status = ["status", "--porcelain", "-uall", "--ignore-submodules=untracked"];
+        expect(read(status, folder)).toBe("?? mine");
+      }
+    });
+
+    it("is not initialized over a file when it is inside one that stays", async () => {
+      deinit("inner", module);
+      write("module/inner/file", "mine");
+      await expect(initialize()).rejects.toThrow("module/inner/file");
+      expect(fs.readFileSync(path.join(inner, "file"), "utf8")).toBe("mine");
+
+      write("module/inner/file", "nested");
+      await initialize();
+      expect(read(["submodule", "status", "--recursive"])).not.toMatch(/^[-+]/m);
+    });
+
+    it("fetches its commit first, which tells what is in the way", async () => {
+      const source = read(["config", "--file", ".gitmodules", "submodule.module.url"]);
+      const record = (hash: string) =>
+        read(["update-index", "--cacheinfo", `160000,${hash},module`]);
+      record(commit("later", "later", "later", source));
+      deinit("module");
+      write("module/later", "mine");
+      await expect(initialize()).rejects.toThrow("module/later. Move");
+      expect(fs.readFileSync(path.join(module, "later"), "utf8")).toBe("mine");
+
+      fs.renameSync(path.join(module, "later"), path.join(module, "mine"));
+      await initialize();
+      expect(fs.readFileSync(path.join(module, "later"), "utf8")).toBe("later");
+      expect(fs.readFileSync(path.join(module, "mine"), "utf8")).toBe("mine");
+
+      // The submodule in it is initialized again, in another folder.
+      deinit("inner", module);
+      read(["mv", "inner", "moved"], source);
+      read(["commit", "-m", "move"], source);
+      record(read(["rev-parse", "HEAD"], source));
+      write("module/moved/file", "mine");
+      await expect(initialize()).rejects.toThrow("module/moved/file. Move");
+      expect(fs.readFileSync(path.join(module, "moved", "file"), "utf8")).toBe("mine");
+    });
+
+    it("fetches a commit that no branch has from a remote that is not called origin", async () => {
+      const source = read(["config", "--file", ".gitmodules", "submodule.module.url"]);
+      read(["config", "uploadpack.allowAnySHA1InWant", "true"], source);
+      const recorded = commit("later", "later", "later", source);
+      read(["reset", "-q", "--hard", "HEAD^"], source);
+      read(["update-index", "--cacheinfo", `160000,${recorded},module`]);
+      read(["remote", "rename", "origin", "upstream"], module);
+      fs.writeFileSync(path.join(repo, ".git", "modules", "module", "info", "exclude"), "later\n");
+      write("module/later", "mine");
+      await expect(initialize()).rejects.toThrow("module/later. Move");
+      expect(fs.readFileSync(path.join(module, "later"), "utf8")).toBe("mine");
+    });
+
+    it("fetches in one submodule after the other", async () => {
+      const source = read(["config", "--file", ".gitmodules", "submodule.other name.url"], module);
+      read(["submodule", "add", source, "second"], module);
+      read(["commit", "-m", "second"], module);
+      const later = commit("later", "later", "later", source);
+      for (const name of ["inner", "second"]) {
+        read(["update-index", "--cacheinfo", `160000,${later},${name}`], module);
+      }
+      read(["commit", "-m", "later"], module);
+      const recorded = read(["rev-parse", "HEAD"], module);
+      read(["branch", "newer"], module);
+      read(["add", "module"]);
+      read(["reset", "-q", "--hard", "HEAD^"], module);
+      // This server turns away a second connection while it answers the first.
+      const busy = path.join(source, "busy").replaceAll("\\", "/");
+      const server = path.join(source, "server").replaceAll("\\", "/");
+      fs.writeFileSync(
+        server,
+        `mkdir "${busy}" || exit 1\nsleep 0.5\ngit upload-pack "$@"\nrmdir "${busy}"\n`
+      );
+      for (const folder of [inner, path.join(module, "second")]) {
+        read(["config", "remote.origin.uploadpack", `sh "${server}"`], folder);
+        const directory = read(["rev-parse", "--absolute-git-dir"], folder);
+        fs.writeFileSync(path.join(directory, "info", "exclude"), "later\n");
+        fs.writeFileSync(path.join(folder, "later"), "mine");
+      }
+      await expect(
+        run({ kind: "submodule", operation: "update", path: "module", recorded })
+      ).rejects.toThrow("module: module/inner/later, module/second/later. Move");
+    });
+
+    it("does not fetch its commit over a protocol that Git refuses for submodules", async () => {
+      const source = read(["config", "--file", ".gitmodules", "submodule.module.url"]);
+      const recorded = commit("later", "later", "later", source);
+      read(["update-index", "--cacheinfo", `160000,${recorded},module`]);
+      vi.stubEnv("GIT_CONFIG_VALUE_0", "user");
+      await expect(initialize()).rejects.toThrow("'file'");
+      expect(() => read(["cat-file", "-e", recorded], module)).toThrow();
+    });
+
+    it("is not initialized over any file while its commit cannot be fetched", async () => {
+      const source = read(["config", "--file", ".gitmodules", "submodule.module.url"]);
+      const recorded = commit("later", "later", "later", source);
+      read(["update-index", "--cacheinfo", `160000,${recorded},module`]);
+      deinit("module");
+      write("module/mine", "mine");
+      fs.renameSync(path.join(source, ".git"), path.join(source, "gone"));
+      await expect(initialize()).rejects.toThrow("module/mine. Move");
+
+      fs.renameSync(path.join(source, "gone"), path.join(source, ".git"));
+      await initialize();
+      expect(fs.readFileSync(path.join(module, "later"), "utf8")).toBe("later");
+    });
+
+    it("is not updated over a file that Git ignores", async () => {
+      const recorded = commit("settings", "theirs", "settings", module);
+      read(["branch", "kept"], module);
+      read(["commit", "-am", "settings"]);
+      read(["rm", "-q", "--cached", "settings"], module);
+      const head = commit(".gitignore", "settings\n", "stop tracking settings", module);
+      read(["branch", "newer"], module);
+      write("module/settings", "mine");
+      const update = () =>
+        run({ kind: "submodule", operation: "update", path: "module", recorded });
+      await expect(update()).rejects.toThrow("module/settings. Move");
+      expect(fs.readFileSync(path.join(module, "settings"), "utf8")).toBe("mine");
+      expect(read(["rev-parse", "HEAD"], module)).toBe(head);
+
+      // Git leaves a submodule that is at the recorded commit already as it is.
+      read(["commit", "-am", "newer"]);
+      await run({ kind: "submodule", operation: "update", path: "module", recorded: head });
+      expect(fs.readFileSync(path.join(module, "settings"), "utf8")).toBe("mine");
+    });
+
+    it.each([
+      ["", "module/libs/new"],
+      [" above it", "module/libs"]
+    ])(
+      "is not updated over an ignored file where a submodule in it goes%s",
+      async (_where, file) => {
+        commit(".gitignore", "libs\n", "ignore libs", module);
+        const head = read(["rev-parse", "HEAD"], module);
+        const link = read(["rev-parse", "HEAD:inner"], module);
+        read(["update-index", "--add", "--cacheinfo", `160000,${link},libs/new`], module);
+        read(["commit", "-m", "new"], module);
+        const recorded = read(["rev-parse", "HEAD"], module);
+        read(["branch", "newer"], module);
+        read(["add", "module"]);
+        read(["reset", "-q", "--hard", head], module);
+        fs.rmSync(path.join(module, "libs"), { recursive: true, force: true });
+        write(file, "mine");
+        await expect(
+          run({ kind: "submodule", operation: "update", path: "module", recorded })
+        ).rejects.toThrow(`module: ${file}. Move`);
+        expect(fs.readFileSync(path.join(repo, file), "utf8")).toBe("mine");
+        expect(read(["rev-parse", "HEAD"], module)).toBe(head);
+      }
+    );
+
+    it("is initialized over a large file cut short without holding it in memory", async () => {
+      const size = 64 * 1024 * 1024;
+      const source = read(["config", "--file", ".gitmodules", "submodule.module.url"]);
+      const recorded = commit("large", "0".repeat(size), "large", source);
+      read(["update-index", "--cacheinfo", `160000,${recorded},module`]);
+      deinit("module");
+      write("module/large", "0".repeat(size - 1));
+      const held = () => process.memoryUsage().arrayBuffers;
+      const before = held();
+      let most = 0;
+      const timer = setInterval(() => (most = Math.max(most, held() - before)), 1);
+      try {
+        await initialize();
+      } finally {
+        clearInterval(timer);
+      }
+      expect(fs.statSync(path.join(module, "large")).size).toBe(size);
+      expect(most).toBeLessThan(size / 4);
+    });
+
+    it("is updated to a commit that has submodules in place of files", async () => {
+      const source = read(["config", "--file", ".gitmodules", "submodule.module.url"]);
+      const nested = read(["config", "--file", ".gitmodules", "submodule.other name.url"], source);
+      const before = read(["rev-parse", "HEAD"], source);
+      read(["rm", "-q", "-r", "file", "folder"], source);
+      read(["submodule", "add", nested, "file"], source);
+      read(["submodule", "add", nested, "folder"], source);
+      read(["commit", "-m", "submodules"], source);
+      const recorded = read(["rev-parse", "HEAD"], source);
+      read(["update-index", "--cacheinfo", `160000,${recorded},module`]);
+
+      // Git removes the files that it tracks there itself, but not others beside them.
+      write("module/folder/mine/file", "mine");
+      await expect(initialize()).rejects.toThrow(": module/folder/mine/. Move");
+      expect(read(["rev-parse", "HEAD"], module)).toBe(before);
+      fs.rmSync(path.join(module, "folder", "mine"), { recursive: true });
+      await initialize();
+      expect(read(["submodule", "status", "--recursive"])).not.toMatch(/^[-+]/m);
+      expect(fs.readFileSync(path.join(module, "folder", "file"), "utf8")).toBe("nested");
+
+      // The submodules have been cloned now, and hold other text than the files that come back.
+      deinit("file", module);
+      deinit("folder", module);
+      read(["checkout", "-q", before], module);
+      await initialize();
+      expect(read(["submodule", "status", "--recursive"])).not.toMatch(/^[-+]/m);
+      expect(fs.readFileSync(path.join(module, "folder", "file"), "utf8")).toBe("nested");
+    });
+
+    it("names what stands in its folder when it was never cloned", async () => {
+      deinit("module");
+      const options = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 };
+      fs.rmSync(path.join(repo, ".git", "modules"), options);
+      write("module/folder/mine", "mine");
+      await expect(initialize()).rejects.toThrow("module/folder/.");
+    });
+  });
+
+  it("deletes only what a failed submodule update has cloned itself", async () => {
+    vi.stubEnv("GIT_CONFIG_COUNT", "1");
+    vi.stubEnv("GIT_CONFIG_KEY_0", "protocol.file.allow");
+    vi.stubEnv("GIT_CONFIG_VALUE_0", "always");
+    const child = makeRepo();
+    dirs.push(child);
+    read(["submodule", "add", child, "modules/lib"]);
+    read(["commit", "-m", "lib"]);
+    const update = (module: string) =>
+      run({
+        kind: "submodule",
+        operation: "update",
+        path: module,
+        recorded: read(["rev-parse", ":" + module])
+      });
+    const record = (commitId: string, module: string) =>
+      read(["update-index", "--add", "--cacheinfo", `160000,${commitId},${module}`]);
+
+    // A person began a repository where the submodule's new version has a submodule of its own.
+    const own = path.join(repo, "modules", "lib", "own");
+    read(["init", "-q", own]);
+    read(["config", "my.setting", "kept"], own);
+    read(["config", "--file", ".gitmodules", "submodule.own.path", "own"], child);
+    read(["config", "--file", ".gitmodules", "submodule.own.url", child], child);
+    read(["add", ".gitmodules"], child);
+    const first = read(["rev-parse", "HEAD"], child);
+    read(["update-index", "--add", "--cacheinfo", `160000,${first},own`], child);
+    read(["commit", "-m", "own"], child);
+    record(read(["rev-parse", "HEAD"], child), "modules/lib");
+    await expect(update("modules/lib")).rejects.toThrow("modules/lib/own");
+    expect(read(["config", "my.setting"], own)).toBe("kept");
+
+    // Only the reflog still leads to the commits of a submodule that was removed from its folder.
+    const made = path.join(repo, "made");
+    read(["init", "-q", made]);
+    const work = commit("work", "work", "work", made);
+    read(["config", "--file", ".gitmodules", "submodule.made.path", "made"]);
+    read(["config", "--file", ".gitmodules", "submodule.made.url", child]);
+    record("1".repeat(work.length), "made");
+    read(["submodule", "absorbgitdirs", "made"]);
+    read(["update-ref", "-d", "refs/heads/main"], made);
+    fs.rmSync(made, { recursive: true });
+    await expect(update("made")).rejects.toThrow("made");
+    const directory = path.join(repo, ".git", "modules", "made");
+    expect(fs.readFileSync(path.join(directory, "logs", "HEAD"), "utf8")).toContain(work);
   });
 });

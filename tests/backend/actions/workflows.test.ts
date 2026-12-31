@@ -37,6 +37,24 @@ function anotherRepo() {
   dirs.push(dir);
   return dir;
 }
+/**
+ * Check out `branch` in a worktree of its own and stop there partway through `operation` on its
+ * last two commits, which leaves that worktree on a detached HEAD until it returns to the branch.
+ */
+function stopElsewhere(branch: string, operation: "bisect" | "rebase") {
+  const worktree = path.join(anotherRepo(), "worktree");
+  read(["worktree", "add", "-q", worktree, branch]);
+  if (operation === "bisect") {
+    read(["bisect", "start", "HEAD", "HEAD~2"], worktree);
+  } else {
+    // The command run after the first commit fails, and the rebase stops there.
+    expect(() =>
+      read(["rebase", "--update-refs", "--exec", "false", "HEAD~2"], worktree)
+    ).toThrow();
+  }
+  expect(read(["worktree", "list", "--porcelain"])).not.toContain(`refs/heads/${branch}`);
+  return worktree;
+}
 beforeEach(() => {
   repo = makeRepo();
   dirs = [repo];
@@ -149,6 +167,70 @@ describe("synchronization previews", () => {
     expect(read(["rev-parse", "published"], dest)).toBe(plan.local);
     expect(read(["config", "branch.main.merge"])).toBe("refs/heads/published");
   });
+  it.each<[string, () => void]>([
+    [
+      "from a clone that fetches only one branch",
+      () => read(["config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main"])
+    ],
+    [
+      "whose fetches go to refs of another name",
+      () => read(["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/mirror/*"])
+    ],
+    ["beside a tag of the upstream's name", () => read(["tag", "origin/published"])]
+  ])("sets the upstream of a new branch pushed %s", async (_, prepare) => {
+    const dest = await remote();
+    prepare();
+    read(["checkout", "-q", "-b", "topic", "--no-track"]);
+    const pushed = commit("outgoing");
+    const plan = await loadSyncPlan(git(), "topic", "origin", "published");
+    await expect
+      .soft(run({ kind: "sync", operation: "push", plan, force: false, setUpstream: true }))
+      .resolves.toBeUndefined();
+    expect(read(["rev-parse", "published"], dest)).toBe(pushed);
+    expect(read(["config", "branch.topic.remote"])).toBe("origin");
+    expect(read(["config", "branch.topic.merge"])).toBe("refs/heads/published");
+  });
+  it("pulls with untracked files about, but not over one of them", async () => {
+    const dest = await remote();
+    fs.writeFileSync(path.join(dest, "added"), "theirs");
+    read(["add", "added"], dest);
+    const incoming = commit("adds a file", dest);
+    await run({ kind: "fetch", remote: null });
+    const plan = await loadUpstreamPlan(git());
+    const pull = () =>
+      run({ kind: "sync", operation: "pull", plan, force: false, setUpstream: false });
+
+    fs.writeFileSync(path.join(repo, "added"), "mine");
+    await expect(pull()).rejects.toThrow("added");
+    expect(read(["rev-parse", "HEAD"])).toBe(plan.local);
+    expect(fs.readFileSync(path.join(repo, "added"), "utf8")).toBe("mine");
+
+    fs.renameSync(path.join(repo, "added"), path.join(repo, "notes"));
+    await pull();
+    expect(read(["rev-parse", "HEAD"])).toBe(incoming);
+    expect(fs.readFileSync(path.join(repo, "notes"), "utf8")).toBe("mine");
+  });
+  it("does not pull while a submodule holds untracked files, which a pull may delete", async () => {
+    const child = anotherRepo();
+    const dest = await remote();
+    read(["-c", "protocol.file.allow=always", "submodule", "add", child, "module"], dest);
+    commit("adds a submodule", dest);
+    await run({ kind: "fetch", remote: null });
+    read(["merge", "--ff-only", "origin/main"]);
+    read(["-c", "protocol.file.allow=always", "submodule", "update", "--init"]);
+    read(["rm", "-rf", "module"], dest);
+    fs.writeFileSync(path.join(dest, "module"), "a file of the submodule's name");
+    read(["add", "module"], dest);
+    commit("replaces the submodule", dest);
+    await run({ kind: "fetch", remote: null });
+    const untracked = path.join(repo, "module", "notes");
+    fs.writeFileSync(untracked, "mine");
+    const plan = await loadUpstreamPlan(git());
+    await expect(
+      run({ kind: "sync", operation: "pull", plan, force: false, setUpstream: false })
+    ).rejects.toThrow("stash");
+    expect(fs.readFileSync(untracked, "utf8")).toBe("mine");
+  });
   it("keeps force-with-lease protection against an unobserved remote change", async () => {
     const dest = await remote();
     read(["config", "receive.denyCurrentBranch", "ignore"], dest);
@@ -182,6 +264,47 @@ describe("merged branch cleanup", () => {
     read(["branch", "-f", "merged", "unmerged"]);
     await expect(run({ kind: "cleanup", plan: stale })).rejects.toThrow("changed");
   });
+
+  it("leaves a symbolic branch, whose deletion would delete the branch it points to", async () => {
+    read(["checkout", "-q", "-b", "develop"]);
+    read(["branch", "merged"]);
+    read(["symbolic-ref", "refs/heads/dev", "refs/heads/develop"]);
+    const plan = await loadCleanupPlan(git());
+    expect(plan.branches.map((item) => item.name)).toEqual(["merged"]);
+    const alias = { name: "dev", hash: plan.base };
+    await expect(
+      run({ kind: "cleanup", plan: { base: plan.base, branches: [alias] } })
+    ).rejects.toThrow("changed");
+    await run({ kind: "cleanup", plan });
+    expect(read(["for-each-ref", "--format=%(refname) %(symref)", "refs/heads/"])).toBe(
+      "refs/heads/dev refs/heads/develop\nrefs/heads/develop \nrefs/heads/main"
+    );
+    expect(read(["status", "--porcelain"])).toBe("");
+  });
+
+  it.each(["bisect", "rebase"] as const)(
+    "leaves a branch that a %s in another worktree returns to",
+    async (operation) => {
+      read(["branch", "merged"]);
+      commit("one");
+      read(["branch", "middle"]);
+      commit("two");
+      read(["branch", "release"]);
+      const worktree = stopElsewhere("release", operation);
+      const plan = await loadCleanupPlan(git());
+      // A rebase that moves the branches it passes over holds those as well.
+      expect(plan.branches.map((item) => item.name)).toEqual(
+        operation === "rebase" ? ["merged"] : ["merged", "middle"]
+      );
+      const held = { name: "release", hash: plan.base };
+      await expect(
+        run({ kind: "cleanup", plan: { base: plan.base, branches: [held] } })
+      ).rejects.toThrow("changed");
+      await run({ kind: "cleanup", plan });
+      read(operation === "bisect" ? ["bisect", "reset"] : ["rebase", "--abort"], worktree);
+      expect(read(["branch", "--show-current"], worktree)).toBe("release");
+    }
+  );
 });
 
 describe("fast-forwarding branches", () => {
@@ -254,6 +377,58 @@ describe("fast-forwarding branches", () => {
       { name: "main", upstream: "origin/main", reason: "uncommitted" }
     ]);
   });
+
+  it("moves the checked-out branch whatever untracked files there are", async () => {
+    const ahead = fetched(hash("HEAD"), "upstream");
+    track("main", ahead);
+    fs.writeFileSync(path.join(repo, "notes"), "mine");
+    const plan = await loadFastForwardPlan(git());
+    expect(plan.skipped).toEqual([]);
+    await run({ kind: "fastForward", branches: plan.branches });
+    expect(hash("main")).toBe(ahead);
+    expect(read(["status", "--porcelain", "--untracked-files=all"])).toBe("?? notes");
+  });
+
+  it("does not list a symbolic branch, which would move the branch it points to", async () => {
+    fs.writeFileSync(path.join(repo, "added"), "theirs");
+    read(["add", "added"]);
+    const ahead = commit("upstream");
+    read(["reset", "-q", "--hard", "HEAD~1"]);
+    read(["symbolic-ref", "refs/heads/alias", "refs/heads/main"]);
+    track("main", ahead);
+    track("alias", ahead);
+    const plan = await loadFastForwardPlan(git());
+    expect(plan.branches.map((branch) => branch.name)).toEqual(["main"]);
+    expect(plan.skipped).toEqual([]);
+    await expect(
+      run({
+        kind: "fastForward",
+        branches: [{ ...plan.branches[0]!, name: "alias", current: false }]
+      })
+    ).rejects.toThrow("changed");
+    expect(read(["status", "--porcelain"])).toBe("");
+  });
+
+  it.each(["bisect", "rebase"] as const)(
+    "leaves a branch that a %s in another worktree returns to",
+    async (operation) => {
+      commit("one");
+      const base = commit("two");
+      read(["branch", "feature"]);
+      track("feature", fetched(base, "upstream"));
+      const worktree = stopElsewhere("feature", operation);
+      const plan = await loadFastForwardPlan(git());
+      expect(plan.branches).toEqual([]);
+      expect(plan.skipped).toEqual([
+        { name: "feature", upstream: "origin/feature", reason: "worktree" }
+      ]);
+      if (operation === "rebase") {
+        expect(() => read(["rebase", "--continue"], worktree)).toThrow();
+        read(["rebase", "--continue"], worktree);
+        expect(read(["branch", "--show-current"], worktree)).toBe("feature");
+      }
+    }
+  );
 
   it("refuses a reviewed plan once a branch or its upstream has moved, moving nothing", async () => {
     const base = hash("HEAD");

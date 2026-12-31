@@ -5,8 +5,12 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { createGit } from "@/backend/gitClient";
 import { loadCommits } from "@/backend/queries/loadCommits";
+import { remoteVisibility } from "@/backend/utils/remoteVisibility";
+import { readGit } from "@/backend/utils/runGit";
 
 import { gitOutput, makeRepo } from "@tests/backend/helpers";
+
+vi.mock(import("@/backend/utils/runGit"), { spy: true });
 
 const HIDDEN_REFS = 2000;
 let repo: string;
@@ -40,23 +44,24 @@ beforeAll(() => {
 
 afterAll(() => rmSync(repo, { recursive: true, force: true }));
 
-it("hides thousands of remote branches with a short command line and the same graph", async () => {
+it("hides thousands of remote branches with short command lines and the same graph", async () => {
   const client = createGit(repo, "git");
-  const raw = vi.spyOn(client, "raw");
+  const hiddenRemotes = ["upstream", "upstream/mirror/private"];
   const result = await loadCommits(client, {
     branchName: "",
     maxCommits: 3000,
     showRemoteBranches: true,
-    hiddenRemotes: ["upstream", "upstream/mirror/private"],
+    hiddenRemotes,
     hard: true,
     dateType: "Author Date",
     showUncommittedChanges: false
   });
 
-  const log = raw.mock.calls
-    .map(([args]) => args as unknown as string[])
-    .find((args) => args[0] === "log")!;
-  expect(log.join(" ").length).toBeLessThan(500);
+  const [log] = vi.mocked(readGit).mock.calls;
+  expect(log![1].join(" ").length).toBeLessThan(500);
+  // The queries that name the visible branches on the command line instead.
+  const { logArgs } = await remoteVisibility(client, { showRemoteBranches: true, hiddenRemotes });
+  expect(logArgs.join(" ").length).toBeLessThan(500);
 
   // The visible tips and local history, and nothing else.
   const expected = gitOutput(

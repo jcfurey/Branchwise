@@ -2,6 +2,7 @@ import {
   chmod,
   lstat,
   mkdtemp,
+  readdir,
   readFile,
   readlink,
   rm,
@@ -16,7 +17,7 @@ import type { SimpleGit } from "simple-git";
 
 import { requireIdle, withRecoveryEditor } from "@/backend/actions/rebase";
 import type { RepositoryEffect } from "@/backend/actions/repository";
-import { gitClientFactory } from "@/backend/gitClient";
+import { gitClientFactory, gitEnvironment } from "@/backend/gitClient";
 import { commitDetails } from "@/backend/queries/commitDetails";
 import { loadBatchPlan, loadStagedPlan, sourceFile } from "@/backend/queries/history";
 import { lineChanges, lineSpan } from "@/backend/queries/lineHistory";
@@ -26,6 +27,8 @@ import { checkedWorktreePath, fileSnapshot, repoFile } from "@/backend/utils/his
 import { keptOnlyByHead } from "@/backend/utils/keptCommits";
 import { readBlob, runGit, writeBlob } from "@/backend/utils/runGit";
 import { abbrevCommit } from "@/backend/utils/string";
+import { protectFromInitializing } from "@/backend/utils/submodules";
+import { protectFromChanges } from "@/backend/utils/untracked";
 import { requireBranchName, requireCurrentBranch, resolveCommit } from "@/backend/utils/validation";
 
 /**
@@ -78,6 +81,48 @@ async function requireNoWorkOnDetachedHead(child: SimpleGit, entry: WorkspaceEnt
   );
 }
 
+/**
+ * Put back to uninitialized the submodules at and below `folder` that an update began and did not
+ * finish. `before` are the submodules that were there when it started. Git would not go on with
+ * them: it refuses a submodule without a commit, does not replace the files that a stopped
+ * checkout left, and takes a clone at the recorded commit for complete although it has no files
+ * yet. Where the `.git` file is missing, it adds the file and checks out everything again.
+ *
+ * Git tidies up after itself when a clone fails or is asked to stop, but not when it is killed,
+ * which is the only way to stop it on Windows. Such a clone has no commit, branch, reflog or file,
+ * and is deleted. Any other Git directory stays, as it may be older than the update. A repository
+ * whose `.git` is a folder stays as it is: a person made it, as the clone of a submodule has a file.
+ */
+async function undoUnfinishedClones(folder: string, before: Set<string>, binary: string) {
+  const entries = await loadWorkspace([folder], binary);
+  const begun = entries.filter(
+    (entry) => entry.initialized && entry.error === null && !before.has(entry.path)
+  );
+  await Promise.all(
+    begun.map(async (entry) => {
+      const child = gitClientFactory(entry.path, binary).getInstance();
+      const link = path.join(entry.path, ".git");
+      const directory = (await child.raw(["rev-parse", "--absolute-git-dir"])).replace(/\n$/, "");
+      const [refs, kept, files, linked] = await Promise.all([
+        child.raw(["for-each-ref", "--count=1"]),
+        readdir(directory),
+        readdir(entry.path),
+        lstat(link)
+      ]);
+      // Git writes the index once every file is checked out.
+      if (kept.includes("index") || !linked.isFile() || !/[\\/]modules[\\/]/.test(directory)) {
+        return;
+      }
+      const empty =
+        entry.head === null && refs === "" && !kept.includes("logs") && files.join() === ".git";
+      // Windows can hold on to the files of a process for a moment after it has ended.
+      const options = { recursive: true, force: true, maxRetries: 8, retryDelay: 50 };
+      await rm(empty ? directory : path.join(directory, "index.lock"), options);
+      await rm(link, options);
+    })
+  );
+}
+
 export async function runHistoryAction(
   git: SimpleGit,
   action: HistoryAction,
@@ -123,10 +168,10 @@ export async function runHistoryAction(
         kind: "changes",
         title: l10n.t("Changes in {0}", abbrevCommit(hash)),
         // As one file's diff opens: the old path at the first parent beside the new path at the
-        // commit, so an added or deleted file compares with an empty side.
+        // commit. An added or deleted file compares with an empty side, which costs no Git run.
         files: details.fileChanges.map((change) => ({
-          left: `${hash}^`,
-          right: hash,
+          left: change.type === "A" ? null : `${hash}^`,
+          right: change.type === "D" ? null : hash,
           before: change.oldFilePath,
           after: change.newFilePath
         }))
@@ -178,24 +223,29 @@ export async function runHistoryAction(
         );
       }
       repoFile(selected.path);
-      if (action.operation !== "sync") {
-        const root = (await git.raw(["rev-parse", "--show-toplevel"])).replace(/\n$/, "");
-        const children = await loadWorkspace([path.join(root, selected.path)], binary);
-        await Promise.all(
-          children
-            .filter((entry) => entry.initialized)
-            .map(async (entry) => {
-              const child = gitClientFactory(entry.path, binary).getInstance();
-              await requireIdle(child);
-              await requireNoWorkOnDetachedHead(child, entry);
-            })
-        );
+      if (action.operation === "sync") {
+        await runGit(git, ["submodule", "sync", "--recursive", "--", selected.path], binary);
+        return;
       }
-      const args =
-        action.operation === "sync"
-          ? ["sync", "--recursive"]
-          : ["update", "--init", "--recursive", "--checkout"];
-      await runGit(git, ["submodule", ...args, "--", selected.path], binary);
+      const root = (await git.raw(["rev-parse", "--show-toplevel"])).replace(/\n$/, "");
+      const folder = path.join(root, selected.path);
+      const children = (await loadWorkspace([folder], binary)).filter((entry) => entry.initialized);
+      await Promise.all(
+        children.map(async (entry) => {
+          const child = gitClientFactory(entry.path, binary).getInstance();
+          await requireIdle(child);
+          await requireNoWorkOnDetachedHead(child, entry);
+        })
+      );
+      await protectFromInitializing(git, root, selected.path, selected.recorded, binary);
+      const args = ["submodule", "update", "--init", "--recursive", "--checkout"];
+      try {
+        await runGit(git, [...args, "--", selected.path], binary, gitEnvironment(), true);
+      } catch (error) {
+        const before = new Set(children.map((entry) => entry.path));
+        await undoUnfinishedClones(folder, before, binary).catch(() => {});
+        throw error;
+      }
       return;
     }
     case "restoreFile": {
@@ -209,7 +259,7 @@ export async function runHistoryAction(
       }
       const backup = await backupFile(git, plan.destination, file);
       const directory = await mkdtemp(path.join(os.tmpdir(), "branchwise-restore-"));
-      const env = { ...process.env, GIT_INDEX_FILE: path.join(directory, "index") };
+      const env = { ...gitEnvironment(), GIT_INDEX_FILE: path.join(directory, "index") };
       try {
         // A private index lets Git apply file modes, symlinks and checkout filters
         // to a renamed destination without changing the user's staged content.
@@ -241,14 +291,15 @@ export async function runHistoryAction(
         backup: backup && {
           ...backup,
           path: repoFile(plan.destination),
-          after: await fileSnapshot(git, plan.destination)
+          after: await fileSnapshot(git, plan.destination, false)
         }
       };
     }
     case "undoRestore": {
       await requireIdle(git);
       const { backup } = action;
-      if ((await fileSnapshot(git, backup.path)) !== backup.after) {
+      // Staging the file since then does not matter: Undo writes the file alone.
+      if ((await fileSnapshot(git, backup.path, false)) !== backup.after) {
         throw new Error(
           l10n.t(
             "The file changed after the restore, so Undo would lose those changes. Its previous contents are Git object {0}.",
@@ -302,6 +353,13 @@ export async function runHistoryAction(
       ) {
         throw new Error(l10n.t("Choose a valid mainline parent for the selected merge commits."));
       }
+      await protectFromChanges(
+        git,
+        current.entries.map(({ hash, parentHashes }) =>
+          parentHashes.length > 1 ? [hash, parentHashes[action.mainline - 1]!] : [hash]
+        ),
+        action.operation === "revert" ? "revert" : "apply"
+      );
       await withRecoveryEditor(
         git,
         [

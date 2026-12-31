@@ -97,3 +97,12 @@ it("finds nothing when the Git executable is missing", async () => {
   tree.repo("r");
   expect(await search("r", 2, tree.at("r/missing-git"))).toEqual([]);
 });
+
+it("finds a work tree through the Git directory that names it", async () => {
+  tree.repo("files");
+  git(["config", "core.worktree", tree.at("files")], tree.at("files"));
+  // Kept apart, as `git init --separate-git-dir` does: neither folder searched holds a `.git`.
+  tree.folder("searched");
+  fs.renameSync(tree.at("files/.git"), tree.at("searched/kept"));
+  expect(await search("searched", 1)).toEqual([tree.key("files")]);
+});

@@ -49,7 +49,7 @@ function show(commits: Array<HistoryEntry>) {
   act(() => render(h(CommitTable, { commits, head: null, headBranch: null }), host));
 }
 
-const container = () => host.firstElementChild as HTMLElement;
+const columns = () => host.querySelector("colgroup")!;
 const graph = () => host.querySelector("[data-graph-viewport] svg")!;
 
 beforeAll(() => setupWebviewTest());
@@ -110,14 +110,14 @@ describe("table geometry", () => {
   it("sizes the graph column from the drawing and its padding, between 64 and 240 pixels", () => {
     show(brush(13));
     expect(graph().getAttribute("width")).toBe("208");
-    expect(container().getAttribute("style")).toContain("--col-graph: 224px");
+    expect(columns().getAttribute("style")).toContain("--col-graph: 224px");
 
     show(brush(20));
     expect(graph().getAttribute("width")).toBe("320");
-    expect(container().getAttribute("style")).toContain("--col-graph: 240px");
+    expect(columns().getAttribute("style")).toContain("--col-graph: 240px");
 
     show(line(2));
     expect(graph().getAttribute("width")).toBe("16");
-    expect(container().getAttribute("style")).toContain("--col-graph: 64px");
+    expect(columns().getAttribute("style")).toContain("--col-graph: 64px");
   });
 });

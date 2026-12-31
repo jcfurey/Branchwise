@@ -25,7 +25,20 @@ describe("issueTracker", () => {
       "gitlab",
       "https://gitlab.example.com/team/project"
     ],
-    ["git@gitlab.example.com:team/project", "gitlab", "https://gitlab.example.com/team/project"]
+    ["git@gitlab.example.com:team/project", "gitlab", "https://gitlab.example.com/team/project"],
+    // Hosts that serve SSH, but no pages, under a name of its own.
+    ["ssh://git@ssh.github.com:443/owner/repo.git", "github", "https://github.com/owner/repo"],
+    ["git@ssh.github.com:owner/repo.git", "github", "https://github.com/owner/repo"],
+    [
+      "ssh://git@altssh.gitlab.com:443/group/project.git",
+      "gitlab",
+      "https://gitlab.com/group/project"
+    ],
+    ["git@ssh.gitlab.gnome.org:GNOME/gtk.git", "gitlab", "https://gitlab.gnome.org/GNOME/gtk"],
+    ["git+ssh://git@SSH.gitlab.example.org/g/p", "gitlab", "https://gitlab.example.org/g/p"],
+    // A web address, and a name that would be left without a domain, are used as written.
+    ["https://ssh.gitlab.example.com/g/p.git", "gitlab", "https://ssh.gitlab.example.com/g/p"],
+    ["git@ssh.gitlab:g/p.git", "gitlab", "https://ssh.gitlab/g/p"]
   ])("reads %s as a %s repository at %s", (url, kind, base) => {
     expect(issueTracker(url)).toMatchObject({ kind, base });
   });
@@ -83,6 +96,25 @@ describe("repositoryTracker", () => {
     );
     expect(repositoryTracker(state({}))).toBeNull();
     expect(repositoryTracker(null)).toBeNull();
+  });
+
+  it.each([
+    // A shorthand that Git resolves, also one whose name looks like a host.
+    ["gh:owner/repo", "git@github.com:owner/repo", "https://github.com/owner/repo"],
+    ["gitlab:team/repo", "https://gitlab.example/team/repo", "https://gitlab.example/team/repo"],
+    // A mirror that Git downloads from in place of the known host.
+    ["https://github.com/o/r", "https://mirror.example/github/o/r", "https://github.com/o/r"],
+    ["https://github.com/o/r", undefined, "https://github.com/o/r"],
+    // Git uses SSH in place of a web address, which alone says how to reach the pages.
+    [
+      "http://gitlab.example:8080/team/repo.git",
+      "ssh://git@gitlab.example:2222/team/repo.git",
+      "http://gitlab.example:8080/team/repo"
+    ],
+    ["https://github.com/o/r", "https://gitlab.example/mirrors/r", "https://github.com/o/r"]
+  ])("follows %s, which Git resolves to %s, to %s", (written, resolvedUrl, base) => {
+    const origin = { ...remote("origin", written), ...(resolvedUrl && { resolvedUrl }) };
+    expect(repositoryTracker(state({ remotes: [origin] }))?.base).toBe(base);
   });
 });
 

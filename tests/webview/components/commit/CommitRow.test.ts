@@ -9,6 +9,7 @@ import { conflictsByBranch } from "@/webview/lib/conflict-forecast";
 import { repositoryState } from "@/webview/lib/repository-actions";
 import { contextMenu, headBranch as checkedOutBranch } from "@/webview/lib/stores";
 
+import { tableOf } from "@tests/webview/components/commit/commit-view-fixtures";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
 const HASH = "9f8e7d6c5b4a";
@@ -63,10 +64,10 @@ function draw(commit: GitCommitNode, headBranch: string | null = null, push?: Pu
   render(
     h(CommitRow, {
       commit,
+      table: tableOf([commit]),
       isHead: headBranch !== null,
       headBranch,
       push,
-      messages: new Map(),
       colour: undefined,
       expanded: false,
       onSelect: undefined
@@ -187,10 +188,10 @@ describe("the conflict forecast", () => {
     render(
       h(CommitRow, {
         commit,
+        table: tableOf([commit]),
         isHead: false,
         headBranch: null,
         conflicts,
-        messages: new Map(),
         colour: undefined,
         expanded: false,
         onSelect: undefined
@@ -291,6 +292,27 @@ describe("the actions button", () => {
 
 describe("busy rows", () => {
   const ref = (type: GitRef["type"], name: string): GitRef => ({ type, name, hash: HASH });
+
+  it("pairs many branches at one tip without scanning each remote for every local", () => {
+    const locals = Array.from({ length: 100 }, (_, index) => ref("head", `topic/${index}`));
+    let reads = 0;
+    const remotes = locals.map(({ name }): GitRef => ({
+      type: "remote",
+      hash: HASH,
+      get name() {
+        reads++;
+        return `origin/${name}`;
+      }
+    }));
+
+    const labels = shownRefs([...remotes, ...locals], "topic/42");
+    expect(reads).toBeLessThan(10 * remotes.length);
+    expect(labels).toHaveLength(locals.length);
+    expect(labels[0]!.ref.name).toBe("topic/42");
+    for (const label of labels) {
+      expect(label.remotes.map((remote) => remote.name)).toEqual([`origin/${label.ref.name}`]);
+    }
+  });
 
   it("joins a remote branch to the local branch of the same name", () => {
     expect(

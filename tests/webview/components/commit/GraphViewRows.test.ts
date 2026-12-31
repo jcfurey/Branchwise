@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 import { act } from "preact/test-utils";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { DateFormat } from "@/types";
 import { refresh, toggleCommitDetails } from "@/webview/lib/actions";
+import { startClock } from "@/webview/lib/clock";
 import { handleLoadCommits } from "@/webview/lib/handler/load-commits";
 import { emptyFilter, selectedCommits, setHistoryFilter } from "@/webview/lib/navigation";
 import * as stores from "@/webview/lib/stores";
 
+import { reconfigure } from "@tests/webview/components/commit/commit-view-fixtures";
 import { latestGraphRequest, setupWebviewTest } from "@tests/webview/test-utils";
 
 import {
@@ -103,5 +106,81 @@ describe("open details of a search result", () => {
     act(() => setHistoryFilter(emptyFilter()));
     expect(shownRows()).toStrictEqual(["c3", "c2", "c1", "base"]);
     expect(stores.expandedCommit.value).toBeNull();
+  });
+});
+
+describe("the age of a commit", () => {
+  const NOW = 1_700_000_000_000;
+  const HOUR = 3_600_000;
+  let restore = () => {};
+
+  /** Rows made two minutes, fifty minutes and two days before the page opened. */
+  const aged = () => {
+    const rows = chain("c3", "c2", "c1");
+    for (const [index, minutes] of [2, 50, 2 * 24 * 60].entries()) {
+      rows[index]!.date = NOW / 1000 - minutes * 60;
+    }
+    return rows;
+  };
+  const cells = () =>
+    [...view().querySelectorAll<HTMLTableRowElement>("tr[data-commit-hash]")].map(
+      (row) => row.cells[2]!.textContent
+    );
+  /** The age in each row's spoken summary, which follows the subject and the author. */
+  const spoken = () =>
+    [...view().querySelectorAll("tr[data-commit-hash]")].map(
+      (row) => row.getAttribute("aria-label")!.split(", ")[2]
+    );
+
+  function open(dateFormat: DateFormat) {
+    restore = reconfigure({ conflictForecast: "off", dateFormat });
+    stores.commitList.value = aged();
+    showGraphView();
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW, toFake: ["Date", "setInterval", "clearInterval"] });
+  });
+  afterEach(() => {
+    restore();
+    vi.useRealTimers();
+  });
+
+  it("is current after a refresh that brought the rows already shown", () => {
+    open("Relative");
+    expect(cells()).toStrictEqual(["2 minutes ago", "50 minutes ago", "2 days ago"]);
+
+    vi.setSystemTime(NOW + 3 * HOUR);
+    act(() => refresh());
+    const request = latestGraphRequest("loadCommits");
+    const before = stores.commitList.value;
+    act(() =>
+      handleLoadCommits({
+        ...request,
+        commits: aged(),
+        head: "c3",
+        moreCommitsAvailable: false,
+        uncommittedChanges: 0
+      } as Parameters<typeof handleLoadCommits>[0])
+    );
+    expect(stores.commitList.value).toBe(before);
+    expect(cells()).toStrictEqual(["3 hours ago", "4 hours ago", "2 days ago"]);
+    expect(spoken()).toStrictEqual(["3 hours ago", "4 hours ago", "2 days ago"]);
+  });
+
+  it("keeps up with the time without a refresh, in the summary of every date format", () => {
+    open("Date & Time");
+    const stop = startClock();
+    try {
+      const dates = cells();
+      expect(spoken()).toStrictEqual(["2 minutes ago", "50 minutes ago", "2 days ago"]);
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(spoken()).toStrictEqual(["3 minutes ago", "51 minutes ago", "2 days ago"]);
+      expect(cells()).toStrictEqual(dates);
+    } finally {
+      stop();
+    }
   });
 });

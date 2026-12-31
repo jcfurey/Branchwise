@@ -54,6 +54,7 @@ export type BulkSkipReason =
   | "noUpstream"
   | "upstreamGone"
   | "diverged"
+  | "sharedUpstream"
   | "upToDate";
 /** A branch left alone; `""` names a repository skipped with HEAD detached. */
 export type BulkSkip = { branch: string; reason: BulkSkipReason };

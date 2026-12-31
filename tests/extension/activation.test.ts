@@ -4,6 +4,9 @@ import path from "node:path";
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { DiffDocProvider } from "@/old-extension/diffDocProvider";
+import { DiffFileProvider } from "@/old-extension/diffFileProvider";
+
 const mocks = vi.hoisted(() => ({
   disposable: () => ({ dispose: () => {} }),
   registerCommand: vi.fn(),
@@ -35,6 +38,7 @@ vi.mock("vscode", () => {
         inspect: () => undefined
       }),
       registerTextDocumentContentProvider: disposable,
+      registerFileSystemProvider: disposable,
       onDidCloseTextDocument: disposable
     },
     extensions: { getExtension: () => undefined },
@@ -119,6 +123,21 @@ it("removes the avatar cache that earlier versions kept", async () => {
   run({ ...context({}), globalState } as unknown as import("vscode").ExtensionContext);
   await vi.waitFor(() => expect(existsSync(avatars)).toBe(false));
   expect(globalState.update).toHaveBeenCalledWith("avatarCache", undefined);
+});
+
+it("starts for the diffs VS Code restores with a window, before it has started everything else", () => {
+  // VS Code asks for their contents at once. Without an extension that serves them by then, a
+  // restored multi-file diff stays empty and says that there are no changes.
+  const manifest = JSON.parse(
+    readFileSync(new URL("../../package.json", import.meta.url), "utf8")
+  ) as { activationEvents: string[] };
+  expect(manifest.activationEvents).toEqual(
+    expect.arrayContaining([
+      "onStartupFinished",
+      `onFileSystem:${DiffDocProvider.scheme}`,
+      `onFileSystem:${DiffFileProvider.scheme}`
+    ])
+  );
 });
 
 it("binds Go to only while the graph is the active editor and nothing else has focus", () => {

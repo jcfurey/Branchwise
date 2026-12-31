@@ -124,6 +124,13 @@ describe("repository statistics", () => {
       T: [2, 0]
     });
     expect(stats.lines).toBe(true);
+    // Git can be told to show no changes for the first commit, which holds `f`.
+    git(["config", "log.showRoot", "false"], repo);
+    try {
+      expect(await load({ lines: true })).toStrictEqual(stats);
+    } finally {
+      git(["config", "--unset", "log.showRoot"], repo);
+    }
   });
 
   it("refuses a branch that is not local and a period it does not offer", async () => {

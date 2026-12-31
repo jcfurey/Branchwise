@@ -1,12 +1,20 @@
 import type { ComponentProps } from "preact";
 
-type ButtonProps = ComponentProps<"button"> & { variant?: "default" | "primary" | "ghost" };
+type ButtonProps = ComponentProps<"button"> & {
+  variant?: "default" | "primary" | "ghost";
+  /**
+   * For a button that has nothing to act on for a moment, such as while its list is read again.
+   * It looks disabled and ignores clicks, but keeps the keyboard, which a disabled button loses.
+   */
+  busy?: boolean;
+};
 
 /** The frame, text and states every look shares. */
 const SHAPE = [
   "inline-flex cursor-pointer items-center justify-center gap-1 rounded border px-2.5 py-1",
   "text-ui font-medium select-none focus:outline-1 focus:outline-focus",
-  "disabled:cursor-not-allowed disabled:opacity-50"
+  "disabled:cursor-not-allowed disabled:opacity-50",
+  "aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
 ].join(" ");
 
 /**
@@ -21,6 +29,11 @@ const LOOKS = {
   ghost: `${SHAPE} border-transparent bg-transparent px-1.5 enabled:hover:bg-btn-hover`
 };
 
+/** Drops the click of a busy button, which would otherwise submit its form. */
+function ignore(event: Event) {
+  event.preventDefault();
+}
+
 /**
  * A native button in the webview's look. It does not submit a form unless it is given
  * `type="submit"`, and its `class` adds to its own classes. Every other prop goes to the button.
@@ -29,11 +42,17 @@ export function Button({
   variant = "default",
   type = "button",
   class: extra,
+  busy = false,
   children,
   ...rest
 }: ButtonProps) {
   return (
-    <button {...rest} type={type} class={extra ? `${LOOKS[variant]} ${extra}` : LOOKS[variant]}>
+    <button
+      {...rest}
+      {...(busy && { "aria-disabled": true, onClick: ignore })}
+      type={type}
+      class={extra ? `${LOOKS[variant]} ${extra}` : LOOKS[variant]}
+    >
       {children}
     </button>
   );

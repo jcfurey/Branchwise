@@ -107,6 +107,38 @@ it("moves typed fields into the filter and shows them under Filters", async () =
   expect(fields.get("historyChanges")).toBe("parseConfig");
 });
 
+it("moves down into the results, but not while an input method uses the key", () => {
+  container = document.createElement("div");
+  document.body.append(container);
+  navigation.setHistoryFilter({ ...navigation.emptyFilter(), text: "found" });
+  const results = h(
+    "main",
+    null,
+    h("table", null, h("tbody", null, h("tr", { "data-commit-hash": "a", tabIndex: 0 })))
+  );
+  act(() => render(h("div", null, h(SearchBar, {}), results), container));
+  const input = container.querySelector<HTMLInputElement>("[data-history-search]")!;
+  const down = (init: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent("keydown", {
+      key: "ArrowDown",
+      bubbles: true,
+      cancelable: true,
+      ...init
+    });
+    act(() => {
+      input.dispatchEvent(event);
+    });
+    return event.defaultPrevented;
+  };
+  input.focus();
+  expect(down({ isComposing: true })).toBe(false);
+  expect(down({ keyCode: 229 })).toBe(false);
+  expect(document.activeElement).toBe(input);
+
+  expect(down()).toBe(true);
+  expect(document.activeElement).toBe(container.querySelector("tr"));
+});
+
 it("fills the new fields of a saved filter that predates them", () => {
   container = document.createElement("div");
   document.body.append(container);

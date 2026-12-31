@@ -28,9 +28,12 @@ import { sendRemoteAction } from "@/webview/lib/remote-actions";
 import {
   repositoryRevision,
   repositoryState,
+  repositoryStateError,
   requestRepositoryState,
+  requestStateAfterFileChange,
   resetRepositoryState,
-  sendRepositoryAction
+  sendRepositoryAction,
+  workTreeRevision
 } from "@/webview/lib/repository-actions";
 import {
   branchDisplay,
@@ -61,6 +64,7 @@ import {
   uncommittedChanges
 } from "@/webview/lib/stores";
 import { branchPatternScope, graphVisibilityKey } from "@/webview/lib/stores/hidden-branches.store";
+import { refsReadFailed } from "@/webview/lib/use-repository-query";
 import { vscode } from "@/webview/lib/vscode";
 import { getWebviewConfig, updateWebviewConfig } from "@/webview/lib/webview-config";
 import type {
@@ -118,6 +122,16 @@ function requestCommits(repo: string) {
     ...branchPatternScope(),
     visibilityKey: graphVisibilityKey(),
     hard: true
+  });
+}
+
+/** Ask for the details of a commit. Those shown stay until the answer. */
+function requestDetails(repo: string, hash: string) {
+  vscode.postMessage({
+    command: "commitDetails",
+    requestId: startGraphRequest("commitDetails", repo),
+    repo,
+    commitHash: hash
   });
 }
 
@@ -528,6 +542,12 @@ export function applyWebviewConfig(config: WebviewConfig): void {
   }
   maxCommits.value = Math.max(maxCommits.value, config.initialLoadCommits);
   refresh();
+  // The extension picks the date in the details by a setting too.
+  const repo = selectedRepo.value;
+  const open = expandedCommit.value;
+  if (repo !== undefined && open !== null && open !== UNCOMMITTED_CHANGES) {
+    requestDetails(repo, open);
+  }
 }
 
 /** Reload everything shown for the selected repository, keeping the rows until replies come. */
@@ -542,6 +562,34 @@ export function refresh(): void {
   if (selectedBranch.value !== undefined) {
     requestCommits(repo);
   }
+}
+
+/**
+ * Reload what a change to files in the work tree can show in: the rows with their uncommitted
+ * changes, the state, and the panels that show files. Everything is reloaded instead while part
+ * of it has not been read yet or could not be, so that a failed read is tried again.
+ */
+export function refreshFiles(): void {
+  const repo = selectedRepo.value;
+  if (repo === undefined) {
+    return;
+  }
+  const errors = graphErrors.value;
+  if (
+    selectedBranch.value === undefined ||
+    commitList.value === undefined ||
+    errors.loadBranches !== undefined ||
+    errors.loadCommits !== undefined ||
+    repositoryState.value === null ||
+    repositoryStateError.value !== null ||
+    refsReadFailed()
+  ) {
+    refresh();
+    return;
+  }
+  workTreeRevision.value++;
+  requestStateAfterFileChange();
+  requestCommits(repo);
 }
 
 export function closeCommitDetails(): void {
@@ -569,12 +617,7 @@ export function toggleCommitDetails(hash: string): void {
   });
   // The uncommitted row's panel loads its own data.
   if (hash !== UNCOMMITTED_CHANGES) {
-    vscode.postMessage({
-      command: "commitDetails",
-      requestId: startGraphRequest("commitDetails", repo),
-      repo,
-      commitHash: hash
-    });
+    requestDetails(repo, hash);
   }
 }
 

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { gitClientFactory } from "@/backend/gitClient";
 import { commitDetails } from "@/backend/queries/commitDetails";
+import { historyQuery } from "@/backend/queries/history";
 import { loadBranches } from "@/backend/queries/loadBranches";
 import { loadCommits } from "@/backend/queries/loadCommits";
 import { loadRemotes } from "@/backend/queries/loadRemotes";
@@ -31,6 +32,10 @@ vi.mock("@/backend/queries/loadCommits", () => ({ loadCommits: vi.fn() }));
 vi.mock("@/backend/queries/loadBranches", () => ({ loadBranches: vi.fn() }));
 vi.mock("@/backend/queries/commitDetails", () => ({ commitDetails: vi.fn() }));
 vi.mock("@/backend/queries/loadRemotes", () => ({ loadRemotes: vi.fn() }));
+vi.mock("@/backend/queries/history", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/backend/queries/history")>()),
+  historyQuery: vi.fn()
+}));
 vi.mock("@/extension/watchers/git-repo.watcher", () => ({
   selectWatchedRepo: vi.fn(),
   muteGitRepoWatcher: vi.fn(),
@@ -41,6 +46,15 @@ vi.mock("@/extension/util/logger", () => ({
 }));
 
 const HASH = "0123456789abcdef0123456789abcdef01234567";
+const NO_FILTER = {
+  text: "",
+  author: "",
+  since: "",
+  until: "",
+  path: "",
+  revision: "",
+  follow: false
+};
 
 type Commits = Omit<QueryResult<"loadCommits">, "repo" | "branchName">;
 const noCommits: Commits = {
@@ -77,7 +91,10 @@ const branchesOf = (repo: string, requestId: string) => ({
 });
 
 /** The signal a graph read got through its client, for the call-th read of `query`. */
-function signalOf(query: typeof loadCommits | typeof loadBranches, call = 0) {
+function signalOf(
+  query: typeof loadCommits | typeof loadBranches | typeof commitDetails,
+  call = 0
+) {
   const client = vi.mocked(query).mock.calls[call]?.[0] as unknown as { signal: AbortSignal };
   return client.signal;
 }
@@ -158,6 +175,17 @@ describe("graph reads", () => {
       dateType: "Commit Date"
     });
     expect(gitClientFactory).toHaveBeenCalledWith("/r", "/opt/git", expect.any(AbortSignal));
+  });
+
+  it("show the same date in a file's history as in the graph", async () => {
+    vi.mocked(historyQuery).mockResolvedValue({
+      kind: "history",
+      page: { entries: [], more: false }
+    });
+    const page = legacyPage({ config: settings });
+    const query = { kind: "history" as const, offset: 0, filter: NO_FILTER };
+    await page.send({ command: "repositoryQuery", repo: "/r", requestId: "h", query });
+    expect(historyQuery).toHaveBeenCalledWith(expect.anything(), query, "Commit Date");
   });
 
   it("stop every kind of read when another repository is read", async () => {
@@ -296,6 +324,60 @@ describe("selecting a repository", () => {
       "repoState",
       "repoState"
     ]);
+  });
+
+  /** A page waiting for the details of a commit of /r when its panel is hidden and shown again. */
+  async function shownWhileReadingDetails() {
+    const held = Promise.withResolvers<QueryResult<"commitDetails">>();
+    vi.mocked(commitDetails).mockReturnValueOnce(held.promise);
+    vi.mocked(loadBranches).mockResolvedValue({
+      repo: "/r",
+      branches: [],
+      head: null,
+      hard: true,
+      isRepo: true
+    });
+    const page = legacyPage({ config: settings });
+    await page.send(branchesOf("/r", "first"));
+    const reading = page.send({
+      command: "commitDetails",
+      repo: "/r",
+      requestId: "details",
+      commitHash: HASH
+    });
+    page.lifetime.onPanelShown();
+    const answer = async () => {
+      held.resolve({ commitDetails: null });
+      await reading;
+      return page.received.filter(({ command }) => command === "commitDetails");
+    };
+    return { page, answer };
+  }
+
+  it("leaves an open commit's details to finish when the panel is shown again", async () => {
+    // The page asks again for everything else, but never for these: without their answer the
+    // open row would say that it is loading until it is closed.
+    const { page, answer } = await shownWhileReadingDetails();
+    await page.send(branchesOf("/r", "again"));
+    await page.send(commitsOf("/r", "again"));
+
+    expect(signalOf(commitDetails).aborted).toBe(false);
+    expect(await answer()).toEqual([
+      expect.objectContaining({ repo: "/r", requestId: "details", commitDetails: null })
+    ]);
+    // Counting as shown again is over with the first read, which selected the watcher anew.
+    expect(vi.mocked(selectWatchedRepo).mock.calls).toEqual([
+      ["/r", "/opt/git"],
+      ["/r", "/opt/git"]
+    ]);
+  });
+
+  it("stops the details too when the panel comes back with another repository", async () => {
+    const { page, answer } = await shownWhileReadingDetails();
+    await page.send(branchesOf("/other", "again"));
+
+    expect(signalOf(commitDetails).aborted).toBe(true);
+    expect(await answer()).toEqual([]);
   });
 });
 

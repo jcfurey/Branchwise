@@ -8,6 +8,7 @@ import { NavigationEffects } from "@/webview/components/history/NavigationEffect
 import { ContextMenu } from "@/webview/components/ui/ContextMenu";
 import { ShortcutSheet } from "@/webview/components/ui/ShortcutSheet";
 import { commitMenu, refMenu } from "@/webview/lib/menus";
+import { activeTab, searchVisible, showTab } from "@/webview/lib/navigation";
 import {
   ariaKeys,
   keyLabel,
@@ -354,19 +355,57 @@ describe("the shortcut sheet", () => {
   });
 });
 
+function mountEffects() {
+  act(() => render(h(Fragment, null, h(NavigationEffects, null)), host));
+}
+
+function press(target: Element, key: string, init: KeyboardEventInit = {}) {
+  const event = keydown(key, init);
+  act(() => {
+    target.dispatchEvent(event);
+  });
+  return event.defaultPrevented;
+}
+
+describe("the search keys on the page", () => {
+  beforeEach(() => {
+    searchVisible.value = false;
+    showTab("reflog");
+    mountEffects();
+  });
+  afterEach(() => {
+    showTab("graph");
+    searchVisible.value = false;
+  });
+
+  it.each([
+    ["Ctrl+F", "f", { ctrlKey: true }],
+    ["Cmd+F", "f", { metaKey: true }],
+    ["Ctrl+F with Caps Lock on", "F", { ctrlKey: true }],
+    ["/", "/", {}],
+    ["/ where the layout needs AltGr for it", "/", { ctrlKey: true, altKey: true }],
+    ["/ where the layout needs Shift for it", "/", { shiftKey: true }]
+  ])("%s shows the search above the graph", (_name, key, init) => {
+    expect(press(host, key, init)).toBe(true);
+    expect(activeTab.value).toBe("graph");
+    expect(searchVisible.value).toBe(true);
+  });
+
+  it.each([
+    ["Find in Files", "F", { ctrlKey: true, shiftKey: true }],
+    ["Find in Files on macOS", "f", { metaKey: true, shiftKey: true }],
+    ["Replace on macOS", "ƒ", { metaKey: true, altKey: true }],
+    ["Replace on macOS, by the plain letter", "f", { metaKey: true, altKey: true }],
+    ["the full screen on macOS", "f", { ctrlKey: true, metaKey: true }],
+    ["the letter alone", "f", {}]
+  ])("leaves %s to VS Code", (_name, key, init) => {
+    expect(press(host, key, init)).toBe(false);
+    expect(activeTab.value).toBe("reflog");
+    expect(searchVisible.value).toBe(false);
+  });
+});
+
 describe("? on the page", () => {
-  function mountEffects() {
-    act(() => render(h(Fragment, null, h(NavigationEffects, null)), host));
-  }
-
-  function press(target: Element, key: string, init: KeyboardEventInit = {}) {
-    const event = keydown(key, init);
-    act(() => {
-      target.dispatchEvent(event);
-    });
-    return event.defaultPrevented;
-  }
-
   it("opens the sheet from anywhere outside a field", () => {
     mountEffects();
     const button = document.createElement("button");

@@ -230,11 +230,17 @@ describe("the deadline", () => {
     expect(escaped).toEqual([]);
   });
 
-  it.each(["git.clone", "git.init", "folder.open"] as const)(
+  it.each([
+    ["git.clone", () => rpcClient.request("git.clone", null)],
+    ["git.init", () => rpcClient.request("git.init", null)],
+    ["folder.open", () => rpcClient.request("folder.open", null)],
+    // VS Code asks before it opens a site it does not trust, and answers with the choice.
+    ["url.open", () => rpcClient.request("url.open", "https://example.test/issues/1")]
+  ] as const)(
     "sets no deadline for %s, which takes as long as the person it asks",
-    async (method) => {
+    async (_, request) => {
       vi.useFakeTimers();
-      const outcome = watch(rpcClient.request(method, null));
+      const outcome = watch(request());
       const { id } = lastPosted();
       // Choosing an address and a folder, and then the clone itself, can take many minutes.
       expect(vi.getTimerCount()).toBe(0);

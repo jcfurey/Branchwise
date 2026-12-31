@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
+import { effect } from "@preact/signals";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
+import { now } from "@/webview/lib/clock";
 import { maxCommits, selectedRepo } from "@/webview/lib/stores";
 import { repoListStore } from "@/webview/lib/stores/repo-list.store";
 
@@ -70,4 +72,13 @@ it("selects a repository the extension offers, and falls back to the first after
   expect(app().querySelector("[data-branchwise]")).not.toBeNull();
   // The page says it is ready once only.
   expect(posted().filter((message) => message === "viewReady")).toHaveLength(1);
+});
+
+it("keeps the clock turning, so that ages stay current", () => {
+  const shown = vi.fn(() => now());
+  const stop = effect(() => void shown());
+  shown.mockClear();
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(shown).toHaveBeenCalledTimes(1);
+  stop();
 });

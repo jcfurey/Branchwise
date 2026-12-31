@@ -2,6 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import { ChevronDownIcon } from "@/webview/components/ui/Icons";
+import { composing } from "@/webview/lib/composing";
 
 /** The most options the open panel renders at once. The keyboard and the filter reach the rest. */
 export const DROPDOWN_PAGE = 200;
@@ -269,6 +270,9 @@ export function Dropdown({
   }
 
   function onFilterKeyDown(event: KeyboardEvent) {
+    if (composing(event)) {
+      return;
+    }
     const last = count - 1;
     switch (event.key) {
       case "ArrowDown":

@@ -8,6 +8,7 @@ import {
 import { WorkingTreeChanges } from "@/webview/components/commit/WorkingTreeDetails";
 import { UNCOMMITTED_CHANGES } from "@/webview/constants";
 import { closeCommitDetails } from "@/webview/lib/actions";
+import { composing } from "@/webview/lib/composing";
 import {
   type DockedPosition,
   PANE_DEFAULT,
@@ -38,7 +39,7 @@ function close() {
 
 /** Escape belongs to the details, not to whatever listens further up, such as a dialog. */
 function closeOnEscape(event: KeyboardEvent) {
-  if (event.key === "Escape") {
+  if (event.key === "Escape" && !composing(event)) {
     event.preventDefault();
     event.stopPropagation();
     close();

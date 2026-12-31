@@ -6,13 +6,13 @@ import * as vscode from "vscode";
 import { readFileAt } from "@/backend/queries/tree";
 import type { GitFileChange } from "@/backend/types";
 import { imageType } from "@/backend/utils/image";
+import { lfsPointer, readLfsFile } from "@/backend/utils/lfs";
 import { escapeAttribute } from "@/extension/html";
 
 /**
  * Two versions of an image side by side, in a webview panel of their own. VS Code's own image
- * preview cannot show `branchwise:` documents: they come from a text content provider, which
- * hands VS Code text rather than bytes, and the preview reads images through file system
- * providers only, so `vscode.diff` would open them as a text diff of binary data.
+ * preview shows two versions in two separate views, which can neither be laid over each other
+ * nor show a file that exists on one side only.
  *
  * Images come from the repository and may be hostile. They reach the page only as `data:` URIs
  * in `<img>` elements, never inlined, so not even an SVG can run a script; the page's policy lets
@@ -39,13 +39,19 @@ const text = {
   // {0} is the width and {1} the height. The page fills them in once the image has loaded.
   dimensions: () => vscode.l10n.t("{0} × {1} pixels"),
   unreadable: () => vscode.l10n.t("This image could not be shown."),
+  notDownloaded: () =>
+    vscode.l10n.t("This version is stored in Git LFS and has not been downloaded."),
   textDiff: () => vscode.l10n.t("Open Text Diff")
 };
 
-/** One version of the image: missing on its side of the change, too large to show, or shown. */
+/**
+ * One version of the image: missing on its side of the change, too large to show, kept in Git
+ * LFS but not on this computer, or shown.
+ */
 export type ImageSide =
   | { state: "missing" }
   | { state: "tooLarge"; size: number }
+  | { state: "notDownloaded"; size: number }
   | { state: "image"; size: number; type: string; bytes: Buffer };
 
 /** What to compare: the change as the commit details list it, and how to label the sides. */
@@ -86,12 +92,16 @@ export async function loadImageSide(
   if (found.bytes === null) {
     return { state: "tooLarge", size: found.size };
   }
-  return {
-    state: "image",
-    size: found.size,
-    type: imageType(file) ?? "application/octet-stream",
-    bytes: found.bytes
-  };
+  const pointer = lfsPointer(found.bytes);
+  const size = pointer?.size ?? found.size;
+  if (size > IMAGE_SIZE_LIMIT) {
+    return { state: "tooLarge", size };
+  }
+  const bytes = pointer === null ? found.bytes : await readLfsFile(git, pointer);
+  if (bytes === null) {
+    return { state: "notDownloaded", size };
+  }
+  return { state: "image", size, type: imageType(file) ?? "application/octet-stream", bytes };
 }
 
 /** A size in bytes as the display language writes it, in bytes, kilobytes or megabytes. */
@@ -130,6 +140,9 @@ function figure(side: ImageSide, name: "before" | "after", heading: string, revi
     body = `<p class="note">${escapeText(
       text.tooLarge(formatSize(side.size), formatSize(IMAGE_SIZE_LIMIT))
     )}</p>`;
+  } else if (side.state === "notDownloaded") {
+    body = `<p class="note">${escapeText(text.notDownloaded())}</p>`;
+    facts = escapeText(formatSize(side.size));
   } else {
     body = `<p class="note">${escapeText(name === "before" ? text.added() : text.deleted())}</p>`;
   }

@@ -7,6 +7,7 @@ import { Icon } from "@/webview/components/ui/Icons";
 import { INPUT_CLASS } from "@/webview/components/ui/Input";
 import { Select } from "@/webview/components/ui/Select";
 import { closeDialog } from "@/webview/lib/actions";
+import { composing } from "@/webview/lib/composing";
 import { copyToClipboard } from "@/webview/lib/copy";
 import { dialog } from "@/webview/lib/stores";
 import { holdsUnsavedWork } from "@/webview/lib/unsaved-work";
@@ -507,11 +508,11 @@ function Modal({ state }: { state: DialogState }) {
     }
   }, [asking]);
 
-  // Escape closes from anywhere, unless a control already used it for itself. Pressed at the
-  // question, it keeps the work.
+  // Escape closes from anywhere, unless a control or an input method already used it for itself.
+  // Pressed at the question, it keeps the work.
   useLayoutEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) {
+      if (event.key === "Escape" && !event.defaultPrevented && !composing(event)) {
         if (live.current.asking) {
           live.current.keep();
         } else {

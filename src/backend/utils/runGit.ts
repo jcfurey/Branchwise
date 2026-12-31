@@ -1,8 +1,9 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 
 import type { SimpleGit } from "simple-git";
 
-import { gitFolderOf, gitProcessOf, PARSED_OUTPUT_ARGS } from "@/backend/gitClient";
+import { gitEnvironment, gitFolderOf, gitProcessOf, PARSED_OUTPUT_ARGS } from "@/backend/gitClient";
 
 type GitResult = { stdout: Buffer; stderr: string; code: number };
 
@@ -74,8 +75,23 @@ function killTree(child: ChildProcess) {
   }
 }
 
-async function topLevel(git: SimpleGit) {
-  return (await git.raw(["rev-parse", "--show-toplevel"])).replace(/\n$/, "");
+/** How long a stopped command may take to be gone before it is no longer waited for. */
+const GONE_WITHIN_MS = 5000;
+
+const topLevels = new WeakMap<SimpleGit, Promise<string>>();
+
+/**
+ * The work tree's top level. A client is made for one request in one folder, so it asks Git once
+ * and remembers the answer; a failure, as from a cancelled request, is not remembered.
+ */
+function topLevel(git: SimpleGit): Promise<string> {
+  let answer = topLevels.get(git);
+  if (answer === undefined) {
+    answer = git.raw(["rev-parse", "--show-toplevel"]).then((output) => output.replace(/\n$/, ""));
+    topLevels.set(git, answer);
+    answer.catch(() => topLevels.delete(git));
+  }
+  return answer;
 }
 
 /**
@@ -91,15 +107,20 @@ export async function readDirectory(git: SimpleGit) {
 /**
  * Run Git with exact exit-code handling, for commands with editors or stdout-only failures, and
  * for network commands. Git never prompts on a terminal, which nobody can answer here; it fails
- * instead. Cancelling the client's abort signal stops the process and those it started.
+ * instead. Cancelling the client's abort signal stops the process and those it started. With
+ * `untilGone`, the answer then waits for them to end, so that the caller can tidy up after them.
+ * `input` goes to the command's standard input.
  */
 export async function runGit(
   git: SimpleGit,
   args: string[],
   binary = gitProcessOf(git)?.gitPath ?? "git",
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = gitEnvironment(),
+  untilGone = false,
+  input = ""
 ) {
-  return runIn(await topLevel(git), git, args, binary, env);
+  const options = { untilGone, input: Buffer.from(input) };
+  return runIn(await topLevel(git), git, args, binary, env, options);
 }
 
 /**
@@ -109,10 +130,14 @@ export async function runGit(
  * `--upload-pack`, even inside a value attached to another option: text to search changes for
  * (`-S--template`), or the file of a line history (`-L1,5:docs/--template.md`). Commands that
  * carry a person's text that way are read here. Cancelling the client's signal stops the process.
+ * `input` goes to the command's standard input, such as revisions for `--stdin`.
  */
-export async function readGit(git: SimpleGit, args: string[]) {
+export async function readGit(git: SimpleGit, args: string[], input?: string) {
   const cwd = gitFolderOf(git) ?? (await readDirectory(git));
-  return runIn(cwd, git, args, gitProcessOf(git)?.gitPath ?? "git", process.env, true);
+  return runIn(cwd, git, args, gitProcessOf(git)?.gitPath ?? "git", gitEnvironment(), {
+    reads: true,
+    ...(input === undefined ? {} : { input: Buffer.from(input) })
+  });
 }
 
 async function runIn(
@@ -121,13 +146,13 @@ async function runIn(
   args: string[],
   binary: string,
   env: NodeJS.ProcessEnv,
-  reads = false
+  { untilGone = false, ...options }: { input?: Uint8Array; reads?: boolean; untilGone?: boolean }
 ) {
   const signal = gitProcessOf(git)?.abort;
   signal?.throwIfAborted();
   const { child, done } = start(binary, args, cwd, env, {
-    stoppable: signal !== undefined,
-    reads
+    ...options,
+    stoppable: signal !== undefined
   });
   const { promise: stopped, reject } = Promise.withResolvers<never>();
   const stop = () => {
@@ -137,9 +162,45 @@ async function runIn(
   signal?.addEventListener("abort", stop, { once: true });
   try {
     return (await Promise.race([done, stopped])).stdout.toString();
+  } catch (error) {
+    if (untilGone && signal?.aborted) {
+      await Promise.race([done.catch(() => {}), delay(GONE_WITHIN_MS, null, { ref: false })]);
+    }
+    throw error;
   } finally {
     // A stopped process still settles later.
     done.catch(() => {});
+    signal?.removeEventListener("abort", stop);
+  }
+}
+
+/**
+ * Run a command that only reads, and return what it printed and how it ended. Cancelling the
+ * client's signal stops it, and the answer waits until the process is gone: a caller may then
+ * delete the folder the command was writing to.
+ */
+async function collect(
+  git: SimpleGit,
+  args: string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  options: { input?: Uint8Array; codes?: number[] } = {}
+) {
+  const { gitPath = "git", abort: signal } = gitProcessOf(git) ?? {};
+  signal?.throwIfAborted();
+  const { child, done } = start(gitPath, args, cwd, env, {
+    ...options,
+    stoppable: signal !== undefined
+  });
+  const stop = () => killTree(child);
+  signal?.addEventListener("abort", stop, { once: true });
+  try {
+    return await done;
+  } catch (error) {
+    // A stopped command fails without a reason of its own.
+    signal?.throwIfAborted();
+    throw error;
+  } finally {
     signal?.removeEventListener("abort", stop);
   }
 }
@@ -151,7 +212,7 @@ export async function writeBlob(git: SimpleGit, content: Buffer) {
     binary,
     ["hash-object", "-w", "--no-filters", "--stdin"],
     await topLevel(git),
-    process.env,
+    gitEnvironment(),
     { input: content }
   );
   return (await done).stdout.toString().trim();
@@ -163,21 +224,24 @@ export async function writeBlob(git: SimpleGit, content: Buffer) {
  * to 32,767 characters on Windows. Bytes go in unchanged, such as a file's text in its own encoding.
  * `codes` are the exit statuses that count as an answer, for a command that answers with one,
  * and `cwd` the folder to run in when the caller knows it, which saves asking Git for it.
+ * Cancelling the client's signal stops the command, unless `writes` says that it changes the
+ * repository: stopped halfway, that could leave a lock file behind, so it runs to its end.
  */
 export async function readGitWithInput(
   git: SimpleGit,
   args: string[],
   input: string | Uint8Array,
-  options: { codes?: number[]; cwd?: string } = {}
+  options: { codes?: number[]; cwd?: string | undefined; writes?: boolean } = {}
 ) {
-  const binary = gitProcessOf(git)?.gitPath ?? "git";
   const cwd = options.cwd ?? (await readDirectory(git));
-  const bytes = typeof input === "string" ? Buffer.from(input) : input;
-  const { done } = start(binary, args, cwd, process.env, {
-    input: bytes,
+  const settings = {
+    input: typeof input === "string" ? Buffer.from(input) : input,
     ...(options.codes ? { codes: options.codes } : {})
-  });
-  return (await done).stdout.toString();
+  };
+  const { stdout } = options.writes
+    ? await start(gitProcessOf(git)?.gitPath ?? "git", args, cwd, gitEnvironment(), settings).done
+    : await collect(git, args, cwd, gitEnvironment(), settings);
+  return stdout.toString();
 }
 
 /**
@@ -190,11 +254,8 @@ export async function readBytesWithInput(
   input: string,
   cwd?: string
 ) {
-  const binary = gitProcessOf(git)?.gitPath ?? "git";
-  const { done } = start(binary, args, cwd ?? (await readDirectory(git)), process.env, {
-    input: Buffer.from(input)
-  });
-  return (await done).stdout;
+  const folder = cwd ?? (await readDirectory(git));
+  return (await collect(git, args, folder, gitEnvironment(), { input: Buffer.from(input) })).stdout;
 }
 
 /**
@@ -212,7 +273,7 @@ export async function readGitWithTimeout(
 ): Promise<{ stdout: string; stderr: string } | null> {
   const { gitPath = "git", abort: signal } = gitProcessOf(git) ?? {};
   signal?.throwIfAborted();
-  const env = { ...process.env, LC_ALL: "C", LANGUAGE: "" };
+  const env = { ...gitEnvironment(), LC_ALL: "C", LANGUAGE: "" };
   const { child, done } = start(gitPath, args, cwd, env, { stoppable: true });
   const { promise: stopped, resolve, reject } = Promise.withResolvers<null>();
   const timer = setTimeout(() => {
@@ -246,18 +307,16 @@ export async function readGitCode(
   codes: number[],
   options: { env?: NodeJS.ProcessEnv; cwd?: string } = {}
 ) {
-  const binary = gitProcessOf(git)?.gitPath ?? "git";
   const cwd = options.cwd ?? (await readDirectory(git));
-  const { done } = start(binary, args, cwd, options.env ?? process.env, { codes });
-  const { stdout, code } = await done;
+  const { stdout, code } = await collect(git, args, cwd, options.env ?? gitEnvironment(), {
+    codes
+  });
   return { stdout: stdout.toString(), code };
 }
 
 /** Git's exact output bytes, such as a patch of a file in any encoding, which a string would corrupt. */
 export async function readGitBytes(git: SimpleGit, args: string[]): Promise<Buffer> {
-  const binary = gitProcessOf(git)?.gitPath ?? "git";
-  const { done } = start(binary, args, await topLevel(git), process.env);
-  return (await done).stdout;
+  return (await collect(git, args, await topLevel(git), gitEnvironment())).stdout;
 }
 
 /**
@@ -275,7 +334,7 @@ export async function readGitRecords(
   const { gitPath = "git", abort: signal } = gitProcessOf(git) ?? {};
   signal?.throwIfAborted();
   const cwd = options.cwd ?? (await readDirectory(git));
-  const { child, done } = start(gitPath, args, cwd, process.env, {
+  const { child, done } = start(gitPath, args, cwd, gitEnvironment(), {
     stoppable: true,
     ...(options.input === undefined ? {} : { input: Buffer.from(options.input) })
   });

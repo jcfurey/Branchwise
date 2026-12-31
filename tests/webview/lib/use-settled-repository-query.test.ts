@@ -4,7 +4,12 @@ import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { WorkspaceEntry } from "@/backend/types";
-import { handleRepositoryQuery, repositoryRevision } from "@/webview/lib/repository-actions";
+import {
+  handleRepositoryQuery,
+  repositoryRevision,
+  workspaceRevision,
+  workTreeRevision
+} from "@/webview/lib/repository-actions";
 import { selectedRepo } from "@/webview/lib/stores";
 import { useSettledRepositoryQuery } from "@/webview/lib/use-repository-query";
 
@@ -129,6 +134,21 @@ describe("a long read that settles", () => {
     expect(shown.loading).toBe(true);
     // The last listing stays while the new one is read.
     expect(shown.data?.entries.map((item) => item.path)).toStrictEqual(["/ws/app"]);
+  });
+
+  it.each([
+    ["work in another repository, which the listing shows", workspaceRevision],
+    ["a change to files in the work tree, which the listing counts", workTreeRevision]
+  ])("reads again after %s", (_, revision) => {
+    act(() => render(h(Listing, {}), container));
+    answer(["/ws/app"]);
+    act(() => {
+      revision.value++;
+    });
+    expect(reads()).toHaveLength(2);
+    answer(["/ws/app", "/ws/lib"]);
+    expect(shown.data?.entries).toHaveLength(2);
+    expect(shown.loading).toBe(false);
   });
 
   it("stops the read under way when another repository is selected", () => {

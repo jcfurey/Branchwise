@@ -4,7 +4,7 @@ import { openShortcutSheet } from "@/webview/components/ui/ShortcutSheet";
 import { focusSearch } from "@/webview/lib/focus";
 import { activeTab, leaveNavigation, restoreScroll } from "@/webview/lib/navigation";
 import { onPageScroll } from "@/webview/lib/page-scroll";
-import { shortcutFor } from "@/webview/lib/shortcuts";
+import { keyMatches, shortcutFor } from "@/webview/lib/shortcuts";
 import { contextMenu, dialog, selectedRepo } from "@/webview/lib/stores";
 
 export function NavigationEffects() {
@@ -27,10 +27,10 @@ export function NavigationEffects() {
       const input =
         event.target instanceof Element &&
         event.target.closest("input, textarea, select, [contenteditable]");
-      if (
-        ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") ||
-        (!input && event.key === "/")
-      ) {
+      // With Shift or Alt, or with Ctrl and Cmd together, it is a shortcut of VS Code's or of the
+      // system's, such as Find in Files. A `/` counts however the keyboard layout types it.
+      const find = keyMatches({ key: "f", mod: true }, event) && event.ctrlKey !== event.metaKey;
+      if (find || (!input && event.key === "/")) {
         event.preventDefault();
         focusSearch();
       } else if (shortcutFor(event, "page")?.id === "shortcutSheet") {

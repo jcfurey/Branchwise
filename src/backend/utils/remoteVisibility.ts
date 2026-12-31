@@ -84,7 +84,7 @@ export async function remoteVisibility(git: SimpleGit, options: RemoteVisibility
       ? git.raw(["for-each-ref", "--format=%(refname)", "refs/remotes/"])
       : git.raw([
           "for-each-ref",
-          "--format=%(HEAD)%(refname)",
+          "--format=%(HEAD)%(refname)%00%(symref)",
           "refs/heads/",
           ...(showRemotes ? ["refs/remotes/"] : [])
         ])
@@ -92,10 +92,12 @@ export async function remoteVisibility(git: SimpleGit, options: RemoteVisibility
   const remotes = [...names.trim().split(/\r?\n/).filter(Boolean), ...hidden];
   const local: string[] = [];
   const remote: string[] = [];
+  /** What each symbolic remote ref, such as `origin/HEAD`, points at. Read only for patterns. */
+  const symbolic: [name: string, target: string][] = [];
   let head: string | undefined;
   // Not trimmed: `%(HEAD)` is `*` for the checked-out branch and a space for any other.
   for (const line of refs.split(/\r?\n/).filter(Boolean)) {
-    const ref = matches === null ? line : line.slice(1);
+    const [ref = "", target = ""] = (matches === null ? line : line.slice(1)).split("\0");
     if (ref.startsWith("refs/heads/")) {
       local.push(ref.slice("refs/heads/".length));
       if (line.startsWith("*")) {
@@ -103,6 +105,9 @@ export async function remoteVisibility(git: SimpleGit, options: RemoteVisibility
       }
     } else if (ref.startsWith("refs/remotes/")) {
       remote.push(ref.slice("refs/remotes/".length));
+      if (target.startsWith("refs/remotes/")) {
+        symbolic.push([remote.at(-1)!, target.slice("refs/remotes/".length)]);
+      }
     }
   }
   for (const name of remote) {
@@ -144,6 +149,13 @@ export async function remoteVisibility(git: SimpleGit, options: RemoteVisibility
   const remotePatterns = [...owners].flatMap((owner) =>
     patterns.map((pattern) => `${literal(owner)}/${pattern}`)
   );
+  // A remote's HEAD names its default branch, and would keep that branch's commits in the graph.
+  for (const [name, target] of symbolic) {
+    if (excluded.has(target) && !excluded.has(name)) {
+      excluded.add(name);
+      remotePatterns.push(literal(name));
+    }
+  }
   return {
     excluded,
     hiddenBranches,

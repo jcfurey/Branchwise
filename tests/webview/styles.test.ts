@@ -132,6 +132,14 @@ describe("styles.css", () => {
     );
   });
 
+  it("keeps a row's empty borders out of its text colour, so a hover lays nothing out", () => {
+    // Borders of a table with collapsed borders are `currentcolor` unless they say otherwise, and
+    // the browser lays the whole table out again when one changes, even at no width.
+    expect(ruleOf(components, ".branch-focus-row, .branch-focus-row > td")).toContain(
+      "border-color: transparent;"
+    );
+  });
+
   it("draws a day's first row with a themed line that leaves the row's height alone", () => {
     expect(theme).toContain(
       "--color-day-line: var(--vscode-tree-indentGuidesStroke, rgba(128, 128, 128, 0.4));"
@@ -151,7 +159,8 @@ describe("styles.css", () => {
       '.branch-focus-row[data-emphasized="true"]'
     ].join(", ");
     const rule = ruleOf(components, emphasis);
-    expect(rule).toContain("color: var(--color-fg);");
+    // The page's own colour, which rows at rest have. A theme's `foreground` can be paler.
+    expect(rule).toContain("color: inherit;");
     expect(rule).toContain("--color-graph: var(--branch-colour);");
 
     // Equal specificity, so the emphasis must come after every relation rule.

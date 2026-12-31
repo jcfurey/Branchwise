@@ -6,6 +6,7 @@ import { imageType } from "@/backend/utils/image";
 import { fileContextMenu } from "@/webview/components/history/file-menu";
 import { Icon } from "@/webview/components/ui/Icons";
 import { openContextMenu, viewDiff } from "@/webview/lib/actions";
+import { usePage } from "@/webview/lib/use-page";
 import type { ContextMenuEntry } from "@/webview/types";
 import type { FileTreeFile, FileTreeFolder, FileTreeNode } from "@/webview/utils/fileTree";
 import { format } from "@/webview/utils/format";
@@ -15,6 +16,12 @@ type FileTreeProps = {
   /** The commit the changes belong to. Diff requests and the file menu are made for it. */
   commitHash: string;
 };
+
+/**
+ * Entries drawn before **Show more**. Far more than other lists draw, so that only a commit of
+ * unusual size is cut short.
+ */
+const TREE_PAGE = 1000;
 
 /** One entry as it is laid out: the node and the number of folders it sits in. */
 type Row = { key: string; depth: number; node: FileTreeNode };
@@ -157,6 +164,7 @@ export function FileTree({ nodes, commitHash }: FileTreeProps) {
 function Tree({ nodes, commitHash }: FileTreeProps) {
   const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
   const rows = useMemo(() => layout(nodes, closed), [nodes, closed]);
+  const page = usePage(rows, TREE_PAGE);
   // Kept the same across renders, so entries that did not change can skip rendering.
   const toggle = useCallback((path: string) => {
     setClosed((previous) => {
@@ -170,18 +178,21 @@ function Tree({ nodes, commitHash }: FileTreeProps) {
 
   // One flat list, indented per entry, so a deep path does not nest elements as deeply.
   return (
-    <ul class="list-none">
-      {rows.map(({ key, depth, node }) => (
-        <Entry
-          key={key}
-          node={node}
-          depth={depth}
-          open={node.type === "folder" && !closed.has(node.path)}
-          commitHash={commitHash}
-          onToggle={toggle}
-        />
-      ))}
-    </ul>
+    <>
+      <ul class="list-none">
+        {page.shown.map(({ key, depth, node }) => (
+          <Entry
+            key={key}
+            node={node}
+            depth={depth}
+            open={node.type === "folder" && !closed.has(node.path)}
+            commitHash={commitHash}
+            onToggle={toggle}
+          />
+        ))}
+      </ul>
+      {page.more}
+    </>
   );
 }
 

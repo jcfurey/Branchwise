@@ -413,4 +413,38 @@ describe("authors whose names are not UTF-8", () => {
       Array.from({ length: 3 }, () => "jose@example.invalid|981169506 +0100")
     );
   });
+
+  it("makes every later commit again byte for byte, whatever its message holds", async () => {
+    write("a", "a\n");
+    write("b", "b\n");
+    read(["add", "--", "a", "b"]);
+    const target = commitBytes(Buffer.from("Ann"), Buffer.from("target\n"), null);
+    // Among them lines that look like those Git puts between objects it prints in a row.
+    const later: Array<[Buffer, Buffer, string | null]> = [
+      [latin, latinMessage, "ISO-8859-1"],
+      [Buffer.from("Ann"), Buffer.from(`${target} commit 12\n\n${target} missing\n`), null],
+      [Buffer.from("Ann"), Buffer.alloc(0), null],
+      [Buffer.from("Ann"), Buffer.from("no newline at the end"), null],
+      [latin, Buffer.concat([latinMessage, Buffer.from("\n\n\n")]), "ISO-8859-1"]
+    ];
+    const tails = (from: string) =>
+      read(["rev-list", "--reverse", `${from}..HEAD`])
+        .split("\n")
+        .map((hash) => {
+          const raw = execFileSync("git", ["cat-file", "commit", hash], { cwd: repo });
+          // Its own parent and committer change; the author, the encoding and the message stay.
+          return raw
+            .toString("latin1")
+            .replace(/^parent .*\n/m, "")
+            .replace(/^committer .*\n/m, "");
+        });
+    later.forEach((item) => commitBytes(...item));
+    const before = tails(target);
+    expect(before).toHaveLength(later.length);
+
+    await split(await loadSplitPlan(git(), target), ["first", "second"], [0, 1]);
+
+    expect(tails(`HEAD~${later.length}`)).toEqual(before);
+    expect(subjects("HEAD~7..HEAD~5")).toBe("second\nfirst");
+  });
 });

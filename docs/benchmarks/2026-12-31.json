@@ -1,0 +1,100 @@
+{
+  "baseline": "c8df635665e00645d2f4634473db122a1e9e239b",
+  "platform": "darwin arm64",
+  "cpu": "Apple M1 Pro",
+  "node": "v24.24.0",
+  "git": "git version 2.98.0",
+  "vscode": "1.151.1",
+  "viewport": [1382, 899],
+  "workspace": {
+    "commits": 53158,
+    "submodules": 40,
+    "beforeMs": [658.9, 660, 663.6],
+    "afterMs": [412.4, 442.9, 398.1]
+  },
+  "ui": {
+    "commits": 53157,
+    "samples": 5,
+    "beforeMedianMs": {
+      "300": {
+        "focus": 159.6,
+        "hideRemote": 372.4,
+        "hover": 20.8,
+        "scroll": 33.4,
+        "horizontalPan": 23.8,
+        "loadMore": 426.4
+      },
+      "1000": {
+        "focus": 205.8,
+        "hideRemote": 478.7,
+        "hover": 20.6,
+        "scroll": 33.4,
+        "horizontalPan": 19.2,
+        "loadMore": 484.7
+      },
+      "3000": {
+        "focus": 354.9,
+        "hideRemote": 762.2,
+        "hover": 19.7,
+        "scroll": 33.3,
+        "horizontalPan": 21.8,
+        "loadMore": 695.4
+      }
+    },
+    "afterMedianMs": {
+      "300": {
+        "focus": 160.8,
+        "hideRemote": 391.9,
+        "hover": 20.9,
+        "scroll": 33.3,
+        "horizontalPan": 22.7,
+        "loadMore": 428.3
+      },
+      "1000": {
+        "focus": 218.1,
+        "hideRemote": 470.4,
+        "hover": 20.5,
+        "scroll": 33.4,
+        "horizontalPan": 21.9,
+        "loadMore": 493
+      },
+      "3000": {
+        "focus": 359.1,
+        "hideRemote": 745.5,
+        "hover": 19.4,
+        "scroll": 33.4,
+        "horizontalPan": 22.5,
+        "loadMore": 687.4
+      }
+    }
+  },
+  "status": {
+    "records": 100000,
+    "renames": 5000,
+    "beforeMs": [
+      10.86, 8.142, 12.18, 23.462, 7.076, 7.223, 7.912, 8.137, 17.889, 8.092, 7.983, 20.252, 7.502,
+      7.662, 20.876
+    ],
+    "afterMs": [
+      2.762, 2.961, 2.889, 3.784, 2.709, 2.923, 2.717, 2.763, 2.806, 3.629, 2.836, 2.866, 2.802,
+      3.533, 3.966
+    ]
+  },
+  "labels": [
+    {
+      "refsPerKind": 100,
+      "beforeMs": [1.318, 1.264, 0.906, 0.978, 1.119, 0.975, 1.008],
+      "afterMs": [0.101, 0.075, 0.066, 0.063, 0.078, 0.064, 0.041]
+    },
+    {
+      "refsPerKind": 1000,
+      "beforeMs": [97.985, 97.117, 97.197, 91.141, 82.239, 82.029, 81.379],
+      "afterMs": [0.502, 0.249, 0.302, 0.57, 0.438, 0.32, 0.265]
+    },
+    {
+      "refsPerKind": 3000,
+      "beforeMs": [809.996, 751.421, 770.846, 762.738, 761.472, 786.319, 790.963],
+      "afterMs": [0.89, 0.836, 1.776, 0.79, 0.761, 0.749, 0.803]
+    }
+  ]
+}

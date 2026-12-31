@@ -118,7 +118,15 @@ describe("repositories offered by the picker and the Workspace pane", () => {
     addSessionRepo(opened);
     await listRepos("git", 2);
 
-    for (const folder of ["/ws/libs/app", "/ws/libs", "/ws", "/ws/tool", opened, root]) {
+    for (const folder of [
+      "/ws/libs/app",
+      "/ws/libs",
+      "/ws",
+      "/",
+      "/ws/other/../tool",
+      opened,
+      root
+    ]) {
       expect(holdsOfferedRepo(folder), folder).toBe(true);
     }
     // A folder inside a repository, and one whose name only starts the same, hold none.
@@ -134,13 +142,13 @@ describe("repositories offered by the picker and the Workspace pane", () => {
     expect(holdsOfferedRepo("/ws/libs")).toBe(false);
   });
 
-  it("knows a repository whose workspace folder was opened through a link", async () => {
+  it.each(["", path.sep])("knows a repository opened through a link ending in %j", async (end) => {
     // Git names the repository by where it really is; VS Code names what goes by the link.
     const real = path.join(root, "real");
     const link = path.join(root, "link");
     fs.mkdirSync(real);
     fs.symlinkSync(real, link, "junction");
-    mocks.folders = [{ uri: { scheme: "file", fsPath: link } }];
+    mocks.folders = [{ uri: { scheme: "file", fsPath: link + end } }];
     mocks.findGitRepos.mockResolvedValue([normalizeRepoPath(path.join(real, "libs", "app"))]);
     await listRepos("git", 2);
 
@@ -151,6 +159,18 @@ describe("repositories offered by the picker and the Workspace pane", () => {
       expect(holdsOfferedRepo(folder), folder).toBe(false);
     }
     expect(holdsOfferedRepo(path.join(real, "libs"))).toBe(true);
+  });
+
+  it("keeps watching the latest list when a previous scan answers late", async () => {
+    const old = Promise.withResolvers<string[]>();
+    mocks.findGitRepos.mockReturnValueOnce(old.promise).mockResolvedValueOnce(["/ws/new"]);
+    const previous = listRepos("git", 2);
+    invalidateWorkspaceScan();
+    await listRepos("git", 2);
+    old.resolve(["/ws/old"]);
+    await previous;
+    expect(holdsOfferedRepo("/ws/new")).toBe(true);
+    expect(holdsOfferedRepo("/ws/old")).toBe(false);
   });
 
   it("searches again only inside the session repositories a change touches", async () => {

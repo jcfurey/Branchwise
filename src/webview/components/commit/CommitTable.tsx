@@ -2,12 +2,12 @@ import { useComputed, useSignal } from "@preact/signals";
 import { type ComponentProps, Fragment } from "preact";
 import { useCallback, useEffect, useMemo, useRef } from "preact/hooks";
 
-import type { AppliedCommits, ConflictForecastEntry, HistoryEntry } from "@/backend/types";
+import type { AppliedCommits, ConflictForecastEntry, GitRef, HistoryEntry } from "@/backend/types";
 import { columnMenu, COLUMNS_MENU } from "@/webview/components/commit/column-choice";
 import { CommitDetails } from "@/webview/components/commit/CommitDetails";
 import { CommitGraph } from "@/webview/components/commit/CommitGraph";
 import { CommitHoverCard } from "@/webview/components/commit/CommitHoverCard";
-import { CommitRow, type PushState } from "@/webview/components/commit/CommitRow";
+import { CommitRow, type PushState, type TableRows } from "@/webview/components/commit/CommitRow";
 import { DayPill } from "@/webview/components/commit/DayPill";
 import { OverviewStrip } from "@/webview/components/commit/OverviewStrip";
 import { useColumnFit } from "@/webview/components/commit/useColumnFit";
@@ -30,7 +30,7 @@ import { graphWidth, laneX } from "@/webview/graph/utils";
 import { openContextMenu, toggleCommitDetails } from "@/webview/lib/actions";
 import type { Membership } from "@/webview/lib/branch-preview";
 import { useCommitStatsLoader } from "@/webview/lib/commit-stats";
-import { conflictsByBranch } from "@/webview/lib/conflict-forecast";
+import { conflictForRef, conflictsByBranch } from "@/webview/lib/conflict-forecast";
 import { detailsPosition } from "@/webview/lib/details-pane";
 import { type CommitLookup, dragHandlers } from "@/webview/lib/drag-drop";
 import { useHoverCards } from "@/webview/lib/hover-card";
@@ -40,7 +40,7 @@ import {
   pendingReveal,
   revealDetails,
   selectCommitRows,
-  selectedCommits
+  selectedHashes
 } from "@/webview/lib/navigation";
 import { collectMarkers } from "@/webview/lib/overview-markers";
 import {
@@ -83,6 +83,9 @@ type CommitTableProps = {
 /** Stands for "no nearest branches", so rows are not told of a change each time. */
 const NO_NEAREST: ReadonlyMap<string, string> = new Map();
 
+/** Stands for the rows shown in full colour while the graph dims none, so it is never redrawn. */
+const NO_ROWS: ReadonlySet<number> = new Set();
+
 /** Whether a row with this relation to the previewed ref holds one of its commits. */
 const inPreview = (relation: BranchRelation | undefined) =>
   relation === "direct" || relation === "merged";
@@ -91,8 +94,20 @@ const inPreview = (relation: BranchRelation | undefined) =>
 const NARROWEST_GRAPH = 64;
 const WIDEST_GRAPH = 240;
 
-/** The custom property each cell's `<col>` takes its width from; the description has none. */
-const COLUMN_WIDTHS = ["--col-graph", undefined, "--col-date", "--col-author", "--col-commit"];
+/**
+ * `width`, up to the room `useColumnFit` leaves the graph once the other columns gave way. The
+ * graph has a scrollbar of its own for the lanes that are cut off.
+ */
+const withinGraphRoom = (width: string) => `min(${width}, var(--graph-room, 100vw))`;
+
+/** The width of each cell's `<col>`, from the custom properties; the description has none. */
+const COLUMN_WIDTHS = [
+  withinGraphRoom("var(--col-graph)"),
+  undefined,
+  "var(--col-date)",
+  "var(--col-author)",
+  "var(--col-commit)"
+];
 
 /** The width of the Changes column, in pixels: room for `+12345 −12345`. It cannot be resized. */
 const CHANGES_COLUMN = 104;
@@ -114,7 +129,7 @@ function indexRows(commits: Array<HistoryEntry>) {
 const REVEAL_SETTLE_MS = 5000;
 
 /** Lets go of the row the last Go to revealed, if it is still held. */
-let releaseHeld = () => {};
+let releaseHeld: (() => void) | undefined;
 
 /**
  * Keep the keyboard on the row Go to revealed while the workbench settles. Closing the picker and
@@ -127,7 +142,7 @@ function holdFocus(
   hash: string,
   containerRef: { readonly current: HTMLElement | null }
 ) {
-  releaseHeld();
+  releaseHeld?.();
   // The row itself, or the one drawn in its place if the table was redrawn meanwhile.
   const target = () =>
     first.isConnected
@@ -144,13 +159,17 @@ function holdFocus(
     }
   };
   // Blurred towards nothing: look again once the focus has landed.
+  let pending: ReturnType<typeof setTimeout> | undefined;
   const onFocusOut = (event: FocusEvent) => {
     if (event.relatedTarget === null) {
-      setTimeout(restore);
+      clearTimeout(pending);
+      pending = setTimeout(restore);
     }
   };
   const container = containerRef.current;
   const release = () => {
+    releaseHeld = undefined;
+    clearTimeout(pending);
     clearTimeout(timer);
     container?.removeEventListener("focusout", onFocusOut);
     window.removeEventListener("focus", restore);
@@ -178,7 +197,8 @@ function GraphWithMenu({ revealed, ...graph }: ComponentProps<typeof CommitGraph
   }).value;
   const menuRow = menuHash === null ? undefined : graph.commitRows.get(menuHash);
   const shown = useMemo(
-    () => (menuRow === undefined ? revealed : new Set(revealed).add(menuRow)),
+    () =>
+      menuRow === undefined || revealed === NO_ROWS ? revealed : new Set(revealed).add(menuRow),
     [revealed, menuRow]
   );
   return <CommitGraph {...graph} revealed={shown} />;
@@ -241,6 +261,9 @@ export function CommitTable({
     return status;
   }, [pushStatus]);
   const conflictsOf = useMemo(() => conflictsByBranch(conflicts), [conflicts]);
+  // The forecast arrives after the rows are drawn. Only rows that have a mark to show or
+  // remove need to render again, even when the answer is a fresh map.
+  const hasConflict = (ref: GitRef) => conflictForRef(ref, conflictsOf) !== undefined;
   const appliedOf = useMemo(
     () => new Map(applied?.map((commit) => [commit.hash, commit.equivalent])),
     [applied]
@@ -257,6 +280,8 @@ export function CommitTable({
     [commits, membership]
   );
   const relations = previewRelations ?? focusRelations;
+  // Without a focus or a preview every dot has its full colour already.
+  const dims = previewRelations !== null || focus !== null;
   const shownDimming = previewRelations === null ? dimming : "preview";
   const shownMergedBright = previewRelations === null && keepMergedBright;
   const { rowOf, byHash, messages, hashes } = useMemo(() => indexRows(commits), [commits]);
@@ -282,10 +307,13 @@ export function CommitTable({
   );
 
   const contentWidth = graphWidth(layout) + GRAPH_PADDING;
-  const resize = useColumnResize(Math.min(Math.max(contentWidth, NARROWEST_GRAPH), WIDEST_GRAPH));
-  const { containerRef, headRef, resizing } = resize;
+  const graphColumn = Math.min(Math.max(contentWidth, NARROWEST_GRAPH), WIDEST_GRAPH);
+  const { showChangesColumn, commitHoverCards } = getWebviewConfig();
+  const resize = useColumnResize(graphColumn);
+  const { containerRef, columnsRef, headRef, resizing } = resize;
+  // Fitted before the graph's viewport measures its column, which the fit may have narrowed.
+  useColumnFit(containerRef, headRef, columnsRef, graphColumn, showChangesColumn);
   const scroll = useGraphScroll(containerRef, headRef, contentWidth);
-  useColumnFit(containerRef, headRef);
   // Written by the table's handlers and read by the graph alone, so hovering redraws only dots.
   const hovered = useSignal<string | null>(null);
   // Read here, so that a new density or column choice redraws the open graph at once.
@@ -304,7 +332,6 @@ export function CommitTable({
   const focusedLoaded = focusedHash !== null && rowOf.has(focusedHash);
   const tabStop = focusedLoaded ? focusedHash : commits[0]?.hash;
 
-  const { showChangesColumn, commitHoverCards } = getWebviewConfig();
   const bodyRef = useRef<HTMLTableSectionElement>(null);
   useCommitStatsLoader(
     bodyRef,
@@ -317,8 +344,8 @@ export function CommitTable({
 
   // Dots that keep their full colour whatever the focus: the commits the user is on or chose.
   const revealed = new Set<number>();
-  const chosen = selectedCommits.value.map((commit) => commit.hash);
-  for (const hash of [head, focusedHash, expandedHash, ...chosen]) {
+  const selection = selectedHashes.value;
+  for (const hash of [head, focusedHash, expandedHash, ...selection]) {
     const row = hash === null ? undefined : rowOf.get(hash);
     if (row !== undefined) {
       revealed.add(row);
@@ -326,14 +353,13 @@ export function CommitTable({
   }
 
   const overview = getWebviewConfig().overviewMarkers;
-  const selection = selectedCommits.value;
   const markers = useMemo(
     () =>
       overview
         ? collectMarkers({
             commits,
             head,
-            selected: new Set(selection.map((commit) => commit.hash)),
+            selected: selection,
             details: expandedHash,
             unpushed: new Set(pushStatus?.unpushed)
           })
@@ -352,15 +378,15 @@ export function CommitTable({
   };
   const onRevealLane = useCallback((hash: string) => reveal.current(hash), []);
 
-  // One set of drag listeners for every row and label, reading the rows as they are now.
-  const rowsNow = useRef<CommitLookup | null>(null);
-  rowsNow.current = {
-    commit: (hash) => {
-      const index = rowOf.get(hash);
-      return index === undefined ? undefined : commits[index];
-    },
+  // The rows as they are now, for what the user does with one. Every row and the one set of drag
+  // listeners get the same object for the table's whole life.
+  const lookup: CommitLookup & TableRows = {
+    rows: commits,
+    commit: (hash) => byHash.get(hash),
     messages
   };
+  const rowsNow = useRef(lookup);
+  rowsNow.current = lookup;
   const drag = useMemo(() => dragHandlers(() => rowsNow.current), []);
 
   // A commit chosen in Go to, once its row is here: centred, focused and selected, and with its
@@ -390,10 +416,6 @@ export function CommitTable({
       holdFocus(row, commit.hash, containerRef);
     }
   }, [revealing, rowOf, commits, containerRef]);
-  const toggles = useMemo(
-    () => new Map(commits.map(({ hash }) => [hash, () => toggleCommitDetails(hash)])),
-    [commits]
-  );
 
   const l10n = window.l10n;
   const titles = [l10n.graph, l10n.description, l10n.date, l10n.author, l10n.commit];
@@ -406,6 +428,10 @@ export function CommitTable({
     />
   );
   const heading = "relative h-8 truncate border-b border-line px-3 text-left font-semibold";
+  // The message takes all the room it can get, so a table that sizes itself gives the graph no
+  // more than its heading needs, whatever its `<col>` says. A minimum on the heading it does heed.
+  const graphHeading =
+    columnWidths.value === null ? `min-width: ${withinGraphRoom(`${graphColumn}px`)};` : undefined;
   const last = shown.at(-1);
 
   /** What a heading holds besides its grips: its title, and the graph's and message's controls. */
@@ -458,7 +484,7 @@ export function CommitTable({
   return (
     <div
       ref={containerRef}
-      class="relative pr-[var(--overview-gutter,0px)]"
+      class="relative"
       style={{ "--row-height": `${height}px` }}
       data-branch-preview={preview?.name}
     >
@@ -476,8 +502,8 @@ export function CommitTable({
             relationForLine={relationForLine}
             keepMergedBright={shownMergedBright}
             dimming={shownDimming}
-            revealed={revealed}
-            hovered={hovered}
+            revealed={dims ? revealed : NO_ROWS}
+            hovered={dims ? hovered : null}
             commitRows={rowOf}
             rowHeight={height}
           />
@@ -499,11 +525,11 @@ export function CommitTable({
         onWheel={scroll.onWheel}
         {...drag}
       >
-        <colgroup>
+        <colgroup ref={columnsRef}>
           {shown.map((column) => {
             const width = COLUMN_WIDTHS[column];
             return (
-              <col key={column} style={width === undefined ? undefined : `width: var(${width})`} />
+              <col key={column} style={width === undefined ? undefined : `width: ${width};`} />
             );
           })}
           {showChangesColumn && <col style={{ width: `${CHANGES_COLUMN}px` }} />}
@@ -521,6 +547,7 @@ export function CommitTable({
                 <th
                   key={column}
                   class={column === 0 && scroll.overflow ? `${heading} pb-2` : heading}
+                  style={column === 0 ? graphHeading : undefined}
                 >
                   {before !== undefined && grip(before, "left")}
                   {headingContent(column)}
@@ -542,11 +569,10 @@ export function CommitTable({
             <Fragment key={commit.hash}>
               <CommitRow
                 commit={commit}
-                rows={commits}
+                table={rowsNow}
                 tabStop={commit.hash === tabStop}
                 isHead={commit.hash === head}
                 headBranch={headBranch}
-                messages={messages}
                 colour={branchColour(layout.vertices[index]?.colour ?? 0)}
                 relation={relations[index] ?? "normal"}
                 keepMergedBright={shownMergedBright}
@@ -559,11 +585,13 @@ export function CommitTable({
                 nearestBranch={nearest.get(commit.hash)}
                 nearestAbove={nearestAbove.has(commit.hash)}
                 push={pushOf.get(commit.hash)}
-                conflicts={conflictsOf}
+                conflicts={
+                  conflictsOf.size > 0 && commit.refs.some(hasConflict) ? conflictsOf : undefined
+                }
                 applied={appliedOf.get(commit.hash)}
                 expanded={index === expandedRow}
                 dayStart={days?.starts.has(index) ?? false}
-                onSelect={toggles.get(commit.hash)}
+                onSelect={toggleCommitDetails}
                 onRevealLane={onRevealLane}
                 showChanges={showChangesColumn}
                 hoverCards={commitHoverCards}

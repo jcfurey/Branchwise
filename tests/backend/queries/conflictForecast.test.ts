@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -114,6 +114,52 @@ it("leaves out HEAD's own branch, merged branches, and branches with unrelated h
   expect(await forecast()).toEqual([]);
 });
 
+it("names the folder when a merge conflicts without leaving a file in conflict", async () => {
+  const at = (name: string) => path.join(repo, name);
+  const lines = (name: string) =>
+    Array.from({ length: 30 }, (_, index) => `${name} ${index}\n`).join("");
+  mkdirSync(at("dir"));
+  commitFiles("four files", {
+    "dir/a": lines("a"),
+    "dir/b": lines("b"),
+    "dir/c": lines("c"),
+    "dir/d": lines("d")
+  });
+  git(["checkout", "-q", "-b", "topic"], repo);
+  commitFiles("a fifth", { "dir/e": "e\n" });
+  // Main moves half of the folder to each of two others, so nothing says where `dir/e` belongs.
+  git(["checkout", "-q", "main"], repo);
+  mkdirSync(at("x"));
+  mkdirSync(at("y"));
+  git(["mv", "dir/a", "dir/b", "x"], repo);
+  git(["mv", "dir/c", "dir/d", "y"], repo);
+  git(["commit", "-q", "-m", "split"], repo);
+
+  expect(await forecast()).toEqual([{ branch: "topic", files: ["dir"] }]);
+  // A real merge stops too, with no file for the user to resolve.
+  expect(() => git(["merge", "-q", "topic"], repo)).toThrow();
+  expect(gitOutput(["diff", "--name-only", "--diff-filter=U"], repo)).toBe("");
+});
+
+it("reads a repository whose path holds the character that separates paths", async () => {
+  git(["checkout", "-q", "-b", "clash"], repo);
+  commitFiles("clash", { f: "clash\n" });
+  git(["checkout", "-q", "main"], repo);
+  commitFiles("main", { f: "main\n" });
+  const plain = repo;
+  // Quotes are escaped where the path is quoted, but Windows allows none in a name.
+  const name = `Q1${path.delimiter}Q2${process.platform === "win32" ? "" : ' "é"'}`;
+  repo = path.join(plain, name);
+  mkdirSync(repo);
+  try {
+    renameSync(path.join(plain, ".git"), path.join(repo, ".git"));
+    git(["reset", "-q", "--hard"], repo);
+    expect(await forecast()).toEqual([{ branch: "clash", files: ["f"] }]);
+  } finally {
+    repo = plain;
+  }
+});
+
 it("reports nothing on a branch without commits, or while a merge is under way", async () => {
   git(["checkout", "-q", "-b", "clash"], repo);
   commitFiles("clash", { f: "clash\n" });
@@ -137,9 +183,10 @@ describe("a request cancelled part way", () => {
    */
   const freshModule = async () => {
     vi.resetModules();
-    const [{ loadConflictForecast }, { createGit: freshGit }] = await Promise.all([
+    const [{ loadConflictForecast }, { createGit: freshGit }, commands] = await Promise.all([
       import("@/backend/queries/conflictForecast"),
-      import("@/backend/gitClient")
+      import("@/backend/gitClient"),
+      import("@/backend/utils/runGit")
     ]);
     const cancelledAt = (trigger: string) => {
       const controller = new AbortController();
@@ -153,7 +200,22 @@ describe("a request cancelled part way", () => {
       }) as typeof client.raw;
       return client;
     };
-    return { loadConflictForecast, cancelledAt, plain: () => freshGit(repo, "git") };
+    /** A client that cancels its own request when its first merge starts, and what it runs. */
+    const cancelledAtMerge = () => {
+      const controller = new AbortController();
+      const run = commands.readGitCode;
+      const spy = vi.spyOn(commands, "readGitCode").mockImplementation((...args) => {
+        controller.abort();
+        return run(...args);
+      });
+      return { client: freshGit(repo, "git", controller.signal), spy };
+    };
+    return {
+      loadConflictForecast,
+      cancelledAt,
+      cancelledAtMerge,
+      plain: () => freshGit(repo, "git")
+    };
   };
 
   beforeEach(() => {
@@ -170,6 +232,23 @@ describe("a request cancelled part way", () => {
     const { loadConflictForecast, cancelledAt, plain } = await freshModule();
     await expect(loadConflictForecast(cancelledAt(trigger))).rejects.toThrow();
     expect(await loadConflictForecast(plain())).toMatchObject([{ branch: "clash", files: ["f"] }]);
+  });
+
+  it("starts no merge after the few already under way", async () => {
+    for (let index = 0; index < 8; index++) {
+      git(["checkout", "-q", "-b", `clash-${index}`, "main~1"], repo);
+      commitFiles(`clash ${index}`, { f: `clash ${index}\n` });
+    }
+    git(["checkout", "-q", "main"], repo);
+    const { loadConflictForecast, cancelledAtMerge, plain } = await freshModule();
+    const { client, spy } = cancelledAtMerge();
+    try {
+      await expect(loadConflictForecast(client)).rejects.toThrow();
+      expect(spy.mock.calls.length).toBeLessThanOrEqual(4);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await loadConflictForecast(plain())).toHaveLength(9);
   });
 });
 
@@ -241,6 +320,38 @@ describe("remote branches", () => {
     ]);
     // Nothing on disk or among the refs changed.
     expect([status(), refs()]).toEqual(before);
+  });
+
+  it("names the author of a commit made on GitHub, which GitHub commits itself", async () => {
+    const author = {
+      GIT_AUTHOR_NAME: "Bob",
+      GIT_AUTHOR_EMAIL: "bob@example.org",
+      GIT_AUTHOR_DATE: `@${now() - 9 * DAY} +0000`
+    };
+    const date = now() - 2 * DAY;
+    /** A commit by Bob on `branch` of the remote that someone or something else committed. */
+    const commitAs = (branch: string, name: string, email: string) => {
+      git(["checkout", "-q", "-B", branch, "origin/main"], peer);
+      writeFileSync(path.join(peer, "f"), `${branch}\n`);
+      const env = {
+        ...author,
+        GIT_COMMITTER_NAME: name,
+        GIT_COMMITTER_EMAIL: email,
+        GIT_COMMITTER_DATE: `@${date} +0000`
+      };
+      gitWith(peer, env, ["commit", "-q", "-a", "-m", branch]);
+      git(["push", "-q", "origin", `HEAD:refs/heads/${branch}`], peer);
+    };
+    commitAs("on-github", "GitHub", "noreply@github.com");
+    // Alice rebased Bob's commit, so the branch is hers.
+    commitAs("rebased", "Alice", "alice@example.org");
+    fetch();
+
+    const entries = await forecastDetails({ scope: "localAndRemote" });
+    expect(entries?.map((entry) => [entry.branch, entry.committer, entry.date])).toEqual([
+      ["origin/on-github", "Bob", date],
+      ["origin/rebased", "Alice", date]
+    ]);
   });
 
   it("leaves out the checked-out branch's upstream and <remote>/HEAD", async () => {

@@ -1,5 +1,6 @@
 import type { ConflictForecastEntry, GitRef, HistoryEntry } from "@/backend/types";
 import { UNCOMMITTED_CHANGES } from "@/webview/constants";
+import { conflictForRef } from "@/webview/lib/conflict-forecast";
 import { checkedOutName } from "@/webview/lib/repository-actions";
 import { getRelativeDate } from "@/webview/utils/date";
 
@@ -90,7 +91,8 @@ export function commitRowLabel({
   push,
   conflicts,
   applied = false,
-  nearest
+  nearest,
+  age = getRelativeDate(commit.date)
 }: {
   commit: HistoryEntry;
   message: string;
@@ -103,6 +105,8 @@ export function commitRowLabel({
   applied?: boolean;
   /** The nearest branch the row names after its message, if it names one. */
   nearest?: string | undefined;
+  /** How long ago the commit was made, when the caller has worked it out already. */
+  age?: string;
 }): string {
   if (commit.hash === UNCOMMITTED_CHANGES) {
     return message;
@@ -113,17 +117,11 @@ export function commitRowLabel({
   if (current > 0) {
     refs.unshift(...refs.splice(current, 1));
   }
-  const conflicting = refs.some((ref) => {
-    if (ref.type === "tag") {
-      return false;
-    }
-    const entry = conflicts?.get(ref.type === "remote" ? `remotes/${ref.name}` : ref.name);
-    return (entry?.files.length ?? 0) > 0;
-  });
+  const conflicting = refs.some((ref) => (conflictForRef(ref, conflicts)?.files.length ?? 0) > 0);
   return describeCommitRow({
     subject: message,
     author: commit.author,
-    age: getRelativeDate(commit.date),
+    age,
     parents: parentCount(commit.parentHashes),
     isHead,
     push,

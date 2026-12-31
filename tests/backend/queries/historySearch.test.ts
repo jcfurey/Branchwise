@@ -394,3 +394,164 @@ describe("a search of changes over many commits", () => {
     );
   });
 });
+
+/**
+ * Only read. After `init`, 600 commits, of which every second one changes a file: `old.txt` up to
+ * the 550th, which renames it to `new.txt`, and that name from then on. The rename is on the
+ * first page of the file's history, and most of its commits come after it.
+ */
+describe("the history of a file changed by many commits", () => {
+  const COUNT = 600;
+  const RENAMED = 550;
+  let repo = "";
+  let followed: string[] = [];
+
+  beforeAll(() => {
+    repo = makeRepo();
+    const data = (text: string) => `data ${Buffer.byteLength(text)}\n${text}`;
+    const parent = gitOutput(["rev-parse", "HEAD"], repo);
+    const body = Array.from({ length: 40 }, (_, line) => `line ${line}\n`).join("");
+    const stream = Array.from({ length: COUNT }, (_, index) => {
+      const number = index + 1;
+      const file = number % 2 === 1 ? "other" : number < RENAMED ? "old.txt" : "new.txt";
+      return [
+        "commit refs/heads/main",
+        `mark :${number}`,
+        `committer T <t@t.com> ${1_700_000_000 + number} +0000`,
+        data(`c${number}`),
+        index === 0 ? `from ${parent}` : `from :${index}`,
+        ...(number === RENAMED ? ["R old.txt new.txt"] : []),
+        `M 100644 inline ${file}`,
+        data(`${file === "other" ? "" : body}${number}\n`),
+        ""
+      ].join("\n");
+    }).join("\n");
+    execFileSync("git", ["fast-import", "--quiet", "--force"], {
+      cwd: repo,
+      input: stream + "\n"
+    });
+    git(["reset", "-q", "--hard"], repo);
+    followed = gitOutput(["log", "--follow", "--format=%s", "--", "new.txt"], repo).split("\n");
+  });
+
+  afterAll(() => {
+    fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  const pagesOf = (filter: Partial<HistoryFilter>) =>
+    Promise.all(
+      [0, 100, 200].map((offset) =>
+        loadHistory(createGit(repo, "git"), { ...ANY, path: "new.txt", ...filter }, offset)
+      )
+    );
+
+  it("goes on past a rename from page to page when it is followed", async () => {
+    const pages = await pagesOf({ follow: true });
+    expect(pages.map((page) => [page.entries.length, page.more])).toStrictEqual([
+      [100, true],
+      [100, true],
+      [100, false]
+    ]);
+    expect(pages.flatMap((page) => subjects(page))).toStrictEqual(followed);
+    expect(pages[2]!.entries.at(-1)).toMatchObject({ message: "c2", filePath: "old.txt" });
+  });
+
+  it("stops at the rename when it is not, whatever `log.follow` says", async () => {
+    const current = followed.slice(0, (COUNT - RENAMED) / 2 + 1);
+    expect(current.at(-1)).toBe(`c${RENAMED}`);
+    git(["config", "log.follow", "true"], repo);
+    try {
+      const pages = await pagesOf({});
+      expect(pages.map((page) => subjects(page))).toStrictEqual([current, [], []]);
+      expect(pages[0]!.more).toBe(false);
+      // Ticked, the setting changes nothing either.
+      expect((await pagesOf({ follow: true })).flatMap((page) => subjects(page))).toStrictEqual(
+        followed
+      );
+    } finally {
+      git(["config", "--unset", "log.follow"], repo);
+    }
+  });
+});
+
+it("finds the first commit whatever `log.showRoot` says", async () => {
+  const repo = makeRepo();
+  try {
+    git(["config", "log.showRoot", "false"], repo);
+    const client = createGit(repo, "git");
+    const found = await Promise.all(
+      [
+        { path: "f", follow: true },
+        { changes: "x" },
+        { changes: "x", regex: true },
+        { path: "f" }
+      ].map(async (filter) => subjects(await loadHistory(client, { ...ANY, ...filter }, 0)))
+    );
+    expect(found).toStrictEqual([["init"], ["init"], ["init"], ["init"]]);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+/**
+ * Only read. `init` adds `f`; `left` changes `dir/a` and `right` `dir/b`, each on a branch of its
+ * own, and `merge` joins the two. Every one is tagged with its name, and so is `empty`, which
+ * changes nothing.
+ */
+describe("a search for named commits that changed a path", () => {
+  let repo = "";
+
+  beforeAll(() => {
+    repo = makeRepo();
+    git(["tag", "t/init"], repo);
+    for (const [name, file] of [
+      ["left", "a"],
+      ["right", "b"]
+    ] as const) {
+      git(["checkout", "-q", "-b", name, "t/init"], repo);
+      fs.mkdirSync(path.join(repo, "dir"), { recursive: true });
+      fs.writeFileSync(path.join(repo, "dir", file), name);
+      git(["add", "dir"], repo);
+      git(["commit", "-q", "-m", name], repo);
+      git(["tag", `t/${name}`], repo);
+    }
+    git(["merge", "-q", "--no-ff", "-m", "merge", "left"], repo);
+    git(["tag", "t/merge"], repo);
+    git(["commit", "-q", "--allow-empty", "-m", "empty"], repo);
+    git(["tag", "t/empty"], repo);
+  });
+
+  afterAll(() => {
+    fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  it.each([
+    ["f", ["init"]],
+    ["dir/a", ["left"]],
+    // The merge took each file from one parent, but the folder as it is there from neither.
+    ["dir", ["left", "merge", "right"]],
+    ["nowhere", []]
+  ])("finds those that Git's history of %s has", async (file, expected) => {
+    const client = createGit(repo, "git");
+    const page = await loadHistory(client, { ...ANY, tag: "t/", path: file }, 0);
+    expect(subjects(page).toSorted()).toStrictEqual(expected);
+    expect(
+      gitOutput(["log", "--no-follow", "--format=%s", "--", file], repo)
+        .split("\n")
+        .filter(Boolean)
+        .toSorted()
+    ).toStrictEqual(expected);
+  });
+
+  it("finds them by their IDs in the same way", async () => {
+    const client = createGit(repo, "git");
+    const named = async (tag: string, file: string) => {
+      const text = gitOutput(["rev-parse", tag], repo);
+      return subjects(await loadHistory(client, { ...ANY, text, path: file }, 0));
+    };
+    expect(await named("t/merge", "dir")).toStrictEqual(["merge"]);
+    expect(await named("t/merge", "dir/a")).toStrictEqual([]);
+    expect(await named("t/empty", "dir")).toStrictEqual([]);
+    expect(await named("t/init", "f")).toStrictEqual(["init"]);
+  });
+});

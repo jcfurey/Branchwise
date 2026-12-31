@@ -77,7 +77,7 @@ function signatureFormat(header: string): SignatureFormat | null {
  * type and its size in bytes, and is followed by a newline. A name Git cannot find gets a line
  * of its own, `<name> missing`, and no object.
  */
-function parseBatch(output: Buffer) {
+export function parseBatch(output: Buffer) {
   const objects = new Map<string, { type: string; content: Buffer }>();
   let at = 0;
   while (at < output.length) {
@@ -102,24 +102,35 @@ async function folderOf(git: SimpleGit) {
   return gitFolderOf(git) ?? (await readDirectory(git));
 }
 
-async function readCommits(git: SimpleGit, folder: string, hashes: string[]) {
+async function readCommits(
+  git: SimpleGit,
+  folder: string,
+  hashes: string[],
+  options: string[] = []
+) {
   const input = hashes.join("\n") + "\n";
   return parseBatch(
-    await readBytesWithInput(git, ["cat-file", "--batch", "--buffer"], input, folder)
+    await readBytesWithInput(git, [...options, "cat-file", "--batch", "--buffer"], input, folder)
   );
 }
 
 /**
  * Which of `hashes` carry a signature. This only reads the commit objects, in one Git process
  * for the whole page, and starts no signing program, so the graph can afford it on every load;
- * whether a signature is valid is left to `verifySignature`.
+ * whether a signature is valid is left to `verifySignature`. `options` go before the command,
+ * such as `--no-replace-objects`.
  */
-export async function signedCommits(git: SimpleGit, hashes: string[]): Promise<Set<string>> {
+export async function signedCommits(
+  git: SimpleGit,
+  hashes: string[],
+  options: string[] = []
+): Promise<Set<string>> {
   const signed = new Set<string>();
   if (hashes.length === 0) {
     return signed;
   }
-  for (const [id, { type, content }] of await readCommits(git, await folderOf(git), hashes)) {
+  const objects = await readCommits(git, await folderOf(git), hashes, options);
+  for (const [id, { type, content }] of objects) {
     if (type === "commit" && signatureFormat(commitHeader(content)) !== null) {
       signed.add(id);
     }
@@ -205,6 +216,36 @@ const UNSIGNED: SignatureCheck = {
 };
 
 /**
+ * What Git makes of the signature of `hash`, for `judge`, or `null` when that took longer than
+ * `timeout`. Git 2.39 stops with an error of its own when it is asked how far it trusts a
+ * signature it got no verdict on, as when the signing program is missing or no file names the
+ * allowed signers. Newer versions print `undefined` there, and this one is asked again without.
+ */
+async function askForVerdict(git: SimpleGit, hash: string, folder: string, timeout: number) {
+  const ask = (trust: string) =>
+    readGitWithTimeout(
+      git,
+      [
+        "log",
+        "-1",
+        "--no-walk",
+        `--format=%G?%x00%GS%x00%GK%x00%GF%x00${trust}`,
+        "--end-of-options",
+        hash,
+        "--"
+      ],
+      folder,
+      timeout
+    );
+  return ask("%GT").catch((error: unknown) => {
+    if (String(error).includes("invalid trust level")) {
+      return ask("undefined");
+    }
+    throw error;
+  });
+}
+
+/**
  * Check the signature of the commit `revision` names, with the program and keys the user's Git
  * configuration chooses. An unsigned commit starts no program. A check that has not finished
  * after `timeout` milliseconds is stopped and reported as unchecked; nothing on disk changes.
@@ -234,20 +275,7 @@ export async function verifySignature(
   if (format === null) {
     check = UNSIGNED;
   } else {
-    const output = await readGitWithTimeout(
-      git,
-      [
-        "log",
-        "-1",
-        "--no-walk",
-        "--format=%G?%x00%GS%x00%GK%x00%GF%x00%GT",
-        "--end-of-options",
-        hash,
-        "--"
-      ],
-      folder,
-      timeout
-    );
+    const output = await askForVerdict(git, hash, folder, timeout);
     check =
       output === null
         ? { ...UNSIGNED, format, state: "unchecked", reason: "timeout" }

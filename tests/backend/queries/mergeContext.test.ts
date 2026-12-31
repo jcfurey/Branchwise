@@ -6,8 +6,10 @@ import { pathToFileURL } from "node:url";
 import { it, expect, vi } from "vitest";
 
 import { createGit } from "@/backend/gitClient";
+import { loadAppliedCommits } from "@/backend/queries/appliedCommits";
 import { loadCommitStats } from "@/backend/queries/commitStats";
 import { loadConflictForecast } from "@/backend/queries/conflictForecast";
+import { loadReplayForecast } from "@/backend/queries/replayForecast";
 import * as commands from "@/backend/utils/runGit";
 
 import { git, gitOutput, freshRepo } from "@tests/backend/helpers";
@@ -36,6 +38,39 @@ it("tries a shared tip just once and reuses the result while merge inputs are un
   } finally {
     merges.mockRestore();
     paths.mockRestore();
+  }
+});
+
+it("remembers a forecast across a change to hundreds of folders, until their attributes change", async () => {
+  const folder = repository();
+  const FOLDERS = 300;
+  for (const name of ["one", "two"]) {
+    git(["checkout", "-qb", name, "main"], folder);
+    writeFileSync(path.join(folder, "f"), name);
+    git(["commit", "-qam", name], folder);
+  }
+  git(["checkout", "-q", "main"], folder);
+  writeFileSync(path.join(folder, "f"), "ours");
+  for (let index = 0; index < FOLDERS; index++) {
+    mkdirSync(path.join(folder, `d${index}`));
+    writeFileSync(path.join(folder, `d${index}`, "f"), `${index}\n`);
+  }
+  git(["add", "-A"], folder);
+  git(["commit", "-qm", "wide change"], folder);
+  const client = createGit(folder, "git");
+  const spy = vi.spyOn(commands, "readGitCode");
+  const merges = () => spy.mock.calls.filter(([, args]) => args[0] === "merge-tree").length;
+  try {
+    const first = await loadConflictForecast(client);
+    expect(first).toHaveLength(2);
+    expect(merges()).toBe(2);
+    expect(await loadConflictForecast(client)).toEqual(first);
+    expect(merges()).toBe(2);
+    writeFileSync(path.join(folder, `d${FOLDERS - 1}`, ".gitattributes"), "f merge=union\n");
+    expect(await loadConflictForecast(client)).toEqual(first);
+    expect(merges()).toBe(4);
+  } finally {
+    spy.mockRestore();
   }
 });
 
@@ -77,6 +112,69 @@ it("updates both the conflict forecast and counts when a fetch reveals parents",
     );
     expect(merge.status).toBe(1);
     expect(merge.stdout.split("\n")).toContain("f");
+  } finally {
+    rmSync(shallow, { recursive: true, force: true });
+  }
+});
+
+it("updates applied commits and replay forecasts when a fetch reveals older commits", async () => {
+  const parent = repository();
+  const shallow = parent + "-shallow";
+  const commit = (file: string, message: string) => {
+    writeFileSync(path.join(parent, file), `${message}\n`);
+    git(["add", "-A"], parent);
+    git(["commit", "-qm", message], parent);
+  };
+  git(["checkout", "-qb", "topic"], parent);
+  commit("t", "picked later");
+  const original = gitOutput(["rev-parse", "HEAD"], parent);
+  git(["checkout", "-q", "main"], parent);
+  commit("n", "main moves");
+  git(["branch", "early"], parent);
+  git(["cherry-pick", "topic"], parent);
+  const copy = gitOutput(["rev-parse", "HEAD"], parent);
+  commit("n", "older than the clone's history");
+  commit("p", "oldest in the clone");
+  commit("q", "newest");
+  git(
+    ["clone", "--quiet", "--depth=2", "--no-single-branch", pathToFileURL(parent).href, shallow],
+    parent
+  );
+  try {
+    const gitClient = createGit(shallow, "git");
+    const applied = async () =>
+      (await loadAppliedCommits(gitClient, "remotes/origin/topic")).applied;
+    const rebase = () =>
+      loadReplayForecast(gitClient, {
+        kind: "replayForecast",
+        mode: "rebase",
+        onto: "origin/topic"
+      });
+    const boundary = gitOutput(["rev-parse", "HEAD~1"], shallow);
+    const pick = () =>
+      loadReplayForecast(gitClient, {
+        kind: "replayForecast",
+        mode: "pick",
+        onto: "origin/early",
+        commits: [boundary]
+      });
+    const unsupported = { stop: null, replayed: 0, skipped: "unsupported" };
+    const supported = (await rebase()).skipped === undefined;
+    expect(await applied()).toEqual([]);
+    // The oldest commit there has no parent in the clone, so it seems to add every file it holds.
+    expect(await pick()).toEqual(
+      supported
+        ? { stop: { hash: boundary, subject: "oldest in the clone", files: ["n"] }, replayed: 0 }
+        : unsupported
+    );
+
+    git(["fetch", "--quiet", "--unshallow"], shallow);
+    expect(await applied()).toEqual([
+      { hash: original, equivalent: { hash: copy, subject: "picked later" } }
+    ]);
+    expect(await pick()).toEqual(supported ? { stop: null, replayed: 1 } : unsupported);
+    // Main's own four commits, without its copy of the topic's.
+    expect(await rebase()).toEqual(supported ? { stop: null, replayed: 4 } : unsupported);
   } finally {
     rmSync(shallow, { recursive: true, force: true });
   }

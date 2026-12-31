@@ -72,6 +72,11 @@ export type SafetyRecord = {
   state: "pending" | "unfinished" | "done" | "undone";
   /** The operation a pending record waits for. */
   operation: OperationKind | null;
+  /**
+   * The commit that operation began at, when the action left it stopped. Absent in older
+   * journals, where the operation counts as begun at the checked-out branch's old tip.
+   */
+  start?: string | null;
 };
 
 /** A commit that only a Safety Net backup still reaches. */

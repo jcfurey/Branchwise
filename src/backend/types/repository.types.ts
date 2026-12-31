@@ -1,7 +1,13 @@
 export type RemoteDetails = {
   name: string;
+  /** The addresses as the configuration has them, which is what editing a remote writes back. */
   fetchUrls: string[];
   pushUrls: string[];
+  /**
+   * The address Git makes of the first fetch address through `url.<base>.insteadOf`, such as
+   * `git@github.com:owner/repo` for `gh:owner/repo`. Left out when Git takes it as it is.
+   */
+  resolvedUrl?: string;
   /**
    * The remote's default branch, as `refs/remotes/<name>/HEAD` names it, such as `main`. Left
    * out when that ref is missing, as it is until a clone or `git remote set-head` records it.
@@ -44,8 +50,10 @@ export type WorktreeChange = {
 export type ConflictForecastScope = "local" | "localAndRemote" | "off";
 /**
  * A branch that would not merge cleanly into HEAD. `branch` is a local branch's name, or a
- * remote-tracking branch's as `<remote>/<branch>` when `remote` is set. `committer` and `date`
- * (seconds since 1970) belong to its last commit, so the page can say whose work it is.
+ * remote-tracking branch's as `<remote>/<branch>` when `remote` is set. `files` are the conflicted
+ * files, or the folder where Git names only that. `committer` and `date` (seconds since 1970)
+ * belong to its last commit, so the page can say whose work it is; for a commit made on
+ * github.com, where the committer is always GitHub, `committer` is its author.
  */
 export type ConflictForecastEntry = {
   branch: string;
@@ -100,8 +108,12 @@ export type EditPlan = {
 export type AmendPlan = EditPlan & { staged: StagedPlan };
 /** What replaying commits would do, worked out without touching the work tree, index or refs. */
 export type ReplayForecast = {
-  /** The first commit that would stop with conflicts, and its conflicted files. */
-  stop: { hash: string; subject: string; files: string[] } | null;
+  /**
+   * The first commit that would stop with conflicts, and its conflicted files, or the folder
+   * where Git names only that. With `empty`, the first that would stop because nothing is left of
+   * its change.
+   */
+  stop: { hash: string; subject: string; files: string[]; empty?: true } | null;
   /** How many commits would apply cleanly: all of them, or those before the stop. */
   replayed: number;
   /** Why nothing was tried: too many commits, or a Git older than 2.40. */
@@ -119,6 +131,8 @@ export type ReplayForecastQuery =
       onto: string;
       commits: string[];
       mainline?: number;
+      /** Those of `commits` that fold into the one before them, where Git accepts an empty one. */
+      folded?: string[];
     };
 /** One hunk of the staged changes: where its lines are in HEAD's version and in the staged one. */
 export type AbsorbHunk = {
@@ -197,8 +211,6 @@ export type SplitAssignment = Array<number | number[]>;
 export type TreeEntry = {
   path: string;
   kind: "file" | "executable" | "symlink" | "submodule";
-  /** The blob's size in bytes, or null for a submodule. */
-  size: number | null;
   /** The commit a submodule records. Only submodules carry it. */
   commit?: string;
 };

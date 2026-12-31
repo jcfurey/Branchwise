@@ -1,3 +1,6 @@
+import { computed } from "@preact/signals";
+import { useMemo } from "preact/hooks";
+
 import type { CommitStats } from "@/backend/types";
 import { UNCOMMITTED_CHANGES } from "@/webview/constants";
 import { commitStatsOf } from "@/webview/lib/commit-stats";
@@ -16,10 +19,19 @@ export function ChangeCounts({ stats }: { stats: CommitStats }) {
 
 /**
  * A row's cell of the Changes column. It stays empty until the counts are read, and for the
- * uncommitted changes; its tooltip names the files as well as the lines.
+ * uncommitted changes; its tooltip names the files as well as the lines. Every answer reaches the
+ * cell of every row, so the counts are looked up in a `computed`, which draws the cell again only
+ * when its own have changed.
  */
 export function ChangesCell({ hash, class: className }: { hash: string; class: string }) {
-  const stats = hash === UNCOMMITTED_CHANGES ? undefined : commitStatsOf(selectedRepo.value, hash);
+  const counts = useMemo(
+    () =>
+      computed(() =>
+        hash === UNCOMMITTED_CHANGES ? undefined : commitStatsOf(selectedRepo.value, hash)
+      ),
+    [hash]
+  );
+  const stats = counts.value;
   return (
     <td
       class={className}

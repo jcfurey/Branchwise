@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { runRepositoryAction } from "@/backend/actions/repository";
 import { createGit } from "@/backend/gitClient";
-import { loadWorktrees, repositoryQuery } from "@/backend/queries/repository";
+import { loadRepositoryState, loadWorktrees, repositoryQuery } from "@/backend/queries/repository";
 import { loadWorktreeChanges } from "@/backend/queries/worktrees";
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
 
@@ -200,5 +200,59 @@ describe("worktree folder actions", () => {
     await expect(runRepositoryAction(client, { kind: "openWorktree", path: gone })).rejects.toThrow(
       /no longer available/
     );
+  });
+});
+
+describe("a repository whose Git directory lies elsewhere", () => {
+  /** A superproject's checked-out submodule `mod`, on `main`. */
+  function submodule() {
+    const parent = box.repo();
+    git(["-c", "protocol.file.allow=always", "submodule", "add", "-q", box.repo(), "mod"], parent);
+    return path.join(parent, "mod");
+  }
+  const paths = async (folder: string) =>
+    (await loadWorktrees(createGit(folder, "git"))).map((worktree) => worktree.path);
+
+  it.each(["a branch", "a detached HEAD"])(
+    "names a submodule on %s by its folder and finds no other worktree",
+    async (head) => {
+      const shown = submodule();
+      if (head === "a detached HEAD") {
+        git(["checkout", "-q", "--detach"], shown);
+      }
+      expect(await paths(shown)).toEqual([key(shown)]);
+      expect(await changes(shown)).toEqual([]);
+      const { worktrees } = await loadRepositoryState(createGit(shown, "git"));
+      expect(worktrees).toMatchObject([
+        { path: key(shown), branch: head === "a branch" ? "main" : "" }
+      ]);
+    }
+  );
+
+  it("names the submodule by its folder from a linked worktree of it, and the other way round", async () => {
+    const main = submodule();
+    const linked = addWorktree(main, "linked", "-b", "linked");
+    fs.writeFileSync(path.join(main, "f"), "edited");
+    expect(await paths(linked)).toEqual([key(main), key(linked)]);
+    expect(await changes(linked)).toEqual([{ path: key(main), state: "dirty" }]);
+    expect(await changes(main)).toEqual([{ path: key(linked), state: "clean" }]);
+    // With settings of its own for each worktree, Git keeps the submodule's folder in one more file.
+    git(["config", "extensions.worktreeConfig", "true"], main);
+    const directory = gitOutput(["rev-parse", "--absolute-git-dir"], main);
+    git(["config", "--file", path.join(directory, "config"), "--unset", "core.worktree"], main);
+    git(["config", "--file", path.join(directory, "config.worktree"), "core.worktree", main], main);
+    expect(await paths(linked)).toEqual([key(main), key(linked)]);
+  });
+
+  it("names a clone with a separate Git directory by its folder where that can be known", async () => {
+    const source = box.repo();
+    const folder = box.folder("separate");
+    const clone = path.join(folder, "work");
+    const directory = path.join(folder, "store.git");
+    git(["clone", "-q", `--separate-git-dir=${directory}`, source, clone], folder);
+    const linked = addWorktree(clone, "linked", "-b", "linked");
+    expect(await paths(clone)).toEqual([key(clone), key(linked)]);
+    // Nothing in the Git directory says where the clone is, so Git's own answer stays.
+    expect(await paths(linked)).toEqual([key(directory), key(linked)]);
   });
 });

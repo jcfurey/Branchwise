@@ -6,12 +6,15 @@ import { useEffect } from "preact/hooks";
 import { App } from "./App";
 import { Button } from "./components/ui/Button";
 import { selectRepo } from "./lib/actions";
+import { startClock } from "./lib/clock";
 import { initDispatcher } from "./lib/dispatcher";
 import { loadRepoList, repoListError } from "./lib/load-repos";
+import { savedRepo } from "./lib/navigation";
 import { rpcClient } from "./lib/rpc/rpc-client";
 import { shellText } from "./lib/shell-text";
 import { initializeStores, selectedRepo } from "./lib/stores";
 import { repoListStore } from "./lib/stores/repo-list.store";
+import { ensureStylesheet } from "./lib/stylesheet";
 import { vscode } from "./lib/vscode";
 import { initializeWebviewConfig } from "./lib/webview-config";
 import { LoadingPage } from "./pages/LoadingPage";
@@ -29,7 +32,10 @@ function messageOf(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Keep a repository of the list selected, or none once the list is empty. */
+/**
+ * Keep a repository of the list selected, or none once the list is empty. A page that VS Code
+ * loads again, as when its tab moves to another window, goes back to the one it showed.
+ */
 function followRepoList(repos: ReturnType<typeof repoListStore.get>) {
   if (repos === undefined) {
     return;
@@ -38,7 +44,8 @@ function followRepoList(repos: ReturnType<typeof repoListStore.get>) {
   if (first === undefined) {
     selectedRepo.value = undefined;
   } else if (!repos.some((repo) => repo.path === selectedRepo.peek())) {
-    selectRepo(first.path);
+    const last = repos.find((repo) => repo.path === savedRepo());
+    selectRepo((last ?? first).path);
   }
 }
 
@@ -70,10 +77,15 @@ function Page() {
 
 async function start(root: HTMLElement) {
   try {
-    const { l10n, config } = await rpcClient.request("webview.initialize", null);
+    // The page measures its own layout, so it waits for its styles.
+    const [{ l10n, config }] = await Promise.all([
+      rpcClient.request("webview.initialize", null),
+      ensureStylesheet()
+    ]);
     window.l10n = l10n;
     initializeWebviewConfig(config);
     initializeStores(config.initialLoadCommits);
+    startClock();
     render(<Page />, root);
     await loadRepoList();
     // The extension holds back a pending repository or pane until the page says it listens.

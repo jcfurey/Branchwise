@@ -32,6 +32,9 @@ function showArgs(commitHash: string, dateType: DateType) {
   return [
     "show",
     "--quiet",
+    // `show` compares the commit's files even when told not to print the changes, and looking for
+    // renames among many of them takes as long as the listing below.
+    "--no-renames",
     // Names and message in UTF-8, whatever `i18n.logOutputEncoding` says.
     "--encoding=UTF-8",
     `--format=%H%x00%P%x00%an%x00%ae%x00${date}%x00%cn%x00%B`,
@@ -45,12 +48,15 @@ function showArgs(commitHash: string, dateType: DateType) {
 /**
  * The commit's changes against its first parent only, so a merge lists what it brought into its
  * branch, and nothing when that is nothing. A commit without parents is compared with the empty
- * tree. Plumbing ignores `diff.renames`, so renames are found here and copies never are.
+ * tree. Plumbing ignores `diff.renames`, so renames are found here and copies never are. One
+ * process prints both listings, so it looks for renames once, and in a partial clone it fetches
+ * the files it needs for that once.
  */
-function diffTreeArgs(format: "--name-status" | "--numstat", hash: string, firstParent?: string) {
+function diffTreeArgs(hash: string, firstParent?: string) {
   return [
     "diff-tree",
-    format,
+    "--raw",
+    "--numstat",
     "-z",
     "-r",
     "--no-commit-id",
@@ -108,21 +114,11 @@ function parseHeader(output: string): Omit<GitCommitDetails, "fileChanges"> {
   };
 }
 
-/** The fields of `-z` output, each of which Git ends with a NUL. */
-function nulFields(output: string) {
-  const fields = output.split("\0");
-  if (fields.pop() !== "") {
-    throw new Error("Unterminated diff-tree output");
-  }
-  return fields;
-}
-
 /**
- * Line counts by the path each entry has after the commit. Only names whose invalid UTF-8
- * decodes alike can share a path, and those then share the last entry's counts.
+ * The line counts in `--numstat` records, by the path each entry has after the commit. Only names
+ * whose invalid UTF-8 decodes alike can share a path, and those then share the last entry's counts.
  */
-function parseNumstat(output: string) {
-  const fields = nulFields(output);
+function parseNumstat(fields: string[]) {
   const counts = new Map<string, LineCounts>();
   for (let index = 0; index < fields.length;) {
     const match = /^(\d+|-)\t(\d+|-)\t(.*)$/s.exec(fields[index++]!);
@@ -145,25 +141,34 @@ function parseNumstat(output: string) {
   return counts;
 }
 
-/** The entries of `--name-status`, each with the line counts `--numstat` gives for its path. */
-function parseFileChanges(output: string, counts: Map<string, LineCounts>) {
-  const fields = nulFields(output);
-  const changes: GitFileChange[] = [];
-  for (let index = 0; index < fields.length;) {
-    // A rename carries its similarity, as in `R064`, and names the source and the destination.
-    const type = CHANGE_TYPES.get(/^([AMDRT])\d*$/.exec(fields[index++]!)?.[1] ?? "");
+/**
+ * The entries of `--raw --numstat -z`: first a raw record for every entry, whose first field
+ * starts with a colon, then the line counts, which are matched to the entries by path.
+ */
+function parseFileChanges(output: string): GitFileChange[] {
+  const fields = output.split("\0");
+  // Git ends every field with a NUL.
+  if (fields.pop() !== "") {
+    throw new Error("Unterminated diff-tree output");
+  }
+  const changes: Omit<GitFileChange, keyof LineCounts>[] = [];
+  let index = 0;
+  while (fields[index]?.startsWith(":")) {
+    // The status comes last, after the modes and the objects. A rename carries its similarity,
+    // as in `R064`, and names the source and the destination.
+    const type = CHANGE_TYPES.get(/ ([AMDRT])\d*$/.exec(fields[index++]!)?.[1] ?? "");
     const oldFilePath = fields[index++];
     const newFilePath = type === "R" ? fields[index++] : oldFilePath;
     if (type === undefined || oldFilePath === undefined || newFilePath === undefined) {
       throw new Error("Unexpected diff-tree status");
     }
-    const { additions, deletions } = counts.get(newFilePath) ?? {
-      additions: null,
-      deletions: null
-    };
-    changes.push({ oldFilePath, newFilePath, type, additions, deletions });
+    changes.push({ oldFilePath, newFilePath, type });
   }
-  return changes;
+  const counts = parseNumstat(fields.slice(index));
+  return changes.map(({ oldFilePath, newFilePath, type }) => {
+    const { additions = null, deletions = null } = counts.get(newFilePath) ?? {};
+    return { oldFilePath, newFilePath, type, additions, deletions };
+  });
 }
 
 export async function commitDetails(
@@ -175,13 +180,10 @@ export async function commitDetails(
       return { commitDetails: null };
     }
     const header = parseHeader(await git.raw(showArgs(input.commitHash, input.dateType)));
-    // The diff needs the first parent from the header. Both listings describe that one diff, so
-    // they run side by side.
-    const [nameStatus, numstat] = await Promise.all([
-      git.raw(diffTreeArgs("--name-status", header.hash, header.parents[0])),
-      git.raw(diffTreeArgs("--numstat", header.hash, header.parents[0]))
-    ]);
-    const fileChanges = parseFileChanges(nameStatus, parseNumstat(numstat));
+    // The diff needs the first parent from the header.
+    const fileChanges = parseFileChanges(
+      await git.raw(diffTreeArgs(header.hash, header.parents[0]))
+    );
     return { commitDetails: { ...header, fileChanges } };
   } catch {
     // Git failed, the request was cancelled, or the revision does not name one commit.

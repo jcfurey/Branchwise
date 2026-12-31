@@ -22,7 +22,8 @@ type Search = { gitPath: string; known: string[]; nestedDepth: number };
  * stops there. Otherwise its subdirectories are searched in listing order, following symlinks and
  * skipping `.git`. Directories at or inside a known repository are skipped without running Git,
  * and results equal to a known repository are dropped. Each path is listed once, where it is
- * first found. Git and file-system failures only mean fewer results.
+ * first found. Git and file-system failures only mean fewer results. Below a folder outside every
+ * work tree, Git is only asked about symlinks and folders that `mayBeGitRepository`.
  *
  * With `nestedDepth` above 0, each work tree found is also searched `nestedDepth` levels down for
  * standalone repositories cloned inside it, which are listed after it with their own submodules
@@ -43,12 +44,24 @@ export async function searchDirectoryForRepos(
   return [...new Set(found)];
 }
 
-async function searchFrom(directory: string, depth: number, search: Search): Promise<string[]> {
+/**
+ * `belowOutside` says that `directory` is a folder of its own, not a symlink, whose parent is
+ * outside every work tree. It is then in one only if it holds a repository itself.
+ */
+async function searchFrom(
+  directory: string,
+  depth: number,
+  search: Search,
+  belowOutside = false
+): Promise<string[]> {
   const folder = normalizeRepoPath(directory);
   if (search.known.some((repo) => isRepoWithinPath(folder, repo))) {
     return [];
   }
-  const root = await workTreeRoot(folder, search.gitPath);
+  const root =
+    belowOutside && !(await mayBeGitRepository(folder))
+      ? null
+      : await workTreeRoot(folder, search.gitPath);
   if (root !== null) {
     return workTree(normalizeRepoPath(root), search);
   }
@@ -56,10 +69,26 @@ async function searchFrom(directory: string, depth: number, search: Search): Pro
     return [];
   }
   const children = await subfolders(folder);
-  const results = await evalPromises(children, SIBLINGS_IN_FLIGHT, (child) =>
-    searchFrom(child, depth - 1, search)
+  const results = await evalPromises(children, SIBLINGS_IN_FLIGHT, ({ location, link }) =>
+    searchFrom(location, depth - 1, search, !link)
   );
   return results.flat();
+}
+
+/**
+ * Whether `folder` has what Git looks for: the `.git` of a work tree, or the `HEAD` of a Git
+ * directory, which can name a work tree elsewhere.
+ */
+async function mayBeGitRepository(folder: string): Promise<boolean> {
+  const found = await Promise.all(
+    [".git", "HEAD"].map((name) =>
+      lstat(`${folder}/${name}`).then(
+        () => true,
+        () => false
+      )
+    )
+  );
+  return found.includes(true);
 }
 
 /** The work tree `top`, its submodules and the repositories nested in it, except known ones. */
@@ -113,8 +142,11 @@ async function isOwnWorkTree(folder: string, gitPath: string): Promise<boolean> 
   return root !== null && normalizeRepoPath(root) === normalizeRepoPath(folder);
 }
 
-/** The directories inside `folder` in listing order, symlinks resolved, or none if unreadable. */
-async function subfolders(folder: string): Promise<string[]> {
+/**
+ * The directories inside `folder` in listing order, and whether each is a symlink to one, or none
+ * if it is unreadable.
+ */
+async function subfolders(folder: string): Promise<{ location: string; link: boolean }[]> {
   let entries: Dirent[];
   try {
     entries = await readdir(folder, { withFileTypes: true });
@@ -125,7 +157,9 @@ async function subfolders(folder: string): Promise<string[]> {
   const isFolder = await Promise.all(
     candidates.map((entry) => leadsToFolder(entry, `${folder}/${entry.name}`))
   );
-  return candidates.filter((_, index) => isFolder[index]).map((entry) => `${folder}/${entry.name}`);
+  return candidates
+    .filter((_, index) => isFolder[index])
+    .map((entry) => ({ location: `${folder}/${entry.name}`, link: !entry.isDirectory() }));
 }
 
 async function leadsToFolder(entry: Dirent, location: string): Promise<boolean> {

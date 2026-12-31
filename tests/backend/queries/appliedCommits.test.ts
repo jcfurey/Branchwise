@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createGit } from "@/backend/gitClient";
 import { APPLIED_COMMITS_LIMIT } from "@/backend/queries/appliedCommits";
 import { repositoryQuery } from "@/backend/queries/repository";
+import * as commands from "@/backend/utils/runGit";
 
 import { freshRepo, git, gitOutput } from "@tests/backend/helpers";
 
@@ -46,6 +47,13 @@ const equivalent = async (hash: string) => {
   });
   return result.kind === "equivalentCommit" ? result : null;
 };
+
+/** Commit the submodule `sub` at `revision`, a commit nobody has to fetch; the new commit's ID. */
+function commitSubmodule(message: string, revision: string) {
+  git(["update-index", "--add", "--cacheinfo", `160000,${revision.repeat(40)},sub`], repo());
+  git(["commit", "-q", "-m", message], repo());
+  return head();
+}
 
 /** The work tree and index as Git reports them, every ref, and the index file's own bytes. */
 const snapshot = () => [
@@ -150,6 +158,23 @@ describe("applied commits", () => {
     expect(result?.applied.map((commit) => commit.hash)).not.toContain(merge);
   });
 
+  it("marks a picked change of a file's mode, and not a commit that changes nothing", async () => {
+    git(["checkout", "-q", "-b", "topic"], repo());
+    git(["update-index", "--chmod=+x", "f"], repo());
+    git(["commit", "-q", "-m", "make it executable"], repo());
+    const mode = head();
+    git(["commit", "-q", "--allow-empty", "-m", "Trigger CI for topic"], repo());
+    git(["reset", "-q", "--hard"], repo());
+    git(["checkout", "-q", "main"], repo());
+    git(["commit", "-q", "--allow-empty", "-m", "Release 1.2"], repo());
+    const copy = pick(mode);
+
+    // Every empty commit has the same empty patch, which says nothing about their messages.
+    expect((await applied("topic"))?.applied).toEqual([
+      { hash: mode, equivalent: { hash: copy, subject: "make it executable" } }
+    ]);
+  });
+
   it("answers nothing without a commit on HEAD, and refuses a revision that is not a branch", async () => {
     pickedTopic();
     await expect(applied("topic~1")).rejects.toThrow();
@@ -183,6 +208,32 @@ describe("applied commits", () => {
       { hash: same, equivalent: { hash: copy, subject: "same change" } }
     ]);
     expect(await equivalent(same)).toMatchObject({ equivalent: { hash: copy } });
+  });
+});
+
+describe("a commit that moves a submodule", () => {
+  it.each([
+    ["diff.submodule", "log"],
+    ["diff.submodule", "diff"],
+    ["diff.ignoreSubmodules", "all"]
+  ])("is recognized with %s=%s, and not taken for another one", async (key, value) => {
+    commitSubmodule("add submodule", "1");
+    git(["checkout", "-q", "-b", "other"], repo());
+    const other = commitSubmodule("another commit of the submodule", "4");
+    git(["checkout", "-q", "-b", "topic", "main"], repo());
+    const bump = commitSubmodule("bump submodule", "2");
+    git(["checkout", "-q", "main"], repo());
+    commitFiles("main's own", { m: "m\n" });
+    const copy = pick(bump);
+    commitSubmodule("bump further", "3");
+    git(["config", key, value], repo());
+
+    expect((await applied("topic"))?.applied).toEqual([
+      { hash: bump, equivalent: { hash: copy, subject: "bump submodule" } }
+    ]);
+    expect(await equivalent(bump)).toMatchObject({ equivalent: { hash: copy } });
+    expect((await applied("other"))?.applied).toEqual([]);
+    expect(await equivalent(other)).toMatchObject({ equivalent: null });
   });
 });
 
@@ -321,6 +372,60 @@ describe("Find Equivalent Commit", () => {
     commitFiles("b", { "b.txt": "x\n" });
 
     expect(await equivalent(glob)).toMatchObject({ equivalent: { hash: copy } });
+  });
+
+  it("tells changes apart that differ only in the bytes of another encoding", async () => {
+    const latin1 = (message: string, text: string) => {
+      writeFileSync(path.join(repo(), "f"), Buffer.from(text, "latin1"));
+      git(["commit", "-q", "-a", "-m", message], repo());
+      return head();
+    };
+    latin1("base", "one\ntwo\nthree\n");
+    git(["checkout", "-q", "-b", "topic"], repo());
+    const acute = latin1("e acute", "one\npr\u00e9\nthree\n");
+    git(["checkout", "-q", "main"], repo());
+    latin1("e grave", "one\npr\u00e8\nthree\n");
+    expect(await equivalent(acute)).toMatchObject({ equivalent: null });
+
+    git(["revert", "--no-edit", "HEAD"], repo());
+    const copy = pick(acute);
+    expect(await equivalent(acute)).toMatchObject({ equivalent: { hash: copy } });
+    expect((await applied("topic"))?.applied).toEqual([
+      { hash: acute, equivalent: { hash: copy, subject: "e acute" } }
+    ]);
+  });
+
+  it("reads the patches of only those commits Git finds alike in the same files", async () => {
+    git(["checkout", "-q", "-b", "topic"], repo());
+    commitFiles("before", { b: "b\n" });
+    const original = commitFiles("shared change", { f: "changed\n" });
+    git(["checkout", "-q", "main"], repo());
+    const copy = pick(original);
+    git(["revert", "--no-edit", "HEAD"], repo());
+    // The same change to `f`, but not the same commit.
+    const more = commitFiles("shared change and more", { f: "changed\n", g: "g\n" });
+    for (let index = 0; index < 5; index++) {
+      commitFiles(`later ${index}`, { f: `changed ${index}\n` });
+    }
+    const read = vi.spyOn(commands, "readBytesWithInput");
+    try {
+      expect(await equivalent(original)).toMatchObject({ equivalent: { hash: copy } });
+      const asked = read.mock.calls.map(([, , input]) => input.trim().split("\n"));
+      expect(asked).toEqual([[original], [more, copy]]);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it("finds the copy of a commit without a parent", async () => {
+    git(["checkout", "-q", "--orphan", "lone"], repo());
+    git(["rm", "-q", "-r", "--cached", "."], repo());
+    git(["update-index", "--add", "--cacheinfo", `100644,${head("main:f")},g`], repo());
+    git(["commit", "-q", "-m", "add g"], repo());
+    const lone = head();
+    git(["checkout", "-q", "-f", "main"], repo());
+    const copy = pick(lone);
+    expect(await equivalent(lone)).toMatchObject({ equivalent: { hash: copy } });
   });
 
   it("refuses a merge, an abbreviated ID, and a repository without commits on HEAD", async () => {

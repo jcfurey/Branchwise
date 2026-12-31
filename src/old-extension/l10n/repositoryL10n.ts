@@ -317,6 +317,12 @@ export function getRepositoryLocalizedStrings() {
     forecastCherryPickStop: vscode.l10n.t("Cherry-pick would stop at {0}: conflicts in {1}"),
     forecastRevertStop: vscode.l10n.t("Revert would stop at {0}: conflicts in {1}"),
     forecastStopsHere: vscode.l10n.t("Would stop here: conflicts in {0}"),
+    forecastRebaseEmpty: vscode.l10n.t("Rebase would stop at {0}: it would change nothing"),
+    forecastCherryPickEmpty: vscode.l10n.t(
+      "Cherry-pick would stop at {0}: it would change nothing"
+    ),
+    forecastRevertEmpty: vscode.l10n.t("Revert would stop at {0}: it would change nothing"),
+    forecastStopsHereEmpty: vscode.l10n.t("Would stop here: this commit would change nothing"),
     forecastReplaysOne: vscode.l10n.t("Replays 1 commit cleanly"),
     forecastReplays: vscode.l10n.t("Replays {0} commits cleanly"),
     forecastRevertsOne: vscode.l10n.t("Reverts 1 commit cleanly"),

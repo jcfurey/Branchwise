@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createGit } from "@/backend/gitClient";
 import { loadCommits } from "@/backend/queries/loadCommits";
 import type { GitCommitNode } from "@/backend/types";
+import { readGit } from "@/backend/utils/runGit";
 
 import {
   commit,
@@ -14,8 +15,11 @@ import {
   repoA,
   repoC,
   repoI,
-  useTempDirs
+  useTempDirs,
+  watchStatus
 } from "@tests/backend/queries/loadCommits/fixtures";
+
+vi.mock(import("@/backend/utils/runGit"), { spy: true });
 
 const tempDir = useTempDirs();
 
@@ -141,7 +145,7 @@ describe("graph labels", () => {
     const { repo: source, I, S } = repoA(tempDir());
     const { repo, L } = repoC(source, tempDir());
     const client = createGit(repo, "git");
-    const raw = vi.spyOn(client, "raw");
+    const log = vi.mocked(readGit).mockClear();
     const input = { ...defaults, branchName: "remotes/origin/main", showUncommittedChanges: false };
     const result = await loadCommits(client, input);
     expect(result.commits.map((entry) => [entry.hash, labels(entry)])).toEqual([
@@ -149,11 +153,8 @@ describe("graph labels", () => {
       [I, ["tag:v0"]]
     ]);
     expect(result.head).toBe(L);
-    const log = raw.mock.calls
-      .map(([args]) => args as unknown as string[])
-      .find((args) => args[0] === "log");
-    expect(log?.slice(-2)).toEqual(["refs/remotes/origin/main", "--"]);
-    expect(log).not.toContain("--branches");
+    // The history starts from that branch's commit alone.
+    expect(log.mock.calls.map(([, , revisions]) => revisions)).toEqual([`${S}\n`]);
 
     const hidden = await loadCommits(createGit(repo, "git"), {
       ...input,
@@ -163,6 +164,9 @@ describe("graph labels", () => {
     expect(hidden.commits.flatMap((entry) => entry.refs).map((ref) => ref.type)).not.toContain(
       "remote"
     );
+    // The dropdown keeps the branch when remote branches are switched off.
+    const off = await loadCommits(createGit(repo, "git"), { ...input, showRemoteBranches: false });
+    expect(off.commits.map((entry) => entry.hash)).toEqual([S, I]);
   });
 
   it("rejects a remote-tracking branch filter that does not exist", async () => {
@@ -193,12 +197,12 @@ describe("graph labels", () => {
     git(repo, ["update-ref", "refs/pull/1/head", pull]);
     git(repo, ["notes", "add", "-m", "a note", I]);
     const client = createGit(repo, "git");
-    const status = vi.spyOn(client, "status");
+    const statusRuns = watchStatus(client);
     const result = await loadCommits(client, defaults);
     expect(result.commits.map((entry) => entry.hash)).toEqual([I]);
     expect(result.commits[0]?.refs).toEqual([{ hash: I, name: "main", type: "head" }]);
     // The stash left the working tree clean.
-    expect(status).toHaveBeenCalledTimes(1);
+    expect(statusRuns()).toBe(1);
     expect(result.uncommittedChanges).toBe(0);
   });
 

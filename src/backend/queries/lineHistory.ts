@@ -60,10 +60,18 @@ export async function lineOrigin(
       return { kind: "untracked" };
     }
     const args = ["blame", "--porcelain", range];
-    output =
-      options.contents === undefined
-        ? await git.raw([...args, "--", path])
-        : await readGitWithInput(git, [...args, "--contents", "-", "--", path], options.contents);
+    try {
+      output =
+        options.contents === undefined
+          ? await git.raw([...args, "--", path])
+          : await readGitWithInput(git, [...args, "--contents", "-", "--", path], options.contents);
+    } catch (error) {
+      // Before the branch's first commit there is no history for blame to read.
+      if ((await git.raw(["rev-parse", "--verify", "--quiet", "HEAD"])) === "") {
+        return { kind: "uncommitted" };
+      }
+      throw error;
+    }
   }
   const hash = /^([0-9a-f]{40}|[0-9a-f]{64}) /.exec(output)?.[1];
   if (hash === undefined) {

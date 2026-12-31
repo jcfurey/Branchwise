@@ -88,7 +88,7 @@ pnpm run screenshots
 This builds the extension and runs one opt-in scenario, `captures the README screenshots` in
 `tests-ext/ui/screenshots.cjs`, which `pnpm test:ext` and CI skip unless `NGG_SCREENSHOTS=1` is
 set. It creates a demo repository with three authors, merged branches, tags and a remote that is
-ahead and behind, opens it in a 1280×800 window, and writes the editor area to the PNGs in
+ahead and behind. It sizes the window for each view and writes the editor area to the PNGs in
 `docs/images/`, overwriting them. Commit dates count back from the day of the run, so the images
 always differ slightly; check each one before committing it. To show a new feature, add a step to
 that file. As with the other scenarios, prefix the command with `xvfb-run -a` on Linux without a

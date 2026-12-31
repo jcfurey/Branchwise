@@ -16,6 +16,7 @@ import type { BranchRelation } from "@/webview/graph/types";
 import { closeCommitDetails, openContextMenu } from "@/webview/lib/actions";
 import { appliedTitle } from "@/webview/lib/applied-commits";
 import { runRowShortcut } from "@/webview/lib/commit-shortcuts";
+import { conflictForRef } from "@/webview/lib/conflict-forecast";
 import { dragAndDropOn } from "@/webview/lib/drag-drop";
 import { revealCommit } from "@/webview/lib/jump-to-head";
 import {
@@ -29,13 +30,14 @@ import {
   focusedCommit,
   historyFilter,
   selectCommitRows,
-  selectedCommits
+  selectedCommits,
+  selectedHashes
 } from "@/webview/lib/navigation";
 import { pageScrollTop, pageViewport, scrollPageTo } from "@/webview/lib/page-scroll";
 import { activeSource, contextMenu, shownColumns, uncommittedChanges } from "@/webview/lib/stores";
 import { rowHeight } from "@/webview/lib/webview-config";
 import { type WorktreeMarker, worktreeMarkers } from "@/webview/lib/worktrees";
-import { getCommitDate } from "@/webview/utils/date";
+import { getCommitDate, getRelativeDate } from "@/webview/utils/date";
 import { format } from "@/webview/utils/format";
 import { initials } from "@/webview/utils/initials";
 import { commitRowLabel } from "@/webview/utils/rowDescription";
@@ -43,15 +45,24 @@ import { commitRowLabel } from "@/webview/utils/rowDescription";
 /** A commit that no remote-tracking branch has yet, or that no local branch has yet. */
 export type PushState = "unpushed" | "unpulled";
 
+/** What a row needs to know of the whole table, when the user does something with it. */
+export type TableRows = {
+  /** Every row in display order, for arrow keys and range selection. */
+  rows: Array<HistoryEntry>;
+  messages: CommitMessages;
+};
+
 type CommitRowProps = {
   commit: HistoryEntry;
-  /** Every row of the table in display order, for arrow keys and range selection. */
-  rows?: Array<HistoryEntry>;
+  /**
+   * The table's rows as they are now. Read by the row's handlers and never while it renders: the
+   * same object holds every later list, so a row is not told when only other rows changed.
+   */
+  table: { readonly current: TableRows };
   /** Whether Tab enters the table at this row. The table has exactly one such row. */
   tabStop?: boolean;
   isHead: boolean;
   headBranch: string | null;
-  messages: CommitMessages;
   /** Colour of the row's lane, or `undefined` when no palette is configured. */
   colour: string | undefined;
   relation?: BranchRelation;
@@ -70,7 +81,7 @@ type CommitRowProps = {
    * The forecast of each branch that would conflict if merged into HEAD, by branch name, a
    * remote one as `remotes/<remote>/<branch>`.
    */
-  conflicts?: ReadonlyMap<string, ConflictForecastEntry>;
+  conflicts?: ReadonlyMap<string, ConflictForecastEntry> | undefined;
   /**
    * Set when the checked-out branch already has this commit's change: its commit with the same
    * change, or `null` when that is not known.
@@ -80,7 +91,8 @@ type CommitRowProps = {
   expanded: boolean;
   /** Whether this commit is the first of its day, below a commit from another day. */
   dayStart?: boolean;
-  onSelect: (() => void) | undefined;
+  /** Called with the row's hash, so that one function can serve every row. */
+  onSelect: ((hash: string) => void) | undefined;
   /** Asks the table to scroll the graph sideways until this commit's dot shows. */
   onRevealLane?: (hash: string) => void;
   /** Whether the row ends with a cell of the Changes column. */
@@ -139,21 +151,34 @@ export type ShownRef = { ref: GitRef; remotes: Array<GitRef> };
  * remote's default branch: it joins the first branch label on the commit, if there is one.
  */
 export function shownRefs(refs: Array<GitRef>, headBranch: string | null): Array<ShownRef> {
+  if (refs.length === 0) {
+    return [];
+  }
   const ordered = orderRefs(refs, headBranch);
-  const locals = new Set(ordered.filter((ref) => ref.type === "head").map((ref) => ref.name));
-  const joined = (ref: GitRef) =>
-    ref.type === "remote" && !remoteHead(ref) && locals.has(remoteBranchName(ref));
-  const shown: Array<ShownRef> = ordered
-    .filter((ref) => !joined(ref) && !remoteHead(ref))
-    .map((ref) => ({
-      ref,
-      remotes:
-        ref.type === "head"
-          ? ordered.filter((other) => joined(other) && remoteBranchName(other) === ref.name)
-          : []
-    }));
+  // A remote can precede its local branch. Give each local a list first, then fill the lists
+  // in display order without searching all the refs again for each branch at a busy tip.
+  const locals = new Map<string, Array<GitRef>>();
+  for (const ref of ordered) {
+    if (ref.type === "head") {
+      locals.set(ref.name, []);
+    }
+  }
+  const shown: Array<ShownRef> = [];
+  const heads: Array<GitRef> = [];
+  for (const ref of ordered) {
+    if (remoteHead(ref)) {
+      heads.push(ref);
+      continue;
+    }
+    const joined = ref.type === "remote" ? locals.get(remoteBranchName(ref)) : undefined;
+    if (joined !== undefined) {
+      joined.push(ref);
+    } else {
+      shown.push({ ref, remotes: ref.type === "head" ? locals.get(ref.name)! : [] });
+    }
+  }
   const host = shown.find((item) => item.ref.type !== "tag");
-  for (const ref of ordered.filter(remoteHead)) {
+  for (const ref of heads) {
     if (host === undefined) {
       shown.push({ ref, remotes: [] });
     } else {
@@ -239,9 +264,9 @@ function uncommittedText(count: number) {
   return format(count === 1 ? l10n.uncommittedChange : l10n.uncommittedChanges, count).join("");
 }
 
-/** A signal that holds whether `test` passes, so a row re-renders only when its answer changes. */
-function useWatch(test: () => boolean, key: string) {
-  return useMemo(() => computed(test), [key]).value;
+/** The value of `read`, watched so that a row re-renders only when that value changes. */
+function useWatch<T extends boolean | string>(read: () => T, key: string) {
+  return useMemo(() => computed(read), [key]).value;
 }
 
 /**
@@ -313,11 +338,10 @@ const CELL = `${LINE} px-1`;
  */
 export function CommitRow({
   commit,
-  rows = [commit],
+  table,
   tabStop = true,
   isHead,
   headBranch,
-  messages,
   colour,
   relation = "normal",
   keepMergedBright = false,
@@ -339,7 +363,13 @@ export function CommitRow({
   const uncommitted = hash === UNCOMMITTED_CHANGES;
   const source = commitMenuSource(hash);
   const menuOpen = useWatch(() => activeSource.value === source, source);
-  const selected = useWatch(() => selectedCommits.value.some((entry) => entry.hash === hash), hash);
+  const selected = useWatch(() => selectedHashes.value.has(hash), hash);
+  // Every row shows its age, at least in its summary. It is drawn again once the words change, not
+  // each time the clock turns.
+  const age = useWatch(
+    () => (uncommitted ? "" : getRelativeDate(commit.date)),
+    `${hash} ${commit.date}`
+  );
   const shown = shownColumns.value;
   const l10n = window.l10n;
 
@@ -351,7 +381,7 @@ export function CommitRow({
     nearestBranch !== undefined && !uncommitted && labels.every(({ ref }) => ref.type === "tag")
       ? nearestBranch
       : undefined;
-  const date = uncommitted ? null : getCommitDate(commit.date);
+  const date = uncommitted ? null : getCommitDate(commit.date, age);
   const emphasized = isHead || uncommitted || expanded || selected || menuOpen;
   const background =
     expanded || selected
@@ -369,7 +399,7 @@ export function CommitRow({
   }
 
   function menuEntries() {
-    const entries = commitMenu(commit, messages);
+    const entries = commitMenu(commit, table.current.messages);
     const filter = historyFilter.value;
     if ((filter.lines ?? "") !== "" && !uncommitted) {
       entries.push(null, lineChangesEntry(hash, filter));
@@ -394,12 +424,14 @@ export function CommitRow({
     if (uncommitted) {
       selectedCommits.value = [];
     }
-    onSelect?.();
+    onSelect?.(hash);
   }
 
   function move(event: KeyboardEvent, row: HTMLTableRowElement, to: Move) {
+    const { rows } = table.current;
     const at = rows.findIndex((entry) => entry.hash === hash);
-    const target = rows[to(at, rows.length - 1, pageOf(row))];
+    const turning = event.key.startsWith("Page");
+    const target = rows[to(at, rows.length - 1, turning ? pageOf(row) : 0)];
     if (target === undefined) {
       return;
     }
@@ -421,8 +453,7 @@ export function CommitRow({
     // row that was scrolled out of sight has no place to keep, and is left to the browser.
     const from = row.getBoundingClientRect();
     const sight = pageViewport();
-    const turns =
-      event.key.startsWith("Page") && from.bottom > sight.top && from.top < sight.bottom;
+    const turns = turning && from.bottom > sight.top && from.top < sight.bottom;
     if (!turns) {
       // Without `preventScroll`: the browser scrolls the row clear of the sticky headings.
       landing.focus();
@@ -448,7 +479,7 @@ export function CommitRow({
       activate();
     } else if (key === " ") {
       event.preventDefault();
-      selectCommitRows(commit, rows, true, event.shiftKey);
+      selectCommitRows(commit, table.current.rows, true, event.shiftKey);
     } else if (key === "Escape" && expanded) {
       // Focus stays on this row, as it would after Escape inside the details.
       event.preventDefault();
@@ -463,6 +494,7 @@ export function CommitRow({
       });
       openContextMenu(at, source, menuEntries());
     } else {
+      const { messages } = table.current;
       runRowShortcut(event, { commit, headBranch, messages, toggleDetails: activate });
     }
   }
@@ -493,7 +525,8 @@ export function CommitRow({
         push,
         conflicts,
         applied: applied !== undefined,
-        nearest
+        nearest,
+        age
       })}
       title={uncommitted ? l10n.viewWorkingTreeChanges : l10n.selectCommitsHint}
       onFocus={(event) => {
@@ -509,9 +542,9 @@ export function CommitRow({
           return;
         }
         const toggle = event.ctrlKey || event.metaKey;
-        selectCommitRows(commit, rows, toggle, event.shiftKey);
+        selectCommitRows(commit, table.current.rows, toggle, event.shiftKey);
         if (!toggle && !event.shiftKey) {
-          onSelect?.();
+          onSelect?.(hash);
         }
       }}
       onContextMenu={
@@ -532,11 +565,7 @@ export function CommitRow({
                   gitRef={ref}
                   active={ref.type === "head" && ref.name === headBranch}
                   remotes={remotes}
-                  conflict={
-                    ref.type === "tag"
-                      ? undefined
-                      : conflicts?.get(ref.type === "remote" ? `remotes/${ref.name}` : ref.name)
-                  }
+                  conflict={conflictForRef(ref, conflicts)}
                 />
               ))}
               {labels.length > LABELS_SHOWN && (

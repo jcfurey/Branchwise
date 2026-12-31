@@ -53,9 +53,14 @@ pnpm run l10n:check     # after changing text the page shows
 pnpm run check:notices  # after adding, removing or updating a runtime dependency
 ```
 
-Text the graph shows comes from the translation bundles, and a lint rule rejects hard-coded
-strings in the webview. After adding or changing a string, run `pnpm run l10n:export` and add the
-Simplified and Traditional Chinese translations in `l10n/`.
+After changing text in the extension or webview, run `pnpm run l10n:export` and update each
+`l10n/bundle.l10n.<locale>.json`. For commands, settings and walkthroughs, update
+`package.nls.json` and each `package.nls.<locale>.json`. Keep placeholders, Git commands,
+search operators, setting names and walkthrough link targets intact. Run `pnpm run l10n:check`.
+
+When adding a language, include both files, add its VS Code locale to `SHIPPED_LOCALES` in
+`scripts/check-l10n.js` and update the [display languages](README.md#display-languages).
+`pnpm run test:release` checks that each locale has both files.
 
 `THIRD-PARTY-NOTICES.txt` reproduces the license of every package bundled into the extension.
 It is generated from what esbuild bundles: after a dependency change, run `pnpm run notices` and

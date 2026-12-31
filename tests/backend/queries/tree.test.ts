@@ -58,7 +58,7 @@ const untouched = () => [
 ];
 
 describe("the whole tree of a commit", () => {
-  it("lists files, executables, symbolic links and submodules with their sizes, paths as they are", async () => {
+  it("lists files, executables, symbolic links and submodules, paths as they are", async () => {
     const text = blob("hello\n");
     const target = blob("../a b/c.txt");
     const gitlink = "1234567890abcdef1234567890abcdef12345678";
@@ -81,13 +81,13 @@ describe("the whole tree of a commit", () => {
       more: false,
       // Git's tree order: by name, each folder as though its name ended in "/".
       entries: [
-        { path: "a b/c.txt", kind: "file", size: 6 },
-        { path: "bin/run", kind: "executable", size: 6 },
-        { path: "links/to c", kind: "symlink", size: 12 },
-        { path: "naïve/日本語 ファイル.md", kind: "file", size: 6 },
-        { path: 'quote"and\\back', kind: "file", size: 6 },
-        { path: "tab\there", kind: "file", size: 6 },
-        { path: "vendor/lib", kind: "submodule", size: null, commit: gitlink }
+        { path: "a b/c.txt", kind: "file" },
+        { path: "bin/run", kind: "executable" },
+        { path: "links/to c", kind: "symlink" },
+        { path: "naïve/日本語 ファイル.md", kind: "file" },
+        { path: 'quote"and\\back', kind: "file" },
+        { path: "tab\there", kind: "file" },
+        { path: "vendor/lib", kind: "submodule", commit: gitlink }
       ]
     });
     expect(untouched()).toEqual(before);
@@ -99,7 +99,7 @@ describe("the whole tree of a commit", () => {
 
     expect(await loadTree(client(), "main")).toEqual({
       hash: head,
-      entries: [{ path: "f", kind: "file", size: 1 }],
+      entries: [{ path: "f", kind: "file" }],
       more: false
     });
     await expect(loadTree(client(), tree)).rejects.toThrow();
@@ -149,9 +149,10 @@ describe("the whole tree of a commit", () => {
     const record = (text: string) => Buffer.from(text, "utf8");
     const id = "a".repeat(40);
 
-    expect(parseTreeRecord(record(`100644 blob ${id}      12\tok`))?.entry).toEqual({
-      path: "ok",
-      kind: "file",
+    const found = { entry: { path: "ok", kind: "file" }, object: id };
+    expect(parseTreeRecord(record(`100644 blob ${id}\tok`))).toEqual({ ...found, size: null });
+    expect(parseTreeRecord(record(`100644 blob ${id}      12\tok`))).toEqual({
+      ...found,
       size: 12
     });
     expect(parseTreeRecord(record(`040000 tree ${id}       -\tdir`))).toBeNull();

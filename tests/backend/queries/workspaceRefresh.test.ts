@@ -94,6 +94,44 @@ it("lists the other repositories as their last read left them, and leaves out on
   expect(dirty(await status.list(listed, "git"), "o/tools/inner")).toBe(1);
 });
 
+it("starts reading a submodule while its parent's status is still running", async () => {
+  const status = createWorkspaceStatus();
+  const held = Promise.withResolvers<void>();
+  reads.after = (repo, command) =>
+    repo === tree.key("o") && command[0] === "status" ? held.promise : undefined;
+  const listing = status.list(listed.slice(0, 1), "git");
+  try {
+    await vi.waitFor(() => expect(reads.repos).toContain(tree.key("o/lib")), { timeout: 5000 });
+  } finally {
+    held.resolve();
+    await listing;
+  }
+  expect(readSince()).toStrictEqual(keys("o", "o/lib"));
+});
+
+it("keeps a repository added by a newer listing when an older one finishes", async () => {
+  const status = createWorkspaceStatus();
+  const held = Promise.withResolvers<void>();
+  let reached = false;
+  reads.after = (repo, command) => {
+    if (!reached && repo === tree.key("o") && command[0] === "status") {
+      reached = true;
+      return held.promise;
+    }
+    return undefined;
+  };
+  const earlier = status.list(listed.slice(0, 2), "git");
+  try {
+    await vi.waitFor(() => expect(reached).toBe(true), { timeout: 20000 });
+    await status.list(listed, "git");
+  } finally {
+    held.resolve();
+    await earlier;
+  }
+  const nearby = await status.list(listed, "git", { around: tree.at("o") });
+  expect(dirty(nearby, "other")).toBe(0);
+});
+
 it("keeps the later read of a repository when an earlier read of it finishes after it", async () => {
   const status = createWorkspaceStatus();
   let reached = false;

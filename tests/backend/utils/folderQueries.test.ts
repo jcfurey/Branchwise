@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import * as gitHelpers from "@/backend/utils/git";
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
 
+import { recordingGit } from "@tests/backend/queries/loadCommits/fixtures";
 import { onWindows, run, sandbox } from "@tests/backend/sandbox";
 
 const { getSubmodulePaths, workTreeRoot } = gitHelpers;
@@ -98,6 +99,19 @@ describe("getSubmodulePaths", () => {
     const link = path.join(box.folder("links"), "parent link");
     fs.symlinkSync(parent, link);
     expect(await getSubmodulePaths(link, "git")).toEqual([kid, deep, zz]);
+  });
+
+  it.skipIf(onWindows)("asks Git nothing in a repository without submodules", async () => {
+    const repo = box.repo();
+    const recorder = recordingGit(box.folder("bin"));
+    expect(await getSubmodulePaths(repo, recorder.gitPath)).toEqual([]);
+    expect(recorder.runs()).toEqual([]);
+  });
+
+  it("still lists them while the file that names them is deleted but not committed", async () => {
+    const { parent, kid, deep, zz } = superproject();
+    fs.rmSync(path.join(parent, ".gitmodules"));
+    expect(await getSubmodulePaths(parent, "git")).toEqual([kid, deep, zz]);
   });
 
   it("is empty outside a repository", async () => {

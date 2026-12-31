@@ -1,12 +1,14 @@
 import * as l10n from "@vscode/l10n";
 import type { SimpleGit } from "simple-git";
 
+import { writeUpstream } from "@/backend/actions/branch";
 import { requireIdle } from "@/backend/actions/rebase";
 import { fetchRemote } from "@/backend/actions/remote";
-import { writeLocalConfig } from "@/backend/gitClient";
+import { gitEnvironment, writeLocalConfig } from "@/backend/gitClient";
 import { loadBisect } from "@/backend/queries/bisect";
 import { loadOperation } from "@/backend/queries/repository";
 import {
+  hasTrackedChanges,
   loadCleanupPlan,
   loadFastForwardPlan,
   loadSubmodulePlan,
@@ -14,6 +16,11 @@ import {
 } from "@/backend/queries/workflows";
 import type { WorkflowAction } from "@/backend/types";
 import { readGitCode, runGit } from "@/backend/utils/runGit";
+import {
+  protectFromChanges,
+  protectSubmodules,
+  protectUntrackedFiles
+} from "@/backend/utils/untracked";
 import { requireCurrentBranch, resolveCommit } from "@/backend/utils/validation";
 
 /** The first `completed` branches of a reviewed batch were written before Git stopped. */
@@ -44,8 +51,10 @@ function matchesPlan<T extends { name: string }>(
   );
 }
 
-async function requireClean(git: SimpleGit) {
-  if (!(await git.status()).isClean()) {
+/** Refuse while there are uncommitted changes, to `tracked` files alone or to `all` files. */
+async function requireClean(git: SimpleGit, files: "all" | "tracked" = "all") {
+  const status = await git.status();
+  if (files === "tracked" ? hasTrackedChanges(status) : !status.isClean()) {
     throw new Error(l10n.t("Commit or stash your changes before changing revisions."));
   }
 }
@@ -89,7 +98,7 @@ export async function runWorkflowAction(
       if (action.operation === "pull") {
         await requireIdle(git);
         await requireCurrentBranch(git, plan.branch, plan.local);
-        await requireClean(git);
+        await requireClean(git, "tracked");
         if (
           !current.remoteHead ||
           (
@@ -106,6 +115,7 @@ export async function runWorkflowAction(
             )
           );
         }
+        await protectSubmodules(git, current.remoteHead);
         // Merge the reviewed commit. A second fetch must not silently expand the plan.
         await git.raw([
           "merge",
@@ -131,12 +141,15 @@ export async function runWorkflowAction(
           `${plan.local}:refs/heads/${plan.remoteBranch}`
         ]);
         if (action.setUpstream) {
-          await git.raw([
-            "branch",
-            `--set-upstream-to=${plan.remote}/${plan.remoteBranch}`,
-            "--",
-            plan.branch
-          ]);
+          await git
+            .raw([
+              "branch",
+              // In full, since a tag or a local branch can have the same short name.
+              `--set-upstream-to=refs/remotes/${plan.remote}/${plan.remoteBranch}`,
+              "--",
+              plan.branch
+            ])
+            .catch(() => writeUpstream(git, plan.branch, plan.remote, plan.remoteBranch));
         }
       }
       return;
@@ -191,16 +204,18 @@ export async function runWorkflowAction(
           l10n.t("The branches or their upstreams changed. Review the fast-forwards again.")
         );
       }
-      // The checked-out branch moves by merging, which needs it unchanged and a clean work tree.
+      // The checked-out branch moves by merging, which needs it and the tracked files unchanged.
       const checkedOut = reviewed.find((branch) => branch.current);
       if (checkedOut !== undefined) {
         await requireCurrentBranch(git, checkedOut.name, checkedOut.from);
-        await requireClean(git);
+        await requireClean(git, "tracked");
       }
       let moved = 0;
       try {
         for (const branch of reviewed) {
           if (branch.current) {
+            // eslint-disable-next-line no-await-in-loop
+            await protectSubmodules(git, branch.to);
             // eslint-disable-next-line no-await-in-loop
             await git.raw([
               "merge",
@@ -250,8 +265,19 @@ export async function runWorkflowAction(
       if (good === bad) {
         throw new Error(l10n.t("Choose different good and bad commits."));
       }
+      // The bisect may check out any commit of the range, and files that all of them have.
+      await protectUntrackedFiles(git, [bad]);
+      const range = await git.raw(["rev-list", bad, `^${good}`, "--"]);
+      await protectFromChanges(
+        git,
+        range
+          .split("\n")
+          .filter(Boolean)
+          .map((commit) => [commit]),
+        "visit"
+      );
       await runGit(git, ["bisect", "start", bad, good, "--"], binary, {
-        ...process.env,
+        ...gitEnvironment(),
         LC_ALL: "C"
       });
       return;
@@ -273,7 +299,7 @@ export async function runWorkflowAction(
       const mark =
         action.mark === "good" || action.mark === "bad" ? current.terms[action.mark] : action.mark;
       try {
-        await runGit(git, ["bisect", mark], binary, { ...process.env, LC_ALL: "C" });
+        await runGit(git, ["bisect", mark], binary, { ...gitEnvironment(), LC_ALL: "C" });
       } catch (error) {
         if (!(await loadBisect(git))?.ambiguous) {
           throw error;

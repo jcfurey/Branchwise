@@ -62,6 +62,22 @@ const document = (path: string, commit: string, blob = false) =>
     query: `commit=${commit}&repo=%2Frepo${blob ? "&blob=1" : ""}`
   });
 
+/** The same as a file, which VS Code's previews can read. */
+const file = (path: string, commit: string, blob = false) => ({
+  scheme: "branchwise-file",
+  path: `/${path}`,
+  query: `commit=${commit}&repo=%2Frepo${blob ? "&blob=1" : ""}`
+});
+
+/** What VS Code was asked to open, with the parts of each URI that name its contents. */
+const commandsRun = () =>
+  editor.executeCommand.mock.calls.map((call) =>
+    call.map((argument: unknown) => {
+      const { scheme, path, query } = (argument ?? {}) as Record<string, unknown>;
+      return path === undefined ? argument : { scheme, path, query };
+    })
+  );
+
 /** Run one repository action in /repo whose backend call produces `effect`. */
 async function produce(effect: unknown, action: unknown = { kind: "stash" }) {
   vi.mocked(runRepositoryAction).mockResolvedValueOnce(effect as never);
@@ -223,6 +239,89 @@ describe("what a repository action opens", () => {
       "/repo/d.txt ↔ 0123456789ab",
       { preview: true }
     );
+  });
+
+  it.each(["p.png", "dir.d/i.SVG", "a.avif", "m.mp4", "s.ogg", "d.pdf", ".png"])(
+    "hands files rather than documents to VS Code's preview of %s",
+    async (name) => {
+      // Without them, VS Code's tab says that the editor could not be opened.
+      await produce({ kind: "historicalFile", hash: HASH, path: name });
+      await produce({ kind: "diff", left: HASH, right: HASH, before: name, after: name });
+      await produce({
+        kind: "workingTreeDiff",
+        before: name,
+        after: name,
+        left: HASH,
+        right: null,
+        workingPath: `/repo/${name}`,
+        staged: false
+      });
+      await produce({
+        kind: "restoreDiff",
+        hash: HASH,
+        sourcePath: name,
+        destination: `/repo/${name}`,
+        exists: true
+      });
+
+      const last = name.slice(name.lastIndexOf("/") + 1);
+      const working = { scheme: "file", fsPath: `/repo/${name}` };
+      const at = file(name, HASH);
+      const options = { preview: true };
+      expect(commandsRun()).toEqual([
+        ["vscode.open", at, options, `${last} (01234567)`],
+        ["vscode.diff", at, at, `${name} (01234567 ↔ 01234567)`, options],
+        ["vscode.diff", file(name, HASH, true), working, `${name} (Working Tree Changes)`, options],
+        ["vscode.diff", working, at, `/repo/${name} ↔ 0123456789ab`, options]
+      ]);
+    }
+  );
+
+  it("opens the one version of a picture that exists on one side only", async () => {
+    // The preview fails for an empty side, and then neither side shows.
+    const sides = { before: "p.png", after: "p.png" };
+    await produce({ kind: "diff", left: null, right: HASH, ...sides });
+    await produce({ kind: "diff", left: HASH, right: null, ...sides });
+    const change = { kind: "workingTreeDiff", ...sides, left: null, right: null };
+    await produce({ ...change, workingPath: "/repo/p.png", staged: false });
+    await produce({ ...change, left: HASH, workingPath: null, staged: false });
+    await produce({
+      kind: "restoreDiff",
+      hash: HASH,
+      sourcePath: "p.png",
+      destination: "/repo/p.png",
+      exists: false
+    });
+
+    const options = { preview: true };
+    expect(commandsRun()).toEqual([
+      ["vscode.open", file("p.png", HASH), options, "p.png (∅ ↔ 01234567)"],
+      ["vscode.open", file("p.png", HASH), options, "p.png (01234567 ↔ ∅)"],
+      [
+        "vscode.open",
+        { scheme: "file", fsPath: "/repo/p.png" },
+        options,
+        "p.png (Working Tree Changes)"
+      ],
+      ["vscode.open", file("p.png", HASH, true), options, "p.png (Working Tree Changes)"],
+      ["vscode.open", file("p.png", HASH), options, "/repo/p.png ↔ 0123456789ab"]
+    ]);
+  });
+
+  it("compares a picture with a file of another kind as text", async () => {
+    await produce({ kind: "diff", left: HASH, right: HASH, before: "p.svg", after: "p.txt" });
+    await produce({ kind: "diff", left: HASH, right: HASH, before: "p.png", after: "p.pdf" });
+
+    for (const [index, after] of ["p.txt", "p.pdf"].entries()) {
+      expect(editor.executeCommand).toHaveBeenNthCalledWith(
+        index + 1,
+        "vscode.diff",
+        document(index === 0 ? "p.svg" : "p.png", HASH),
+        document(after, HASH),
+        `${after} (01234567 ↔ 01234567)`,
+        { preview: true, override: false }
+      );
+    }
   });
 
   it("reports an editor that refuses to open as the action's failure", async () => {

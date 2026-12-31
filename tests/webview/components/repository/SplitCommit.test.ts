@@ -12,6 +12,7 @@ import {
   splitSummary
 } from "@/webview/components/repository/SplitCommit";
 import { Dialog } from "@/webview/components/ui/Dialog";
+import { handleActionResult } from "@/webview/lib/handler/action-result";
 import { commitMenu } from "@/webview/lib/menus";
 import { handleRepositoryQuery } from "@/webview/lib/repository-actions";
 import { commitHead, commitList, dialog, headBranch, selectedRepo } from "@/webview/lib/stores";
@@ -108,6 +109,16 @@ function type(part: number, value: string) {
   act(() => {
     area.value = value;
     area.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+/** Open or close the hunks of a file, as a click on their summary does. */
+function toggle(path: string, shown = true) {
+  const details = container.querySelector<HTMLDetailsElement>(
+    `[data-split-file="${path}"] details`
+  )!;
+  act(() => {
+    details.open = shown;
+    details.dispatchEvent(new Event("toggle"));
   });
 }
 const preview = () => container.querySelector("[data-split-preview]")!.textContent;
@@ -223,6 +234,7 @@ describe("the Split Commit dialog", () => {
     ).toEqual(["README.md", "src/app.ts", "src/new.ts", "obsolete"]);
     expect(container.textContent).toContain("src/old.ts → src/new.ts");
     expect(container.textContent).toContain("3 hunks: choose a part for each");
+    toggle("src/app.ts");
     expect(container.textContent).toContain("7 more lines");
     expect(container.textContent).toContain("rewritesOneLater");
     expect(labelled<HTMLTextAreaElement>("Message of Part 1").value).toBe(PLAN.message);
@@ -290,6 +302,7 @@ describe("the Split Commit dialog", () => {
     act(() => button("addSplitPart")!.click());
     expect(preview()).toBe("3 commits: Part 1 (3 files), Part 2 (1 file), Part 3 (0 files)");
     expect(problem()).toBe("Choose at least one file or hunk for Part 3.");
+    toggle("src/app.ts");
     choose("Part for src/app.ts at @@ -20,1 +20,1 @@", 3);
     expect(labelled<HTMLSelectElement>("Part for src/app.ts").value).toBe("");
     expect(labelled<HTMLSelectElement>("Part for src/app.ts").selectedOptions[0]!.text).toBe(
@@ -312,9 +325,63 @@ describe("the Split Commit dialog", () => {
     });
   });
 
+  it("draws the hunks of a file only while they are open, and keeps their parts", () => {
+    open();
+    const HUNK = "Part for src/app.ts at @@ -20,1 +20,1 @@";
+    const drawn = () => container.querySelectorAll('[data-split-file="src/app.ts"] pre').length;
+    expect(drawn()).toBe(0);
+    toggle("src/app.ts");
+    expect(drawn()).toBe(3);
+    choose(HUNK, 2);
+    toggle("src/app.ts", false);
+    expect(drawn()).toBe(0);
+    type(2, "Only the added lines");
+    toggle("src/app.ts");
+    expect(labelled<HTMLSelectElement>(HUNK).value).toBe("1");
+    toggle("src/app.ts", false);
+    act(() => submit().click());
+    expect(lastPosted()).toMatchObject({
+      action: { kind: "splitCommit", assignment: [0, [0, 1, 0], 0, 0] }
+    });
+  });
+
+  it.each<[string, string | null, SplitPlan]>([
+    ["is there again after a refusal", "Another Git process is running.", PLAN],
+    ["is gone once the commit was split", null, PLAN],
+    ["is not offered for another state", "refused", { ...PLAN, later: 2 }]
+  ])("keeps a split that was refused: it %s", (_, status, next) => {
+    open();
+    choose("Part for obsolete", 2);
+    type(1, "First");
+    type(2, "Remove the obsolete file");
+    act(() => submit().click());
+    const sent = lastPosted();
+    act(() => handleActionResult({ ...sent, status }));
+
+    const reopen = (plan: SplitPlan) => {
+      act(() => openSplitCommit(B));
+      respond({ kind: "splitPlan", plan });
+      return [
+        labelled<HTMLTextAreaElement>("Message of Part 1").value,
+        labelled<HTMLTextAreaElement>("Message of Part 2").value,
+        preview()
+      ];
+    };
+    const kept = [
+      "First",
+      "Remove the obsolete file",
+      "2 commits: Part 1 (3 files), Part 2 (1 file)"
+    ];
+    const fresh = [PLAN.message, "", "2 commits: Part 1 (4 files), Part 2 (0 files)"];
+    expect(reopen(next)).toEqual(status !== null && next === PLAN ? kept : fresh);
+    // It is handed back once, and only to the state it was made for.
+    expect(reopen(PLAN)).toEqual(next === PLAN ? fresh : kept);
+  });
+
   it("puts a whole file back in one part, and moves a removed part's changes to the one before", () => {
     open();
     act(() => button("addSplitPart")!.click());
+    toggle("src/app.ts");
     choose("Part for src/app.ts at @@ -40,1 +40,1 @@", 2);
     choose("Part for src/app.ts", 3);
     expect(labelled<HTMLSelectElement>("Part for src/app.ts").value).toBe("2");

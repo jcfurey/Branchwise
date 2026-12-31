@@ -1,4 +1,4 @@
-import type { ConflictForecastEntry, RepositoryQuery } from "@/backend/types";
+import type { ConflictForecastEntry, GitRef, RepositoryQuery } from "@/backend/types";
 import { hiddenBranchPatterns, hiddenRemotes, showRemoteBranch } from "@/webview/lib/stores";
 import { getWebviewConfig } from "@/webview/lib/webview-config";
 
@@ -34,4 +34,14 @@ export function conflictsByBranch(
   return new Map(
     conflicts?.map((entry) => [entry.remote ? `remotes/${entry.branch}` : entry.branch, entry])
   );
+}
+
+/** The forecast for one graph label. A tag never gets the forecast for a branch of its name. */
+export function conflictForRef(
+  ref: GitRef,
+  conflicts: ReadonlyMap<string, ConflictForecastEntry> | undefined
+): ConflictForecastEntry | undefined {
+  return ref.type === "tag"
+    ? undefined
+    : conflicts?.get(ref.type === "remote" ? `remotes/${ref.name}` : ref.name);
 }

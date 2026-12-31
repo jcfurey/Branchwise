@@ -10,8 +10,8 @@ import { runHistoryAction } from "@/backend/actions/history";
 import {
   interactiveRebase,
   rebaseBranch,
-  requireIdle,
-  withRecoveryEditor
+  recoverOperation,
+  requireIdle
 } from "@/backend/actions/rebase";
 import { manageRemote } from "@/backend/actions/remotes";
 import { undoSafetyRecord } from "@/backend/actions/safetyNet";
@@ -26,6 +26,7 @@ import { keptOnlyByHead } from "@/backend/utils/keptCommits";
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
 import { runGit } from "@/backend/utils/runGit";
 import { abbrevCommit } from "@/backend/utils/string";
+import { protectFromChanges } from "@/backend/utils/untracked";
 import { requireBranchName, resolveCommit } from "@/backend/utils/validation";
 
 export type RepositoryEffect =
@@ -121,8 +122,10 @@ export async function runRepositoryAction(
     case "setTracking":
     case "deleteRemoteRef":
       return manageRemote(git, action);
-    case "saveStash":
+    case "saveStash": {
       await requireIdle(git);
+      const newest = () => resolveCommit(git, "refs/stash").catch(() => "");
+      const before = await newest();
       await git.raw([
         "stash",
         "push",
@@ -130,7 +133,18 @@ export async function runRepositoryAction(
         "--message",
         action.message || "Branchwise stash"
       ]);
+      // With nothing to stash, Git only prints that and succeeds.
+      if ((await newest()) === before) {
+        throw new Error(
+          action.includeUntracked
+            ? l10n.t("There are no changes to stash.")
+            : l10n.t(
+                "There are no changes to stash. Choose “Include untracked files” to stash untracked files as well."
+              )
+        );
+      }
       return;
+    }
     case "stash": {
       const stash = await findStash(git, action.stash);
       if (action.operation === "inspect") {
@@ -149,6 +163,8 @@ export async function runRepositoryAction(
       }
       if (action.operation !== "drop") {
         await requireIdle(git);
+        // Git itself refuses over the untracked files a stash holds, but not over its tracked ones.
+        await protectFromChanges(git, [[stash.hash, await resolveCommit(git, `${stash.hash}^1`)]]);
         await runGit(
           git,
           ["stash", "apply", ...(action.reinstateIndex ? ["--index"] : []), stash.hash],
@@ -189,8 +205,7 @@ export async function runRepositoryAction(
       if (action.resolution === "continue" && (await git.status()).conflicted.length > 0) {
         throw new Error(l10n.t("Resolve and stage the conflicted files before continuing."));
       }
-      await withRecoveryEditor(git, [current.kind, `--${action.resolution}`], binary);
-      return;
+      return recoverOperation(git, current.kind, action.resolution, binary);
     }
     case "conflict": {
       const conflict = (await loadWorkingTree(git)).find(

@@ -2,20 +2,37 @@ import type { SimpleGit } from "simple-git";
 
 import type { WorkingTreeFile } from "@/backend/types";
 
-/** Porcelain's NUL format keeps renamed paths, whitespace and Unicode intact. */
-export async function loadWorkingTree(git: SimpleGit): Promise<WorkingTreeFile[]> {
-  const fields = (await git.raw(["status", "--porcelain=v1", "-z", "--untracked-files=all"])).split(
-    "\0"
-  );
-  const files: WorkingTreeFile[] = [];
-  for (let index = 0; index < fields.length; index++) {
-    const record = fields[index]!;
-    if (!record) {
-      continue;
+/**
+ * Count each changed path once. Only the expanded row needs the names, so a graph refresh can
+ * skip over them without allocating strings and objects for every file. A rename or copy in
+ * either status column has one extra NUL-terminated field, the original name.
+ */
+export async function countChangedEntries(
+  git: SimpleGit,
+  visit?: (status: string, path: string, oldPath: string) => void
+) {
+  const output = await git.raw(["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
+  let count = 0;
+  for (let start = 0; start < output.length;) {
+    const end = output.indexOf("\0", start);
+    const paired = "RC".includes(output[start]!) || "RC".includes(output[start + 1]!);
+    const last = paired ? output.indexOf("\0", end + 1) : end;
+    if (end < start + 3 || last < 0) {
+      throw new Error("Unexpected git status output");
     }
-    const status = record.slice(0, 2);
-    const path = record.slice(3);
-    const oldPath = /[RC]/.test(status) ? fields[++index]! : path;
+    if (visit) {
+      const path = output.slice(start + 3, end);
+      visit(output.slice(start, start + 2), path, paired ? output.slice(end + 1, last) : path);
+    }
+    count++;
+    start = last + 1;
+  }
+  return count;
+}
+
+export async function loadWorkingTree(git: SimpleGit): Promise<WorkingTreeFile[]> {
+  const files: WorkingTreeFile[] = [];
+  await countChangedEntries(git, (status, path, oldPath) => {
     if (["DD", "AU", "UD", "UA", "DU", "AA", "UU"].includes(status)) {
       files.push({ path, oldPath, status, group: "conflicts" });
     } else if (status === "??") {
@@ -38,6 +55,6 @@ export async function loadWorkingTree(git: SimpleGit): Promise<WorkingTreeFile[]
         });
       }
     }
-  }
+  });
   return files;
 }

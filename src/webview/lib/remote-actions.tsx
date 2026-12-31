@@ -11,7 +11,7 @@ import { beginActivity, finishActivity, reportUnseenFailure } from "@/webview/li
 import { confirmRepositoryAction, requestRepositoryQuery } from "@/webview/lib/repository-actions";
 import { dialog, selectedRepo } from "@/webview/lib/stores";
 import { vscode } from "@/webview/lib/vscode";
-import { backgroundAction } from "@/webview/lib/workspace-actions";
+import { reaches } from "@/webview/lib/workspace-actions";
 import type { ActionCommand, DialogState } from "@/webview/types";
 import { format } from "@/webview/utils/format";
 
@@ -96,6 +96,8 @@ function usesNetwork(command: RemoteCommand) {
       return (
         action.kind === "fetch" ||
         action.kind === "deleteRemoteRef" ||
+        // Updating a submodule clones or fetches it first.
+        (action.kind === "submodule" && action.operation !== "sync") ||
         (action.kind === "addRemote" && action.fetch) ||
         (action.kind === "sync" && action.operation === "push")
       );
@@ -125,17 +127,19 @@ export function sendRemoteAction(
     options.onComplete?.(window.l10n.unableToRunGitAction);
     return;
   }
-  const entry = beginActivity(command, repo, message);
+  // Git Activity offers the same stop, for work without a dialog or whose dialog was hidden.
+  const stop = usesNetwork(command)
+    ? {
+        onCancel: () =>
+          vscode.postMessage({ command: "cancelAction", repo, requestId: command.requestId })
+      }
+    : {};
+  const entry = beginActivity(command, repo, message, stop);
   if (!options.background) {
     openRunningDialog(entry.title, {
       detail: [repo, entry.detail].filter(Boolean).join("\n"),
       started: entry.started,
-      ...(usesNetwork(command)
-        ? {
-            onCancel: () =>
-              vscode.postMessage({ command: "cancelAction", repo, requestId: command.requestId })
-          }
-        : {})
+      ...stop
     });
   }
   pendingActions.set(command.requestId, {
@@ -152,19 +156,24 @@ export function sendRemoteAction(
 
 const send = sendRemoteAction;
 
-export function actionMutates(message: ActionResponse) {
-  const pending = message.requestId ? pendingActions.get(message.requestId) : undefined;
-  return (
-    message.requestId === undefined ||
-    (pending !== undefined && (pending.mutates ?? !pending.background))
-  );
-}
-
-/** The repository shown when the action behind an answer was sent, while it is still in flight. */
-export function actionViewRepo(message: ActionResponse): string | undefined {
-  return message.requestId === undefined
-    ? undefined
-    : pendingActions.get(message.requestId)?.viewRepo;
+/**
+ * What the answer calls for reading again, if the action may have changed something: the graph,
+ * when the repository shown now is one it can have changed, wherever the user was when it was
+ * sent; otherwise only what lists the other repositories. An action of the graph's own that was
+ * sent elsewhere, such as to a submodule's parent, counts for the repository it was sent from.
+ */
+export function readAgainAfter(message: ActionResponse): "graph" | "others" | null {
+  if (message.requestId === undefined) {
+    return "graph";
+  }
+  const pending = pendingActions.get(message.requestId);
+  if (pending === undefined || !(pending.mutates ?? !pending.background)) {
+    return null;
+  }
+  const shown = selectedRepo.value;
+  return reaches(pending.repo, shown) || (pending.background !== true && pending.viewRepo === shown)
+    ? "graph"
+    : "others";
 }
 
 /** Ignore a late result after the user changes repositories or opens another dialog. */
@@ -398,22 +407,32 @@ export function handleLoadRemotes(message: QueryResult<"loadRemotes">) {
       ],
       action: window.l10n.previewPull,
       source,
-      onSubmit: async ([selectedRemote, destination]) => {
-        openRunningDialog(window.l10n.fetching);
-        const owner = dialog.value;
-        const error = await backgroundAction(repo, { kind: "fetch", remote: selectedRemote });
-        if (selectedRepo.value !== repo || dialog.value !== owner) {
-          return;
-        }
-        if (error) {
-          openErrorDialog(window.l10n.unableToRunGitAction, error);
-          return;
-        }
-        openSync(repo, branchName, selectedRemote, destination, {
-          operation: "pull",
-          setUpstream: false,
-          force: false
-        });
+      onSubmit: ([selectedRemote, destination]) => {
+        let running: DialogState | null = null;
+        send(
+          {
+            command: "repositoryAction",
+            requestId,
+            action: { kind: "fetch", remote: selectedRemote }
+          },
+          repo,
+          window.l10n.fetching,
+          {
+            onComplete: (error) => {
+              // Once its dialog was hidden, the fetch is all there is: no review takes the place
+              // of what the user is doing now. A failure is shown as any other action's.
+              if (error !== null || selectedRepo.value !== repo || dialog.value !== running) {
+                return;
+              }
+              openSync(repo, branchName, selectedRemote, destination, {
+                operation: "pull",
+                setUpstream: false,
+                force: false
+              });
+            }
+          }
+        );
+        running = dialog.value;
       }
     });
   }

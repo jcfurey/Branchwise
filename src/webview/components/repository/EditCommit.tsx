@@ -4,6 +4,7 @@ import type { AmendPlan, EditPlan } from "@/backend/types";
 import { abbrevCommit } from "@/backend/utils/string";
 import { Button } from "@/webview/components/ui/Button";
 import { openContentDialog } from "@/webview/lib/actions";
+import { keepDraft, takeDraft } from "@/webview/lib/editor-draft";
 import {
   repositoryState,
   requestRepositoryQuery,
@@ -71,7 +72,7 @@ export function Consequences({ plan }: { plan: EditPlan }) {
 }
 
 export function RewordEditor({ plan, repo }: { plan: EditPlan; repo: string }) {
-  const [message, setMessage] = useState(plan.message);
+  const [message, setMessage] = useState(() => takeDraft<string>(repo, plan) ?? plan.message);
   // An empty message is refused, and an unchanged one would rewrite history for nothing.
   const blocked = !message.trim() || message.trimEnd() === plan.message;
   useUnsavedWork(message !== plan.message);
@@ -81,7 +82,11 @@ export function RewordEditor({ plan, repo }: { plan: EditPlan; repo: string }) {
       onSubmit={(event) => {
         event.preventDefault();
         if (!blocked) {
-          sendRepositoryAction({ kind: "reword", plan, message }, repo);
+          sendRepositoryAction({ kind: "reword", plan, message }, repo, (error) => {
+            if (error !== null) {
+              keepDraft(repo, plan, message);
+            }
+          });
         }
       }}
     >

@@ -634,6 +634,26 @@ describe("Dropdown panel", () => {
     expect(view.onChange).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["while composing", { isComposing: true }],
+    // The key that starts a composition comes before it, and has this code alone.
+    ["with the input method's key code", { keyCode: 229 }]
+  ])("leaves the keys to the input method %s", (_name, init) => {
+    const view = mount({ options: same("main", "feature/a", "feature/b"), value: "main" });
+    view.open();
+    view.type("fea");
+    expect(view.active()).toBe("feature/a");
+    for (const key of ["ArrowDown", "End", "Enter", "Escape", "Tab"]) {
+      expect(view.press(key, init).defaultPrevented, key).toBe(false);
+      expect(view.active(), key).toBe("feature/a");
+    }
+    expect(view.combobox()!.value).toBe("fea");
+    expect(view.onChange).not.toHaveBeenCalled();
+    // The same key once the text is committed is the list's again.
+    view.press("Enter");
+    expect(view.onChange).toHaveBeenCalledExactlyOnceWith("feature/a");
+  });
+
   it("closes with Tab and lets the browser move focus", () => {
     const view = mount({ options: same("a1", "a2"), value: "a1" });
     for (const shiftKey of [false, true]) {

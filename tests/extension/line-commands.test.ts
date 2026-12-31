@@ -202,6 +202,22 @@ describe("Show Line's Commit in Graph", () => {
     expect(title).toBe("a.txt (Uncommitted changes)");
   });
 
+  it.each([
+    // VS Code's image preview reads files, so it can only fail to show the version at HEAD.
+    ["drawing.svg", { preview: true, override: false }],
+    ["a.txt", { preview: true }]
+  ])("shows the changes of %s in an editor that can show them", async (name, options) => {
+    const repo = newRepo();
+    commitFile(repo, name, "<svg/>\n", "first");
+    mocks.info.mockResolvedValueOnce("Show Uncommitted Changes");
+    openEditor(fileUri(path.join(repo, name)), "<svg></svg>\n", at(1), at(1), true);
+
+    await run("branchwise.showLineCommit");
+
+    await vi.waitFor(() => expect(mocks.executeCommand).toHaveBeenCalledOnce());
+    expect(mocks.executeCommand.mock.calls[0]![4]).toEqual(options);
+  });
+
   it("opens nothing when the offer is dismissed", async () => {
     const repo = newRepo();
     commitFile(repo, "a.txt", FIVE, "first");

@@ -42,25 +42,44 @@ type BuiltInGit = {
   getAPI(version: 1): { git?: { path?: unknown } } | undefined;
 };
 
+/** Which executable the built-in Git extension found, or undefined when it cannot say. */
+async function askGitExtension(): Promise<string | undefined> {
+  try {
+    const extension = vscode.extensions.getExtension<BuiltInGit | undefined>("vscode.git");
+    if (extension === undefined) {
+      return undefined;
+    }
+    const api = extension.isActive ? extension.exports : await extension.activate();
+    // getAPI throws when the user disabled the extension with `git.enabled: false`.
+    const found = api?.getAPI(1)?.git?.path;
+    return typeof found === "string" && found !== "" ? found : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The lookup under way, if any. Until it ends, `gitPath` may name a Git that is not there. */
+let gitPathLookup: Promise<void> | undefined;
+
 /**
  * Ask the built-in Git extension which executable it found, so the graph runs the same Git as
  * Source Control. Any failure leaves `gitPath` to the `git.path` setting. Never rejects: activation
  * starts this without waiting for it.
  */
-export async function resolveBuiltInGitPath(): Promise<void> {
-  let found: unknown;
-  try {
-    const extension = vscode.extensions.getExtension<BuiltInGit | undefined>("vscode.git");
-    if (extension !== undefined) {
-      const api = extension.isActive ? extension.exports : await extension.activate();
-      // getAPI throws when the user disabled the extension with `git.enabled: false`.
-      found = api?.getAPI(1)?.git?.path;
-    }
-  } catch {
-    found = undefined;
-  }
-  builtInGitPath = typeof found === "string" && found !== "" ? found : undefined;
+export function resolveBuiltInGitPath(): Promise<void> {
+  const lookup = askGitExtension().then((found) => {
+    builtInGitPath = found;
+    gitPathLookup = undefined;
+  });
+  gitPathLookup = lookup;
+  return lookup;
 }
+
+/**
+ * Settles once `gitPath` is certain; undefined when it is already. Only what VS Code asks for
+ * while a window opens can come before that, such as the documents of a restored diff.
+ */
+export const gitPathSettled = (): Promise<void> | undefined => gitPathLookup;
 
 /**
  * The executable named by VS Code's `git.path` setting, which holds one path or a list of them.

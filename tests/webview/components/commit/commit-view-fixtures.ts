@@ -3,6 +3,7 @@ import { vi } from "vitest";
 import type { HistoryEntry } from "@/backend/types";
 import type { LocalizedStrings } from "@/old-extension/l10n/webviewL10n";
 import type { WebviewConfig } from "@/types";
+import type { TableRows } from "@/webview/components/commit/CommitRow";
 import { getWebviewConfig, updateWebviewConfig } from "@/webview/lib/webview-config";
 
 /** A history row whose subject names it, dated at the epoch unless `more` says otherwise. */
@@ -21,6 +22,14 @@ export function entry(
     refs: [],
     ...more
   };
+}
+
+/** What a table that shows `rows` hands to each of its rows. */
+export function tableOf(
+  rows: Array<HistoryEntry>,
+  messages: TableRows["messages"] = new Map()
+): { readonly current: TableRows } {
+  return { current: { rows, messages } };
 }
 
 /** Install webview strings: `overrides` where given, and each other key reading as its name. */

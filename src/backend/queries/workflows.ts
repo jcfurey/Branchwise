@@ -1,12 +1,13 @@
 import path from "node:path";
 
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
+import type { SimpleGit, StatusResult } from "simple-git";
 
 import { gitClientFactory } from "@/backend/gitClient";
 import { compareCommits, loadComparison, loadHistory } from "@/backend/queries/history";
 import { loadOperationKind, loadWorktrees } from "@/backend/queries/repository";
 import { submoduleLinks } from "@/backend/queries/workspace";
+import { loadHeldBranches } from "@/backend/queries/worktrees";
 import type {
   BulkSkipReason,
   BulkSyncPlan,
@@ -183,11 +184,21 @@ export async function loadUpstreamPlan(git: SimpleGit) {
 }
 
 /**
+ * Whether anything but untracked files has uncommitted changes, which stops a fast-forward. Git
+ * itself keeps one from replacing an untracked file, and the others have nothing to do with it.
+ * The untracked files are left out here rather than by `git status --untracked-files=no`, since
+ * that also hides those inside a submodule, which a file taking its place would delete.
+ */
+export function hasTrackedChanges(status: StatusResult) {
+  return status.files.some((file) => file.index !== "?");
+}
+
+/**
  * What a pull or push across the workspace would do here, and what it leaves alone and why.
- * Nothing is forced and nothing merges: a pull only fast-forwards the checked-out branch, on a
- * clean work tree, to the upstream already fetched; a push only sends the branches whose
- * remote upstream they are strictly ahead of. A merge, rebase, pick or bisect stopped partway
- * skips the whole repository.
+ * Nothing is forced and nothing merges: a pull only fast-forwards the checked-out branch, without
+ * uncommitted changes to tracked files, to the upstream already fetched; a push only sends the
+ * branches whose remote upstream they are strictly ahead of, and none to a shared branch with
+ * another name. A merge, rebase, pick or bisect stopped partway skips the whole repository.
  */
 export async function loadBulkSyncPlan(
   git: SimpleGit,
@@ -202,7 +213,7 @@ export async function loadBulkSyncPlan(
     loadOperationKind(git),
     git.raw([
       "for-each-ref",
-      `--format=${SYNC_REF}%00%(upstream:track)%00%(HEAD)`,
+      `--format=${SYNC_REF}%00%(upstream:track)%00%(HEAD)%00%(symref)`,
       "refs/heads/",
       "refs/remotes/"
     ])
@@ -213,13 +224,18 @@ export async function loadBulkSyncPlan(
     return plan;
   };
   const tips = new Map<string, string>();
+  /** The remotes' default branches, by their remote-tracking refs. */
+  const defaults = new Set<string>();
   const branches: ReturnType<typeof syncBranch>[] = [];
   for (const line of refs.split("\n")) {
     if (line.startsWith("refs/heads/")) {
       branches.push(syncBranch(line));
     } else if (line.startsWith("refs/remotes/")) {
-      const [ref, tip] = line.split("\0", 2);
-      tips.set(ref!, tip!);
+      const fields = line.split("\0");
+      tips.set(fields[0]!, fields[1]!);
+      if (fields[0]!.endsWith("/HEAD") && fields[7]) {
+        defaults.add(fields[7]);
+      }
     }
   }
   const here = branches.find((branch) => branch.current);
@@ -244,7 +260,7 @@ export async function loadBulkSyncPlan(
     return plan;
   }
   if (status !== null) {
-    if (!status.isClean()) {
+    if (hasTrackedChanges(status)) {
       return skip(current, "uncommitted");
     }
     if (current === "") {
@@ -268,6 +284,17 @@ export async function loadBulkSyncPlan(
   if (current !== "" && here !== undefined && !here.upstream) {
     skip(current, "noUpstream");
   }
+  const followers = Map.groupBy(branches, (branch) => branch.upstream);
+  /**
+   * Whether the branch follows a remote branch that is not its own, as one does that was started
+   * with `git checkout -b feature origin/main`. A plain `git push` refuses to send it there. A
+   * branch that is merely published under another name has that remote branch to itself.
+   */
+  const followsShared = ({ name, remoteBranch, upstream }: (typeof branches)[number]) =>
+    name !== remoteBranch &&
+    (defaults.has(upstream) ||
+      ["main", "master"].includes(remoteBranch) ||
+      followers.get(upstream)!.length > 1);
   for (const branch of branches) {
     if (!branch.upstream) {
       continue;
@@ -277,6 +304,8 @@ export async function loadBulkSyncPlan(
       skip(branch.name, "upstreamGone");
     } else if (branch.ahead && branch.behind) {
       skip(branch.name, "diverged");
+    } else if (branch.ahead && followsShared(branch)) {
+      skip(branch.name, "sharedUpstream");
     } else if (branch.ahead) {
       include(branch, remoteHead);
     }
@@ -289,17 +318,24 @@ export async function loadBulkSyncPlan(
 
 export async function loadCleanupPlan(git: SimpleGit): Promise<CleanupPlan> {
   const base = await resolveCommit(git, "HEAD");
-  const [worktrees, refs, defaults] = await Promise.all([
+  const [worktrees, held, refs, defaults] = await Promise.all([
     loadWorktrees(git),
+    loadHeldBranches(git),
     git.raw([
       "for-each-ref",
       "--merged=" + base,
-      "--format=%(refname:lstrip=2)%00%(objectname)",
+      "--format=%(refname:lstrip=2)%00%(objectname)%00%(symref)",
       "refs/heads/"
     ]),
     git.raw(["for-each-ref", "--format=%(symref)", "refs/remotes/"])
   ]);
-  const protectedBranches = new Set(["main", "master", ...worktrees.map((item) => item.branch)]);
+  const protectedBranches = new Set([
+    "main",
+    "master",
+    ...worktrees.map((item) => item.branch),
+    ...held.here,
+    ...held.elsewhere
+  ]);
   const remotes = await git.getRemotes();
   for (const ref of defaults.trim().split("\n")) {
     const remote = remotes
@@ -317,8 +353,9 @@ export async function loadCleanupPlan(git: SimpleGit): Promise<CleanupPlan> {
       .split("\n")
       .filter(Boolean)
       .flatMap((line) => {
-        const [name = "", hash = ""] = line.split("\0");
-        return protectedBranches.has(name) ? [] : [{ name, hash }];
+        const [name = "", hash = "", target = ""] = line.split("\0");
+        // Deleting a symbolic ref with `git update-ref` deletes the branch it points to.
+        return protectedBranches.has(name) || target !== "" ? [] : [{ name, hash }];
       })
   };
 }
@@ -326,14 +363,15 @@ export async function loadCleanupPlan(git: SimpleGit): Promise<CleanupPlan> {
 /**
  * The local branches whose upstream has commits they lack, split into those that can move
  * forward to their upstream and those that cannot: a branch with commits of its own has
- * diverged, a branch checked out in another worktree would leave that worktree behind its
- * branch, and the branch checked out here moves only with a clean work tree.
+ * diverged, a branch that another worktree has checked out, or returns to after a rebase or
+ * bisect, would change under that worktree, and the branch checked out here moves only without
+ * uncommitted changes to tracked files.
  */
 export async function loadFastForwardPlan(git: SimpleGit): Promise<FastForwardPlan> {
-  const [branches, refs, worktrees, status] = await Promise.all([
+  const [branches, refs, worktrees, held, status] = await Promise.all([
     git.raw([
       "for-each-ref",
-      "--format=%(refname:lstrip=2)%00%(objectname)%00%(upstream)%00%(upstream:short)%00%(upstream:track)",
+      "--format=%(refname:lstrip=2)%00%(objectname)%00%(upstream)%00%(upstream:short)%00%(upstream:track)%00%(symref)",
       "refs/heads/"
     ]),
     git.raw([
@@ -343,6 +381,7 @@ export async function loadFastForwardPlan(git: SimpleGit): Promise<FastForwardPl
       "refs/remotes/"
     ]),
     loadWorktrees(git),
+    loadHeldBranches(git),
     git.status()
   ]);
   const hashOf = new Map(
@@ -353,23 +392,25 @@ export async function loadFastForwardPlan(git: SimpleGit): Promise<FastForwardPl
   );
   const here = status.detached ? "" : (status.current ?? "");
   const elsewhere = new Set(
-    worktrees
-      .map((worktree) => worktree.branch)
-      .filter((branch) => branch !== "" && branch !== here)
+    [...worktrees.map((worktree) => worktree.branch), ...held.elsewhere].filter(
+      (branch) => branch !== "" && branch !== here
+    )
   );
   const plan: FastForwardPlan = { branches: [], skipped: [] };
   for (const line of branches.split("\n").filter(Boolean)) {
-    const [name = "", from = "", upstreamRef = "", upstream = "", track = ""] = line.split("\0");
+    const [name = "", from = "", upstreamRef = "", upstream = "", track = "", target = ""] =
+      line.split("\0");
     const to = hashOf.get(upstreamRef);
     const behind = Number(track.match(/behind (\d+)/)?.[1] ?? 0);
-    if (to === undefined || behind === 0) {
+    // Moving a symbolic ref with `git update-ref` moves the branch it points to, checked out or not.
+    if (to === undefined || behind === 0 || target !== "") {
       continue;
     }
     if (/ahead \d+/.test(track)) {
       plan.skipped.push({ name, upstream, reason: "diverged" });
     } else if (elsewhere.has(name)) {
       plan.skipped.push({ name, upstream, reason: "worktree" });
-    } else if (name === here && !status.isClean()) {
+    } else if (name === here && hasTrackedChanges(status)) {
       plan.skipped.push({ name, upstream, reason: "uncommitted" });
     } else {
       plan.branches.push({ name, upstream, from, to, behind, current: name === here });

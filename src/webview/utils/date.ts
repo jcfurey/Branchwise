@@ -1,5 +1,6 @@
 import type { HistoryEntry } from "@/backend/types";
 import { UNCOMMITTED_CHANGES } from "@/webview/constants";
+import { now } from "@/webview/lib/clock";
 import { getWebviewConfig } from "@/webview/lib/webview-config";
 
 /** The date cell of a commit row: `value` is shown, `title` is its tooltip. */
@@ -106,9 +107,11 @@ function toDate(seconds: number): Date | null {
  * up, in the largest unit it has reached, so both directions read alike. A count that rounds
  * up to the next unit's size moves to that unit: "60 minutes" reads "1 hour". An age that
  * rounds to nothing reads as past, since commits a moment ahead come from a skewed clock.
+ *
+ * A render, `computed` or effect that calls this runs again each time the page's clock turns.
  */
 function relativeTo(date: Date, locale: string): string {
-  const age = (Date.now() - date.getTime()) / 1000;
+  const age = (now() - date.getTime()) / 1000;
   const magnitude = Math.abs(age);
 
   // The largest unit the age has reached, or seconds while it is under one.
@@ -133,7 +136,10 @@ function relativeTo(date: Date, locale: string): string {
   ).format(signed, unit.name);
 }
 
-/** How long ago a Git timestamp in seconds was, such as "3 days ago", in the display language. */
+/**
+ * How long ago a Git timestamp in seconds was, such as "3 days ago", in the display language. What
+ * shows it is drawn again as the time passes.
+ */
 export function getRelativeDate(seconds: number): string {
   const date = toDate(seconds);
   return date === null ? window.l10n.unknownDate : relativeTo(date, getWebviewConfig().locale);
@@ -169,9 +175,10 @@ export function getFullDate(seconds: number): string {
 
 /**
  * The date cell of a commit with a Git timestamp in seconds. The tooltip always holds the
- * day and a 24-hour time; the `dateFormat` setting decides what the cell shows.
+ * day and a 24-hour time; the `dateFormat` setting decides what the cell shows. A caller that has
+ * the date's `getRelativeDate` already passes it as `age`, and follows the time through that.
  */
-export function getCommitDate(seconds: number): CommitDate {
+export function getCommitDate(seconds: number, age?: string): CommitDate {
   const date = toDate(seconds);
   if (date === null) {
     const unknown = window.l10n.unknownDate;
@@ -187,7 +194,7 @@ export function getCommitDate(seconds: number): CommitDate {
     case "Date Only":
       return { title, value: dayText };
     case "Relative":
-      return { title, value: relativeTo(date, locale) };
+      return { title, value: age ?? relativeTo(date, locale) };
     default:
       // "Date & Time", and whatever else a hand-edited setting holds.
       return { title, value: title };

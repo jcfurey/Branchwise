@@ -11,7 +11,7 @@ import { DROP_TARGET_CLASS, refDragAttributes } from "@/webview/lib/drag-drop";
 import { checkoutBranchAction, refMenu, refMenuSource } from "@/webview/lib/menus";
 import { checkedOutName, repositoryState } from "@/webview/lib/repository-actions";
 import { activeSource } from "@/webview/lib/stores";
-import { branchWorktree } from "@/webview/lib/worktrees";
+import { branchWorktree, checkedOutElsewhere } from "@/webview/lib/worktrees";
 import { getRelativeDate } from "@/webview/utils/date";
 import { counted } from "@/webview/utils/format";
 
@@ -141,8 +141,9 @@ export function RefLabel({
       onClick={(event) => event.stopPropagation()}
       onDblClick={(event) => {
         event.stopPropagation();
-        // The checked-out branch is where it should be already.
-        if (!active) {
+        // The checked-out branch is where it should be already, and Git refuses to check out a
+        // branch that another worktree has.
+        if (!active && !(gitRef.type === "head" && checkedOutElsewhere(gitRef.name))) {
           checkoutBranchAction(gitRef);
         }
       }}

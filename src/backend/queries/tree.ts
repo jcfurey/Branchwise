@@ -18,15 +18,18 @@ const KINDS: Record<string, TreeEntry["kind"]> = {
   "160000": "submodule"
 };
 
-/** `<mode> SP <type> SP <object> SP+ <size>` before the tab, as `ls-tree --long` prints it. */
-const RECORD = /^([0-7]{6}) ([a-z]+) ([0-9a-f]{40,64}) +(\d+|-)$/;
+/** `<mode> SP <type> SP <object>` before the tab, then `SP+ <size>` with `ls-tree --long`. */
+const RECORD = /^([0-7]{6}) ([a-z]+) ([0-9a-f]{40,64})(?: +(\d+|-))?$/;
 
 /**
- * One NUL-terminated record of `git ls-tree -z --long`, with the object it names, or null for
- * anything that is not a file, a symbolic link or a submodule. The path is everything after the
- * first tab, taken as it is: with `-z`, Git neither quotes nor escapes it.
+ * One NUL-terminated record of `git ls-tree -z`, with the object it names and, with `--long`,
+ * the size of its contents, or null for anything that is not a file, a symbolic link or a
+ * submodule. The path is everything after the first tab, taken as it is: with `-z`, Git neither
+ * quotes nor escapes it.
  */
-export function parseTreeRecord(record: Buffer): { entry: TreeEntry; object: string } | null {
+export function parseTreeRecord(
+  record: Buffer
+): { entry: TreeEntry; object: string; size: number | null } | null {
   const tab = record.indexOf(9);
   if (tab === -1) {
     return null;
@@ -35,28 +38,26 @@ export function parseTreeRecord(record: Buffer): { entry: TreeEntry; object: str
   if (match === null) {
     return null;
   }
-  const [, mode = "", type, object = "", size = ""] = match;
+  const [, mode = "", type, object = "", size = "-"] = match;
   const kind = KINDS[mode] ?? "file";
   if (kind === "submodule" ? type !== "commit" : type !== "blob") {
     return null;
   }
   const path = record.toString("utf8", tab + 1);
-  const entry: TreeEntry =
-    kind === "submodule"
-      ? { path, kind, size: null, commit: object }
-      : { path, kind, size: Number(size) };
-  return { entry, object };
+  const entry: TreeEntry = kind === "submodule" ? { path, kind, commit: object } : { path, kind };
+  return { entry, object, size: size === "-" ? null : Number(size) };
 }
 
 /**
  * Every file of the commit `revision` names, in Git's tree order, up to `limit` of them. Paths
- * are relative to the repository's root wherever Git runs, thanks to `--full-tree`.
+ * are relative to the repository's root wherever Git runs, thanks to `--full-tree`. Their sizes
+ * are not read: a partial clone would fetch every file it left out, one at a time, to tell them.
  */
 export async function loadTree(git: SimpleGit, revision: string, limit = TREE_LIMIT) {
   const hash = await resolveCommit(git, revision);
   const { records, more } = await readGitRecords(
     git,
-    ["ls-tree", "-r", "-z", "--full-tree", "--long", hash],
+    ["ls-tree", "-r", "-z", "--full-tree", hash],
     limit
   );
   const entries = records.flatMap((record) => parseTreeRecord(record)?.entry ?? []);
@@ -81,7 +82,7 @@ export async function readFileAt(
     1
   );
   const found = records[0] === undefined ? null : parseTreeRecord(records[0]);
-  const size = found?.entry.size ?? null;
+  const size = found?.size ?? null;
   if (found === null || found.entry.path !== file || found.entry.kind === "symlink") {
     return null;
   }

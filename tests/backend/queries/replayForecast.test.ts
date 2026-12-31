@@ -1,10 +1,11 @@
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { runRepositoryAction } from "@/backend/actions/repository";
 import { createGit } from "@/backend/gitClient";
-import { repositoryQuery } from "@/backend/queries/repository";
+import { loadRebasePlan, repositoryQuery } from "@/backend/queries/repository";
 import type { ReplayForecastQuery } from "@/backend/types";
 
 import { git, gitOutput, makeRepo } from "@tests/backend/helpers";
@@ -20,6 +21,7 @@ const forecast = async (query: {
   onto: string;
   commits?: string[];
   mainline?: number;
+  folded?: string[];
 }) => {
   const result = await repositoryQuery(createGit(repo, "git"), {
     kind: "replayForecast",
@@ -86,6 +88,50 @@ describe("a rebase", () => {
     git(["rebase", "--abort"], repo);
   });
 
+  it("names the folder when a commit conflicts without leaving a file in conflict", async () => {
+    const at = (name: string) => path.join(repo, name);
+    const lines = (name: string) =>
+      Array.from({ length: 30 }, (_, index) => `${name} ${index}\n`).join("");
+    mkdirSync(at("dir"));
+    commitFiles("two files", { "dir/a": lines("a"), "dir/b": lines("b") });
+    git(["checkout", "-q", "-b", "topic"], repo);
+    const added = commitFiles("a third", { "dir/c": "c\n" });
+    // Main moves each file to a folder of its own, so nothing says where `dir/c` belongs.
+    git(["checkout", "-q", "main"], repo);
+    mkdirSync(at("x"));
+    mkdirSync(at("y"));
+    git(["mv", "dir/a", "x"], repo);
+    git(["mv", "dir/b", "y"], repo);
+    git(["commit", "-q", "-m", "split"], repo);
+    git(["checkout", "-q", "topic"], repo);
+
+    expect(await rebaseOnto("main")).toEqual({
+      stop: { hash: added, subject: "a third", files: ["dir"] },
+      replayed: 0
+    });
+  });
+
+  it("reads a repository whose path holds the character that separates paths", async () => {
+    git(["checkout", "-q", "-b", "topic"], repo);
+    const topic = commitFiles("topic", { f: "topic\n" });
+    git(["checkout", "-q", "main"], repo);
+    commitFiles("main", { f: "main\n" });
+    git(["checkout", "-q", "topic"], repo);
+    const plain = repo;
+    repo = path.join(plain, `Q1${path.delimiter}Q2`);
+    mkdirSync(repo);
+    try {
+      renameSync(path.join(plain, ".git"), path.join(repo, ".git"));
+      git(["reset", "-q", "--hard"], repo);
+      expect(await rebaseOnto("main")).toEqual({
+        stop: { hash: topic, subject: "topic", files: ["f"] },
+        replayed: 0
+      });
+    } finally {
+      repo = plain;
+    }
+  });
+
   it("drops commits the target already has, as Git does", async () => {
     git(["checkout", "-q", "-b", "topic"], repo);
     commitFiles("same change", { f: "shared\n" });
@@ -140,6 +186,76 @@ describe("a rebase", () => {
     commitFiles("main", { f: "main\n" });
     git(["checkout", "-q", "topic"], repo);
     expect(await rebaseOnto("main")).toEqual({ stop: null, replayed: 4 });
+  });
+
+  it("leaves the commits before an earlier merge of the target where they are", async () => {
+    git(["checkout", "-q", "-b", "topic"], repo);
+    commitFiles("on topic", { f: "topic\n" });
+    git(["checkout", "-q", "main"], repo);
+    commitFiles("on main", { f: "main\n" });
+    git(["checkout", "-q", "topic"], repo);
+    expect(() => git(["merge", "main"], repo)).toThrow();
+    const merge = commitFiles("merge main", { f: "both\n" });
+    git(["checkout", "-q", "main"], repo);
+    commitFiles("later", { g: "later\n" });
+    git(["checkout", "-q", "topic"], repo);
+
+    // Git picks "on topic" onto its old parent again, and then repeats the merge.
+    expect(await rebaseOnto("main")).toEqual({
+      stop: { hash: merge, subject: "merge main", files: ["f"] },
+      replayed: 1
+    });
+    expect(() => git(["rebase", "--rebase-merges", "main"], repo)).toThrow();
+    expect(realStop().files).toEqual(["f"]);
+    const done = readFileSync(path.join(repo, ".git", "rebase-merge", "done"), "utf8");
+    expect(done.trim().split("\n").at(-1)).toContain(`merge -C ${merge.slice(0, 7)}`);
+    git(["rebase", "--abort"], repo);
+  });
+
+  it("replays a merged branch before the line it was merged into", async () => {
+    git(["checkout", "-q", "-b", "topic"], repo);
+    commitFiles("on topic", { f: "topic\n" });
+    git(["checkout", "-q", "-b", "side", "main"], repo);
+    const side = commitFiles("on side", { s: "side\n" });
+    git(["checkout", "-q", "topic"], repo);
+    git(["merge", "-q", "-m", "merge side", "side"], repo);
+    git(["checkout", "-q", "main"], repo);
+    commitFiles("on main", { f: "main\n", s: "main\n" });
+    git(["checkout", "-q", "topic"], repo);
+
+    // Both lines conflict with main, and Git stops in the merged one.
+    expect(await rebaseOnto("main")).toEqual({
+      stop: { hash: side, subject: "on side", files: ["s"] },
+      replayed: 0
+    });
+    expect(() => git(["rebase", "--rebase-merges", "main"], repo)).toThrow();
+    expect(realStop().files).toEqual(["s"]);
+    git(["rebase", "--abort"], repo);
+  });
+
+  it("keeps commits that share no history with the target, and merges them again", async () => {
+    git(["checkout", "-q", "--orphan", "other"], repo);
+    const other = commitFiles("other", { f: "other\n" });
+    const [onto, base] = [other, gitOutput(["rev-parse", "main"], repo)];
+    git(["checkout", "-q", "-b", "topic", "main"], repo);
+    commitFiles("topic", { t: "t\n" });
+
+    // Git starts at the first commit of each history as it is.
+    expect(await rebaseOnto(onto)).toEqual({ stop: null, replayed: 2 });
+    git(["rebase", "-q", "--rebase-merges", onto], repo);
+    expect(gitOutput(["rev-parse", "topic^"], repo)).toBe(base);
+
+    git(["checkout", "-q", "other"], repo);
+    git(["rm", "-q", "-f", "f"], repo);
+    commitFiles("moved", { o: "o\n" });
+    git(["checkout", "-q", "topic"], repo);
+    git(["merge", "-q", "--allow-unrelated-histories", "-m", "both", "other"], repo);
+    git(["checkout", "-q", "main"], repo);
+    commitFiles("on main", { m: "m\n" });
+    git(["checkout", "-q", "topic"], repo);
+    expect(await rebaseOnto("main")).toEqual({ stop: null, replayed: 4 });
+    git(["rebase", "-q", "--rebase-merges", "main"], repo);
+    expect(gitOutput(["ls-files"], repo)).toBe("f\nm\no\nt");
   });
 
   it("replays nothing onto a commit the branch already contains", async () => {
@@ -217,6 +333,90 @@ describe("a revert", () => {
     expect(() => git(["revert", "--no-edit", first], repo)).toThrow();
     expect(realStop().files).toEqual(["f"]);
     git(["revert", "--abort"], repo);
+  });
+});
+
+describe("a commit that would change nothing", () => {
+  /** A real `command` stops after the commit `last` with nothing in conflict, and is given up. */
+  const reallyStops = (command: string[], last: string) => {
+    expect(() => git(command, repo)).toThrow();
+    expect(gitOutput(["log", "-1", "--format=%s"], repo)).toBe(last);
+    expect(realStop().files).toEqual([]);
+    git([command[0]!, "--abort"], repo);
+  };
+
+  it("stops a cherry-pick of a change the branch already has", async () => {
+    const base = head();
+    const commits = [
+      commitFiles("a", { a: "a\n" }),
+      commitFiles("b", { b: "b\n" }),
+      commitFiles("c", { c: "c\n" })
+    ];
+    git(["checkout", "-q", "-b", "topic", base], repo);
+    commitFiles("b, picked", { b: "b\n" });
+    const before = snapshot();
+    expect(await forecast({ mode: "pick", onto: "HEAD", commits })).toEqual({
+      stop: { hash: commits[1], subject: "b", files: [], empty: true },
+      replayed: 1
+    });
+    expect(snapshot()).toEqual(before);
+    reallyStops(["cherry-pick", ...commits], "a");
+  });
+
+  it("stops a revert of a change that is already undone", async () => {
+    const first = commitFiles("first", { f: "1\n" });
+    commitFiles("first, undone", { f: "x" });
+    const second = commitFiles("second", { g: "g\n" });
+    expect(await forecast({ mode: "revert", onto: "HEAD", commits: [second, first] })).toEqual({
+      stop: { hash: first, subject: "first", files: [], empty: true },
+      replayed: 1
+    });
+    reallyStops(["revert", "--no-edit", second, first], 'Revert "second"');
+  });
+
+  it("stops a rebase that drops a commit but keeps its revert, unless that is folded", async () => {
+    const base = head();
+    const kept = commitFiles("kept", { a: "a\n" });
+    commitFiles("dropped", { f: "1\n" });
+    const undone = commitFiles("undone", { f: "x" });
+    const last = commitFiles("last", { b: "b\n" });
+    const commits = [kept, undone, last];
+    expect(await forecast({ mode: "pick", onto: base, commits })).toEqual({
+      stop: { hash: undone, subject: "undone", files: [], empty: true },
+      replayed: 1
+    });
+    const rebase = async (action: "pick" | "fixup") => {
+      const plan = await loadRebasePlan(createGit(repo, "git"), base);
+      plan.entries[1]!.action = "drop";
+      plan.entries[2]!.action = action;
+      await runRepositoryAction(createGit(repo, "git"), { kind: "interactiveRebase", plan });
+    };
+    await expect(rebase("pick")).rejects.toThrow();
+    expect(realStop().files).toEqual([]);
+    expect(gitOutput(["log", "-1", "--format=%s"], repo)).toBe("kept");
+    git(["rebase", "--abort"], repo);
+
+    // Folding it into the commit before it leaves that one as it is, which Git accepts.
+    expect(await forecast({ mode: "pick", onto: base, commits, folded: [undone] })).toEqual({
+      stop: null,
+      replayed: 3
+    });
+    await rebase("fixup");
+    expect(gitOutput(["log", "-2", "--format=%s"], repo)).toBe("last\nkept");
+  });
+
+  it("goes past a commit that never changed anything", async () => {
+    const base = head();
+    const first = commitFiles("first", { a: "a\n" });
+    git(["commit", "-q", "--allow-empty", "-m", "empty"], repo);
+    const empty = head();
+    const last = commitFiles("last", { b: "b\n" });
+    git(["checkout", "-q", "-b", "topic", base], repo);
+    commitFiles("moved on", { c: "c\n" });
+    expect(await forecast({ mode: "pick", onto: "HEAD", commits: [first, empty, last] })).toEqual({
+      stop: null,
+      replayed: 3
+    });
   });
 });
 

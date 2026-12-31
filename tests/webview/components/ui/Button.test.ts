@@ -97,4 +97,28 @@ describe("Button", () => {
     draw({ disabled: true, onClick }).click();
     expect(onClick).not.toHaveBeenCalled();
   });
+
+  it("ignores clicks and submits nothing while busy, but keeps the keyboard", () => {
+    const onSubmit = vi.fn((event: Event) => event.preventDefault());
+    const onClick = vi.fn();
+    const form = (busy: boolean) =>
+      h("form", { onSubmit }, h(Button, { type: "submit", busy, onClick }, "Send"));
+    render(form(false), host);
+    const button = host.querySelector("button")!;
+    button.focus();
+    expect(button.hasAttribute("aria-disabled")).toBe(false);
+
+    render(form(true), host);
+    expect(document.activeElement).toBe(button);
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    button.click();
+    expect(onClick).not.toHaveBeenCalled();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    render(form(false), host);
+    button.click();
+    expect(onClick).toHaveBeenCalledOnce();
+    expect(onSubmit).toHaveBeenCalledOnce();
+  });
 });

@@ -147,6 +147,28 @@ describe("hidden branch patterns in the graph", () => {
     expect(labels(commits)).toEqual(["head:main"]);
   });
 
+  it("hides a remote's default branch together with the remote's HEAD that points at it", async () => {
+    git(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/feature"], repo);
+    try {
+      const { commits } = await graph(["feature"]);
+      expect(hashes(commits)).not.toContain(tips["origin/feature"]);
+      expect(labels(commits)).not.toContain("remote:origin/HEAD");
+      const { entries } = await loadHistory(createGit(repo, "git"), searchAll, 0, {
+        hiddenBranchPatterns: ["feature"]
+      });
+      expect(entries.map((entry) => entry.hash)).not.toContain(tips["origin/feature"]);
+
+      // Chosen in the header, the branch stays, and so does the HEAD that names it.
+      const chosen = await graph(["feature"], { shownBranch: "remotes/origin/feature" });
+      expect(hashes(chosen.commits)).toContain(tips["origin/feature"]);
+      expect(labels(chosen.commits)).toEqual(
+        expect.arrayContaining(["remote:origin/HEAD", "remote:origin/feature"])
+      );
+    } finally {
+      git(["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"], repo);
+    }
+  });
+
   it("combines with hidden remotes and the remote switch", async () => {
     const hiddenRemote = await loadCommits(createGit(repo, "git"), {
       branchName: "",
