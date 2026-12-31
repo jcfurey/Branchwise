@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import { createViewCommand } from "@/extension/view-command";
+import { listRepos } from "@/extension/workspace-scan";
 
 type PageListener = (message: unknown) => void;
 
@@ -18,6 +19,7 @@ const world = vi.hoisted(() => {
     createPanel: vi.fn(),
     workTreeRoot: vi.fn(),
     addSessionRepo: vi.fn(),
+    findGitRepos: vi.fn(),
     notify: vi.fn(),
     createHtml: vi.fn(),
     createMessageProtocol: vi.fn(),
@@ -30,6 +32,7 @@ const world = vi.hoisted(() => {
 });
 
 vi.mock("vscode", () => ({
+  workspace: { workspaceFolders: [] },
   window: {
     get activeTextEditor() {
       return world.editorColumn === undefined ? undefined : { viewColumn: world.editorColumn };
@@ -43,7 +46,11 @@ vi.mock("@/extension/config", () => ({
   extConfig: { gitPath: () => "/usr/bin/git", tabIconColourTheme: () => world.iconTheme }
 }));
 vi.mock("@/backend/utils/git", () => ({ workTreeRoot: world.workTreeRoot }));
-vi.mock("@/extension/workspace-scan", () => ({ addSessionRepo: world.addSessionRepo }));
+vi.mock("@/backend/queries/repoSearch", () => ({ findGitRepos: world.findGitRepos }));
+vi.mock("@/extension/workspace-scan", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/extension/workspace-scan")>()),
+  addSessionRepo: world.addSessionRepo
+}));
 vi.mock("@/extension/html", () => ({ createWebviewHtml: world.createHtml }));
 vi.mock("@/extension/legacy", () => ({ createMessageProtocol: world.createMessageProtocol }));
 vi.mock("@/extension/rpc/rpc-server", () => ({ createRpcServer: world.createRpcServer }));
@@ -257,6 +264,20 @@ describe("the graph panel", () => {
     expect(world.createMessageProtocol).toHaveBeenCalledOnce();
     expect(world.createRpcServer).toHaveBeenCalledOnce();
   });
+
+  test("forgets the repository scan on reopening and keeps it on reveal", async () => {
+    const view = createViewCommand(ctx);
+    world.findGitRepos.mockResolvedValueOnce(["/ws/old"]).mockResolvedValueOnce(["/ws/new"]);
+    view();
+    expect(await listRepos("git", 2)).toEqual(["/ws/old"]);
+    newest().close();
+    // A repository can appear or disappear while there is no workspace watcher.
+    view();
+    expect(await listRepos("git", 2)).toEqual(["/ws/new"]);
+    view();
+    expect(await listRepos("git", 2)).toEqual(["/ws/new"]);
+    expect(world.findGitRepos).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("Source Control and File History clicks", () => {
@@ -341,6 +362,19 @@ describe("Source Control and File History clicks", () => {
     view(folderOf("/w/e"));
     await settle();
     expect(world.sent).toEqual([selected("e", "/real/e")]);
+  });
+
+  test("do not select a repository in a new panel when the old lookup finishes", async () => {
+    const view = createViewCommand(ctx);
+    const late = slowLookup();
+    view(folderOf("/w/e"), "e.txt");
+    newest().close();
+    view();
+    newest().pageReady();
+    late.resolve("/real/e");
+    await settle();
+    expect(world.addSessionRepo).toHaveBeenCalledExactlyOnceWith("/real/e");
+    expect(world.sent).toEqual([]);
   });
 });
 

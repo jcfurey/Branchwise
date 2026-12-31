@@ -13,6 +13,8 @@ Branchwise's history up to 0.9.7, including how it replaced the code it inherite
 - Refreshing is much faster. The history is read again only when a commit, branch or tag changed, saving a file no longer reads branches, stashes and conflict forecasts, and only the rows that changed are drawn again.
 - The graph, the details and most actions answer sooner. Each Git command that had nothing to report used to be held back for 50 milliseconds, and many reads start fewer Git processes.
 - The graph opens sooner for the first time in a window, above all in a workspace with many folders. The search for repositories starts Git only where there can be one.
+- The Workspace pane starts reading submodules while Git is still checking their parent. Finding nested repositories and handling a build that deletes many files also take less time in large workspaces.
+- The graph groups branch labels faster when many branches point to the same commit. A conflict forecast no longer redraws rows without a conflict mark, and the graph counts changed files without building the full list first.
 - Moving over rows, selecting, scrolling and resizing columns no longer make the whole table work again in long histories.
 - The details of a commit that moves many files open in about half the time. Commit details list 1,000 changed files and folders at a time, and **Statistics** and **Compare** 200 entries, with a button for the next ones.
 - **Open All Changes** opens large commits much faster and no longer holds up other extensions.
@@ -31,6 +33,7 @@ Branchwise's history up to 0.9.7, including how it replaced the code it inherite
 - Hard Reset, checkout, pull, fast-forward and merge no longer overwrite or delete files inside a submodule or another clone that stands in the way, nor files of yours in the folder of a submodule that is not initialized. With `submodule.recurse` set, Hard Reset stops rather than discard work in submodules. It also stops before it deletes a folder of yours that took the place of a tracked file, when all its files are in folders inside it, or a file of yours where a submodule goes.
 - **Initialize Submodule** stops, and names the files, where it would replace files of yours in the submodule's folder, as Git does for a submodule that was removed from its folder before. **Update to Recorded Revision** stops where it would replace a file that Git ignores in the submodule.
 - Hard Reset also keeps edits to files marked assume-unchanged, and Undo brings them back. It no longer fails when a file was added with intent to add.
+- Hard Reset stops before replacing a file or symbolic link that took the place of a submodule, even when Git is set to leave submodules out of diffs.
 - Undo of a mixed reset leaves sparse checkouts and files hidden from status as they were, instead of showing every file outside the checkout as deleted.
 - Undo of a hard reset works while a submodule has changes or was moved, and restores staged text exactly even when `apply.whitespace` is set.
 - An amend of an older commit that stopped on a conflict can be undone after **Continue** or **Abort**. Undo of an amend or absorb asks for its branch to be checked out first, so the folded-in changes are not lost.
@@ -81,6 +84,8 @@ Branchwise's history up to 0.9.7, including how it replaced the code it inherite
 - The checked-out, hovered and selected commits are no longer paler than the others in Light+ and several other themes.
 - **Jump to HEAD** and **Show in Graph** go to the commit when they are used from another tab, and the graph keeps its scroll position when you switch repositories on another tab or before the commits have loaded.
 - Moving the graph to another window or reloading it shows the same repository again instead of the first one.
+- Reopening the graph picks up repositories added or removed while it was closed. A late scan can no longer hide a newly added repository, and a File History request from the closed tab stays closed.
+- **Go to** no longer takes keyboard focus back after you click or type elsewhere.
 - Commit details finish loading when the graph's tab is hidden and shown again meanwhile, and the **Statistics** tab finishes reading a long history while files keep changing.
 - Rows in the Workspace pane, Statistics and the review dialogs stay in place while they refresh, so a click no longer lands on the wrong one. **Next**, **Previous** and the buttons that wait for a refresh keep the keyboard focus.
 - A merge with many conflicts no longer pushes the graph off the screen. The conflicted files scroll in a box of their own.

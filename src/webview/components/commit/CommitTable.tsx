@@ -2,7 +2,7 @@ import { useComputed, useSignal } from "@preact/signals";
 import { type ComponentProps, Fragment } from "preact";
 import { useCallback, useEffect, useMemo, useRef } from "preact/hooks";
 
-import type { AppliedCommits, ConflictForecastEntry, HistoryEntry } from "@/backend/types";
+import type { AppliedCommits, ConflictForecastEntry, GitRef, HistoryEntry } from "@/backend/types";
 import { columnMenu, COLUMNS_MENU } from "@/webview/components/commit/column-choice";
 import { CommitDetails } from "@/webview/components/commit/CommitDetails";
 import { CommitGraph } from "@/webview/components/commit/CommitGraph";
@@ -30,7 +30,7 @@ import { graphWidth, laneX } from "@/webview/graph/utils";
 import { openContextMenu, toggleCommitDetails } from "@/webview/lib/actions";
 import type { Membership } from "@/webview/lib/branch-preview";
 import { useCommitStatsLoader } from "@/webview/lib/commit-stats";
-import { conflictsByBranch } from "@/webview/lib/conflict-forecast";
+import { conflictForRef, conflictsByBranch } from "@/webview/lib/conflict-forecast";
 import { detailsPosition } from "@/webview/lib/details-pane";
 import { type CommitLookup, dragHandlers } from "@/webview/lib/drag-drop";
 import { useHoverCards } from "@/webview/lib/hover-card";
@@ -129,7 +129,7 @@ function indexRows(commits: Array<HistoryEntry>) {
 const REVEAL_SETTLE_MS = 5000;
 
 /** Lets go of the row the last Go to revealed, if it is still held. */
-let releaseHeld = () => {};
+let releaseHeld: (() => void) | undefined;
 
 /**
  * Keep the keyboard on the row Go to revealed while the workbench settles. Closing the picker and
@@ -142,7 +142,7 @@ function holdFocus(
   hash: string,
   containerRef: { readonly current: HTMLElement | null }
 ) {
-  releaseHeld();
+  releaseHeld?.();
   // The row itself, or the one drawn in its place if the table was redrawn meanwhile.
   const target = () =>
     first.isConnected
@@ -159,13 +159,17 @@ function holdFocus(
     }
   };
   // Blurred towards nothing: look again once the focus has landed.
+  let pending: ReturnType<typeof setTimeout> | undefined;
   const onFocusOut = (event: FocusEvent) => {
     if (event.relatedTarget === null) {
-      setTimeout(restore);
+      clearTimeout(pending);
+      pending = setTimeout(restore);
     }
   };
   const container = containerRef.current;
   const release = () => {
+    releaseHeld = undefined;
+    clearTimeout(pending);
     clearTimeout(timer);
     container?.removeEventListener("focusout", onFocusOut);
     window.removeEventListener("focus", restore);
@@ -257,6 +261,9 @@ export function CommitTable({
     return status;
   }, [pushStatus]);
   const conflictsOf = useMemo(() => conflictsByBranch(conflicts), [conflicts]);
+  // The forecast arrives after the rows are drawn. Only rows that have a mark to show or
+  // remove need to render again, even when the answer is a fresh map.
+  const hasConflict = (ref: GitRef) => conflictForRef(ref, conflictsOf) !== undefined;
   const appliedOf = useMemo(
     () => new Map(applied?.map((commit) => [commit.hash, commit.equivalent])),
     [applied]
@@ -578,7 +585,9 @@ export function CommitTable({
                 nearestBranch={nearest.get(commit.hash)}
                 nearestAbove={nearestAbove.has(commit.hash)}
                 push={pushOf.get(commit.hash)}
-                conflicts={conflictsOf}
+                conflicts={
+                  conflictsOf.size > 0 && commit.refs.some(hasConflict) ? conflictsOf : undefined
+                }
                 applied={appliedOf.get(commit.hash)}
                 expanded={index === expandedRow}
                 dayStart={days?.starts.has(index) ?? false}

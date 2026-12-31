@@ -16,6 +16,7 @@ import type { BranchRelation } from "@/webview/graph/types";
 import { closeCommitDetails, openContextMenu } from "@/webview/lib/actions";
 import { appliedTitle } from "@/webview/lib/applied-commits";
 import { runRowShortcut } from "@/webview/lib/commit-shortcuts";
+import { conflictForRef } from "@/webview/lib/conflict-forecast";
 import { dragAndDropOn } from "@/webview/lib/drag-drop";
 import { revealCommit } from "@/webview/lib/jump-to-head";
 import {
@@ -80,7 +81,7 @@ type CommitRowProps = {
    * The forecast of each branch that would conflict if merged into HEAD, by branch name, a
    * remote one as `remotes/<remote>/<branch>`.
    */
-  conflicts?: ReadonlyMap<string, ConflictForecastEntry>;
+  conflicts?: ReadonlyMap<string, ConflictForecastEntry> | undefined;
   /**
    * Set when the checked-out branch already has this commit's change: its commit with the same
    * change, or `null` when that is not known.
@@ -150,21 +151,34 @@ export type ShownRef = { ref: GitRef; remotes: Array<GitRef> };
  * remote's default branch: it joins the first branch label on the commit, if there is one.
  */
 export function shownRefs(refs: Array<GitRef>, headBranch: string | null): Array<ShownRef> {
+  if (refs.length === 0) {
+    return [];
+  }
   const ordered = orderRefs(refs, headBranch);
-  const locals = new Set(ordered.filter((ref) => ref.type === "head").map((ref) => ref.name));
-  const joined = (ref: GitRef) =>
-    ref.type === "remote" && !remoteHead(ref) && locals.has(remoteBranchName(ref));
-  const shown: Array<ShownRef> = ordered
-    .filter((ref) => !joined(ref) && !remoteHead(ref))
-    .map((ref) => ({
-      ref,
-      remotes:
-        ref.type === "head"
-          ? ordered.filter((other) => joined(other) && remoteBranchName(other) === ref.name)
-          : []
-    }));
+  // A remote can precede its local branch. Give each local a list first, then fill the lists
+  // in display order without searching all the refs again for each branch at a busy tip.
+  const locals = new Map<string, Array<GitRef>>();
+  for (const ref of ordered) {
+    if (ref.type === "head") {
+      locals.set(ref.name, []);
+    }
+  }
+  const shown: Array<ShownRef> = [];
+  const heads: Array<GitRef> = [];
+  for (const ref of ordered) {
+    if (remoteHead(ref)) {
+      heads.push(ref);
+      continue;
+    }
+    const joined = ref.type === "remote" ? locals.get(remoteBranchName(ref)) : undefined;
+    if (joined !== undefined) {
+      joined.push(ref);
+    } else {
+      shown.push({ ref, remotes: ref.type === "head" ? locals.get(ref.name)! : [] });
+    }
+  }
   const host = shown.find((item) => item.ref.type !== "tag");
-  for (const ref of ordered.filter(remoteHead)) {
+  for (const ref of heads) {
     if (host === undefined) {
       shown.push({ ref, remotes: [] });
     } else {
@@ -551,11 +565,7 @@ export function CommitRow({
                   gitRef={ref}
                   active={ref.type === "head" && ref.name === headBranch}
                   remotes={remotes}
-                  conflict={
-                    ref.type === "tag"
-                      ? undefined
-                      : conflicts?.get(ref.type === "remote" ? `remotes/${ref.name}` : ref.name)
-                  }
+                  conflict={conflictForRef(ref, conflicts)}
                 />
               ))}
               {labels.length > LABELS_SHOWN && (

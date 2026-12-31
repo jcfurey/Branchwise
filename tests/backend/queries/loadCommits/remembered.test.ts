@@ -97,6 +97,7 @@ describe.each([
     await remembers(repo, "again");
     // The caller may do as it likes with the rows.
     first.commits[0]!.refs.length = 0;
+    first.commits[0]!.parentHashes.length = 0;
     first.commits[0]!.message = "changed";
     first.commits.length = 1;
     await remembers(repo, "after the caller changed its rows");

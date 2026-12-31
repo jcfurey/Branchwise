@@ -2,12 +2,13 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { runRepositoryAction } from "@/backend/actions/repository";
 import { createGit } from "@/backend/gitClient";
 import { loadCommits } from "@/backend/queries/loadCommits";
 import { repositoryQuery } from "@/backend/queries/repository";
+import { countChangedEntries, loadWorkingTree } from "@/backend/queries/workingTree";
 import type { WorkingTreeGroup } from "@/backend/types";
 
 import { makeRepo } from "@tests/backend/helpers";
@@ -29,6 +30,28 @@ beforeEach(() => {
   repo = makeRepo();
 });
 afterEach(() => fs.rmSync(repo, { recursive: true, force: true }));
+
+it("counts a copy or rename in either column once even when a source looks like another change", async () => {
+  const client = git();
+  vi.spyOn(client, "raw").mockResolvedValue(
+    "C  copy\0R  looks like a rename\0 R new\nname\0old\0?? untracked\0"
+  );
+  expect(await countChangedEntries(client)).toBe(3);
+  expect(await loadWorkingTree(client)).toEqual([
+    { path: "copy", oldPath: "R  looks like a rename", status: "C", group: "staged" },
+    { path: "new\nname", oldPath: "old", status: "R", group: "unstaged" },
+    { path: "untracked", oldPath: "untracked", status: "?", group: "untracked" }
+  ]);
+});
+
+it.each(["?? truncated", "R  renamed\0"])(
+  "rejects a truncated status record %j",
+  async (output) => {
+    const client = git();
+    vi.spyOn(client, "raw").mockResolvedValue(output);
+    await expect(countChangedEntries(client)).rejects.toThrow("Unexpected git status output");
+  }
+);
 
 it("separates both versions of a partially staged file and counts untracked files individually", async () => {
   write("f", "staged\n");

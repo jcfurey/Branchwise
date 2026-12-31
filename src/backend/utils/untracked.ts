@@ -139,13 +139,29 @@ export async function untrackedInTheWay(
   git: SimpleGit,
   target: string,
   limit = 20,
-  operation: "replace" | "merge" = "replace"
+  operation: "hard" | "replace" | "merge" = "hard"
 ) {
-  const [diff, killed] = await Promise.all([
-    git.raw(["diff", "--cached", "--raw", "--no-renames", "--diff-filter=DT", "-z", target, "--"]),
+  const [diff, paths] = await Promise.all([
+    git.raw([
+      "diff",
+      "--cached",
+      "--raw",
+      "--no-renames",
+      "--ignore-submodules=none",
+      "--diff-filter=DT",
+      "-z",
+      target,
+      "--"
+    ]),
     // Git's own option to leave out empty folders also leaves out one whose files are all in
     // folders inside it. The files in each folder are listed below, which leaves out empty ones.
-    git.raw(["ls-files", "--killed", "--directory", "-z"])
+    git.raw([
+      "ls-files",
+      "--killed",
+      "--directory",
+      "-z",
+      ...(operation === "hard" ? ["-t", "--stage"] : [])
+    ])
   ]);
   const fields = diff.split("\0");
   let written: string[] = [];
@@ -166,6 +182,7 @@ export async function untrackedInTheWay(
         "--merge-base",
         "--name-only",
         "--no-renames",
+        "--ignore-submodules=none",
         "--diff-filter=AMT",
         "-z",
         "HEAD",
@@ -178,10 +195,25 @@ export async function untrackedInTheWay(
       written = written.filter((file) => incoming.has(file));
     }
   }
+  // A file in place of an indexed submodule is neither killed nor untracked to Git, but a hard
+  // reset replaces it without stashing it. Read the submodules in the same pass as the killed
+  // paths. With -t, K marks the latter and H, S or M an indexed file, even if assume-unchanged.
+  const indexed =
+    operation === "hard"
+      ? new Set(
+          Array.from(
+            paths.matchAll(/(?:^|\0)[HSM] 160000 [^\0\t]+\t([^\0]+)/g),
+            (match) => match[1]!
+          )
+        )
+      : undefined;
   // A file still in the index can have been replaced on disk by a directory of untracked
-  // files, or an untracked file can block an indexed directory. --killed also sees paths
-  // marked assume-unchanged. Check whether the reset's target still needs that location.
-  const obstacles = killed.split("\0").filter(Boolean);
+  // files, or an untracked file can block an indexed directory. Check whether the target
+  // still needs that location.
+  const obstacles =
+    indexed === undefined
+      ? paths.split("\0").filter(Boolean)
+      : [...Array.from(paths.matchAll(/(?:^|\0)K ([^\0]+)/g), (match) => match[1]!), ...indexed];
   for (const run of chunks(obstacles, CHUNK)) {
     const names = run.map((file) => ":(literal)" + file.replace(/\/$/, ""));
     // eslint-disable-next-line no-await-in-loop
@@ -192,12 +224,16 @@ export async function untrackedInTheWay(
     for (const entry of entries.split("\0").filter(Boolean)) {
       const tab = entry.indexOf("\t");
       const file = entry.slice(tab + 1);
-      if (!entry.startsWith("160000 ") && !(entry.startsWith("040000 ") && directories.has(file))) {
+      if (entry.startsWith("160000 ")) {
+        submodules.add(file);
+      }
+      // When a directory replaces a submodule, check only the files written inside it.
+      if (!(entry.startsWith("040000 ") && (directories.has(file) || indexed?.has(file)))) {
         written.push(file);
       }
     }
   }
-  return untrackedAt(git, written, submodules, limit);
+  return untrackedAt(git, written, submodules, limit, indexed);
 }
 
 /**
@@ -214,7 +250,8 @@ async function untrackedAt(
   git: SimpleGit,
   written: string[],
   submodules: Set<string>,
-  limit: number
+  limit: number,
+  indexed?: Set<string>
 ) {
   if (written.length === 0) {
     return [];
@@ -223,6 +260,7 @@ async function untrackedAt(
   const { standsAt, holdsRepository } = checkPath(root);
   const standing = new Map<string, Standing>();
   const repositories = new Set<string>();
+  const replaced = new Set<string>();
   for (const run of chunks(written, CHUNK)) {
     // eslint-disable-next-line no-await-in-loop
     for (const [at, found] of (await Promise.all(run.map(standsAt))).entries()) {
@@ -231,6 +269,8 @@ async function untrackedAt(
       }
       if (found?.repository) {
         repositories.add(found.repository + "/");
+      } else if (found && !found.folder && indexed?.has(found.path)) {
+        replaced.add(found.path);
       } else if (found) {
         standing.set(found.path, found);
       }
@@ -239,7 +279,10 @@ async function untrackedAt(
   // A case-only rename of a tracked file is safe. Ask Git about the names on disk,
   // including all the untracked contents of a directory that would become a file.
   const spelling = onDisk(root);
-  let inTheWay = [...repositories];
+  let inTheWay = [...repositories, ...replaced];
+  let links = indexed;
+  const submodulePaths = async () =>
+    (links ??= new Set(submodulesAmong(await git.raw(["ls-files", "--stage", "-z"]))));
   for (const run of chunks([...standing.values()], CHUNK)) {
     if (inTheWay.length >= limit) {
       break;
@@ -281,7 +324,7 @@ async function untrackedAt(
       const looked = names.filter((name) => name !== null);
       // The files of a large folder are more than one call takes as arguments.
       // eslint-disable-next-line no-await-in-loop
-      inTheWay = inTheWay.concat(await named(git, root, looked, files));
+      inTheWay = inTheWay.concat(await named(git, root, looked, files, submodulePaths));
     }
   }
   return [...new Set(inTheWay)].slice(0, limit);
@@ -300,7 +343,13 @@ function missing(files: string[], known: string[]) {
  * folder of a submodule that is not initialized is named by that folder. Git lists only some of
  * these, so those of `names` that it does not list as tracked either are looked up.
  */
-async function named(git: SimpleGit, root: string, names: string[], listed: string[]) {
+async function named(
+  git: SimpleGit,
+  root: string,
+  names: string[],
+  listed: string[],
+  submodulePaths: () => Promise<Set<string>>
+) {
   const others = missing(names, listed);
   let hidden: string[] = [];
   if (others.length > 0) {
@@ -310,8 +359,16 @@ async function named(git: SimpleGit, root: string, names: string[], listed: stri
   if (listed.length + hidden.length === 0) {
     return [];
   }
-  const submodules = submodulesAmong(await git.raw(["ls-files", "--stage", "-z"]));
-  const around = (file: string) => submodules.find((folder) => file.startsWith(folder + "/"));
+  const submodules = await submodulePaths();
+  const around = (file: string) => {
+    for (let end = file.indexOf("/"); end >= 0; end = file.indexOf("/", end + 1)) {
+      const folder = file.slice(0, end);
+      if (submodules.has(folder)) {
+        return folder;
+      }
+    }
+    return undefined;
+  };
   const found = await Promise.all(
     hidden.map(async (file) => {
       const submodule = around(file);
@@ -410,6 +467,7 @@ export async function untrackedInChanges(
       "--no-commit-id",
       "--raw",
       "--no-renames",
+      "--ignore-submodules=none",
       "-z",
       ...(how === "visit" ? ["-m", "--diff-filter=DT"] : ["--diff-filter=AMT"]),
       ...(how === "revert" ? ["-R"] : [])

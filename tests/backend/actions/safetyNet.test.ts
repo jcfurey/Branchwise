@@ -1360,6 +1360,51 @@ describe("what a reset would destroy", () => {
     }
   );
 
+  it("refuses a hard reset over a file where a submodule left out of diffs goes", async () => {
+    const start = hash("HEAD");
+    read(["update-index", "--add", "--cacheinfo", `160000,${start},lib`]);
+    read(["commit", "-qm", "add a submodule"]);
+    const target = hash("HEAD");
+    read(["reset", "-q", "--hard", start]);
+    read(["config", "diff.ignoreSubmodules", "all"]);
+    write("lib", "never committed");
+    await expect(
+      act({ command: "resetToCommit", commitHash: target, resetMode: "hard" })
+    ).rejects.toThrow(/untracked files.*: lib\./);
+    expect(fs.readFileSync(path.join(repo, "lib"), "utf8")).toBe("never committed");
+    expect(hash("HEAD")).toBe(start);
+    expect(await readSafetyJournal(git())).toEqual([]);
+  });
+
+  it.each(["file", ...(process.platform === "win32" ? [] : ["link"])])(
+    "refuses a hard reset over a %s that replaced an indexed submodule",
+    async (kind) => {
+      const start = hash("HEAD");
+      read(["update-index", "--add", "--cacheinfo", `160000,${start},lib`]);
+      read(["commit", "-qm", "add a submodule"]);
+      const target = hash("HEAD");
+      const file = path.join(repo, "lib");
+      if (kind === "file") {
+        write("lib", "never committed");
+      } else {
+        fs.symlinkSync("never committed", file);
+      }
+      const kept = () => (kind === "file" ? fs.readFileSync(file, "utf8") : fs.readlinkSync(file));
+      for (const mark of ["--no-assume-unchanged", "--assume-unchanged"]) {
+        read(["update-index", mark, "lib"]);
+        // eslint-disable-next-line no-await-in-loop
+        await expect(
+          act({ command: "resetToCommit", commitHash: target, resetMode: "hard" })
+        ).rejects.toThrow(/untracked files.*: lib\./);
+        expect(kept()).toBe("never committed");
+      }
+      expect(await readSafetyJournal(git())).toEqual([]);
+      // Removing a submodule leaves a file in its place alone.
+      await act({ command: "resetToCommit", commitHash: start, resetMode: "hard" });
+      expect(kept()).toBe("never committed");
+    }
+  );
+
   it("allows a hard reset that only adds a file beside those of a submodule", async () => {
     fs.mkdirSync(path.join(repo, "lib"));
     const target = commit("lib/new", "from before the submodule");

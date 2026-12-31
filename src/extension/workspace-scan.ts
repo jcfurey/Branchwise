@@ -15,8 +15,8 @@ let cache: { key: string; repos: Promise<string[]>; links: Promise<Link[]> } | u
 const sessionRepos = new Set<string>();
 /** The repositories cloned inside each session repository, searched once per Git path and depth. */
 const sessionNested = new Map<string, { key: string; repos: Promise<string[]> }>();
-/** The repositories `listRepos` answered with last, and the links of the folders it scanned. */
-let offered: string[] = [];
+/** The repositories offered by the latest listing and every folder that holds one. */
+const offeredFolders = new Set<string>();
 let links: Link[] = [];
 
 /**
@@ -48,6 +48,9 @@ export function scanWorkspaceRepos(
   return cache.repos;
 }
 
+/** A folder and its children compare at a slash boundary, even for a drive or share root. */
+const folderKey = (folder: string) => normalizeRepoPath(folder).replace(/\/+$/, "");
+
 /**
  * Those of `folders` that are reached through a symbolic link, or on Windows under a short name.
  * Git names a repository by where it really is, and VS Code a file by the way its folder was
@@ -56,8 +59,8 @@ export function scanWorkspaceRepos(
 async function linkedFolders(folders: string[]): Promise<Link[]> {
   const found = await Promise.all(
     folders.map(async (folder) => {
-      const given = normalizeRepoPath(folder);
-      const real = await realpath(folder).then(normalizeRepoPath, () => given);
+      const given = folderKey(folder);
+      const real = await realpath(folder).then(folderKey, () => given);
       return real === given ? [] : [{ given, real }];
     })
   );
@@ -78,7 +81,7 @@ function warnIfUnreadable(folder: string) {
 
 /** `folder` as it was named, and as Git names it when its workspace folder is a link. */
 function placesOf(folder: string): string[] {
-  const named = normalizeRepoPath(folder).replace(/\/+$/, "");
+  const named = folderKey(folder);
   const places = [named];
   for (const { given, real } of links) {
     if (within(named, given)) {
@@ -88,7 +91,7 @@ function placesOf(folder: string): string[] {
   return places;
 }
 
-/** Whether the folder `inner` is `outer` or inside it, both as `normalizeRepoPath` gives them. */
+/** Whether the folder `inner` is `outer` or inside it, both as `folderKey` gives them. */
 function within(inner: string, outer: string) {
   return inner === outer || inner.startsWith(outer + "/");
 }
@@ -108,7 +111,7 @@ export function invalidateWorkspaceScan(changed?: string[]): void {
   }
   const places = changed.flatMap(placesOf);
   for (const repo of sessionNested.keys()) {
-    const at = normalizeRepoPath(repo);
+    const at = folderKey(repo);
     if (places.some((place) => within(at, place) || within(place, at))) {
       sessionNested.delete(repo);
     }
@@ -129,7 +132,8 @@ export async function listRepos(
   maxDepth: number,
   nestedDepth = 0
 ): Promise<string[]> {
-  const scanned = await scanWorkspaceRepos(gitPath, maxDepth, nestedDepth);
+  const scan = scanWorkspaceRepos(gitPath, maxDepth, nestedDepth);
+  const [scanned, scannedLinks] = await Promise.all([scan, cache?.links]);
   const extra = await Promise.all(
     [...sessionRepos]
       .filter((repo) => !scanned.includes(repo))
@@ -148,11 +152,33 @@ export async function listRepos(
   const nested = await Promise.all(
     opened.map((repo) => nestedIn(repo, gitPath, nestedDepth).catch(() => []))
   );
-  links = (await cache?.links) ?? [];
-  offered = [...new Set([...scanned, ...opened, ...nested.flat()])].toSorted((a, b) =>
+  const offered = [...new Set([...scanned, ...opened, ...nested.flat()])].toSorted((a, b) =>
     a.localeCompare(b)
   );
+  // A scan started before a rescan or a panel close can answer after its replacement.
+  if (cache?.repos === scan) {
+    links = scannedLinks ?? [];
+    indexFolders(offered);
+  }
   return offered;
+}
+
+/**
+ * Index each folder once so that deleting many files does not search every repository for
+ * each one. Slicing at each slash includes the root as `folderKey` gives it.
+ */
+function indexFolders(repos: string[]): void {
+  offeredFolders.clear();
+  for (let folder of repos) {
+    while (!offeredFolders.has(folder)) {
+      offeredFolders.add(folder);
+      const slash = folder.lastIndexOf("/");
+      if (slash === -1) {
+        break;
+      }
+      folder = folder.slice(0, slash);
+    }
+  }
 }
 
 /**
@@ -160,8 +186,7 @@ export async function listRepos(
  * gone took its repositories along, which no other event reports.
  */
 export function holdsOfferedRepo(folder: string): boolean {
-  const places = placesOf(folder);
-  return offered.some((repo) => places.some((place) => within(repo, place)));
+  return placesOf(folder).some((place) => offeredFolders.has(place));
 }
 
 /**

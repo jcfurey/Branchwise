@@ -209,27 +209,32 @@ export function createWorkspaceStatus(): WorkspaceStatus {
         centre === undefined || isRepoWithinPath(repo, centre) || isRepoWithinPath(centre, repo);
       const queue = listed.filter(wanted);
       const queued = new Set(queue);
-      await drain(queue, async (repo) => {
+      const before = started;
+      await drain(queue, async (repo, pump) => {
         signal?.throwIfAborted();
         const start = ++started;
-        const { entry, children } = await readEntry(repo, binary, signal);
+        const { entry, children } = await readEntry(repo, binary, signal, (links) => {
+          for (const child of links) {
+            const childPath = normalizeRepoPath(path.join(repo, child.path));
+            if (wanted(childPath) && !queued.has(childPath)) {
+              queued.add(childPath);
+              queue.push(childPath);
+            }
+          }
+          // Status can spend most of its time checking the submodules. Start their own
+          // reads as soon as the index names them, using any free lanes.
+          pump();
+        });
         if ((reads.get(repo)?.started ?? 0) < start) {
           reads.set(repo, { entry, children, started: start });
-        }
-        for (const child of children) {
-          const childPath = normalizeRepoPath(path.join(repo, child.path));
-          if (wanted(childPath) && !queued.has(childPath)) {
-            queued.add(childPath);
-            queue.push(childPath);
-          }
         }
       });
       const listing = arrange(listed, reads);
       if (centre === undefined) {
-        // Everything still in the workspace was just read; forget the repositories that left it.
+        // Forget repositories that left the workspace, but never the results of a newer scan.
         const kept = new Set(listing.map((entry) => entry.path));
-        for (const repo of reads.keys()) {
-          if (!kept.has(repo)) {
+        for (const [repo, read] of reads) {
+          if (read.started <= before && !kept.has(repo)) {
             reads.delete(repo);
           }
         }
@@ -288,7 +293,7 @@ function arrange(listed: string[], reads: ReadonlyMap<string, Read>): WorkspaceE
   });
   // A repository cloned inside another one, rather than added as its submodule, goes under the
   // nearest repository whose folder holds it.
-  const paths = list.map((entry) => entry.path);
+  const paths = new Map(list.map((entry) => [folderKey(entry.path), entry.path]));
   for (const entry of list) {
     if (entry.parent === null) {
       entry.parent = enclosingRepo(entry.path, paths);
@@ -302,29 +307,33 @@ function arrange(listed: string[], reads: ReadonlyMap<string, Read>): WorkspaceE
  * whenever one finishes. Items that a read appends to `queue` are run too. The first failure
  * rejects, and no further item starts.
  */
-function drain(queue: string[], read: (item: string) => Promise<void>): Promise<void> {
+function drain(
+  queue: string[],
+  read: (item: string, pump: () => void) => Promise<void>
+): Promise<void> {
   return new Promise((resolve, reject) => {
     let next = 0;
     let running = 0;
-    let failed = false;
+    let done = false;
     const pump = () => {
-      if (failed) {
+      if (done) {
         return;
       }
       while (running < REPOS_IN_FLIGHT && next < queue.length) {
         running++;
-        read(queue[next++]!).then(
+        read(queue[next++]!, pump).then(
           () => {
             running--;
             pump();
           },
           (error: unknown) => {
-            failed = true;
+            done = true;
             reject(error);
           }
         );
       }
       if (running === 0) {
+        done = true;
         resolve();
       }
     };
@@ -333,7 +342,12 @@ function drain(queue: string[], read: (item: string) => Promise<void>): Promise<
 }
 
 /** The status of the repository at `repo`, and the submodules its index records. */
-async function readEntry(repo: string, binary: string, signal?: AbortSignal) {
+async function readEntry(
+  repo: string,
+  binary: string,
+  signal: AbortSignal | undefined,
+  found: (links: SubmoduleLink[]) => void
+) {
   const entry: WorkspaceEntry = {
     path: repo,
     parent: null,
@@ -369,7 +383,14 @@ async function readEntry(repo: string, binary: string, signal?: AbortSignal) {
     entry.common = normalizeRepoPath(shared);
     const [status, children, operation, extra] = await Promise.all([
       readStatus(git),
-      mayHaveSubmodules(top).then((has) => (has ? submoduleLinks(git) : [])),
+      mayHaveSubmodules(top).then(async (has) => {
+        if (!has) {
+          return [];
+        }
+        const links = await submoduleLinks(git);
+        found(links);
+        return links;
+      }),
       loadOperationKind(git, directory),
       attention(git, directory, shared)
     ]);
@@ -382,17 +403,24 @@ async function readEntry(repo: string, binary: string, signal?: AbortSignal) {
   }
 }
 
-/** The innermost of `repos` whose folder holds `repo`, or null. */
-function enclosingRepo(repo: string, repos: string[]): string | null {
-  let best: string | null = null;
-  for (const candidate of repos) {
-    if (
-      candidate !== repo &&
-      isRepoWithinPath(repo, candidate) &&
-      (best === null || candidate.length > best.length)
-    ) {
-      best = candidate;
+/** Compare folders as path.relative does, ignoring case on Windows. */
+function folderKey(repo: string) {
+  const absolute = path.resolve(repo);
+  return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+}
+
+/** Look up the ancestors of each folder instead of comparing every pair of repositories. */
+function enclosingRepo(repo: string, repos: ReadonlyMap<string, string>): string | null {
+  let folder = folderKey(repo);
+  for (;;) {
+    const parent = path.dirname(folder);
+    if (parent === folder) {
+      return null;
     }
+    const enclosing = repos.get(parent);
+    if (enclosing !== undefined) {
+      return enclosing;
+    }
+    folder = parent;
   }
-  return best;
 }

@@ -220,3 +220,28 @@ Git walks such a range by commit date, as it does for ahead and behind counts. A
 missed only behind several commits that are dated before it and are not loaded rows themselves. The
 graph lists children before their parents, so this takes a page of search results, or a branch the
 graph does not show.
+
+## Workspace scans and crowded branch labels, 2026-12-31
+
+On an Apple M1 Pro with Node 24.24.0, Git 2.98.0 and VS Code 1.151.1, the median time to
+list a repository and its 40 submodules fell from 660 to 412 ms. This is the
+`workspaceSubmodules` case in `pnpm benchmark`, with three samples per build. The scan now
+starts reading submodules as soon as Git identifies them, while the parent's status is still
+running. The limit stays at eight repositories at a time. To place a nested repository, the
+scan looks up its parent folders in a map instead of comparing every pair of repositories.
+
+Two separate measurements isolate the work done in JavaScript. Each alternated the order of
+the builds after a warm-up and checked that both produced the same answers.
+
+| Operation                                                                      | Samples per build | Median before | Median after |
+| ------------------------------------------------------------------------------ | ----------------: | ------------: | -----------: |
+| Count 100,000 status records, including 5,000 renames                          |                15 |       8.14 ms |      2.87 ms |
+| Group 1,000 local branches, their remote branches and 1,000 tags at one commit |                 7 |      91.14 ms |      0.32 ms |
+| Group 3,000 of each at one commit                                              |                 7 |     770.85 ms |      0.80 ms |
+
+Counting starts with the NUL-delimited output of `git status` already in memory. Grouping
+measures `shownRefs` with the three kinds of refs interleaved, before drawing any labels.
+Most commits have few labels and see little difference. The [comparison data](benchmarks/2026-12-31.json)
+also records the normal VS Code benchmark against `c8df635`. At 3,000 rows, loading 100 more
+still took about 0.7 seconds and hiding a remote about 0.75 seconds. Both still produced
+main-thread tasks over 50 ms.

@@ -426,6 +426,13 @@ describe("a commit chosen in Go to", () => {
       }
     });
 
+    it("cancels a queued focus restore if the user clicks before it runs", () => {
+      row("b").blur();
+      window.dispatchEvent(new PointerEvent("pointerdown"));
+      vi.advanceTimersByTime(0);
+      expect(document.activeElement).toBe(document.body);
+    });
+
     it.each([
       ["a click", () => window.dispatchEvent(new PointerEvent("pointerdown"))],
       ["a key", () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "x" }))],

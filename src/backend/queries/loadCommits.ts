@@ -3,7 +3,7 @@ import type { SimpleGit } from "simple-git";
 
 import { graftState, graphPage, type GraphPage } from "@/backend/queries/graphPages";
 import { signedCommits } from "@/backend/queries/signatures";
-import { changedEntries } from "@/backend/queries/workingTree";
+import { countChangedEntries } from "@/backend/queries/workingTree";
 import type { DateType, GitCommitNode, GitLogEntry, GitRef, QueryResult } from "@/backend/types";
 import { branchListRef } from "@/backend/utils/refs";
 import { remoteVisibility } from "@/backend/utils/remoteVisibility";
@@ -126,7 +126,7 @@ function parseRefs(
  */
 async function workingTreeChanges(git: SimpleGit) {
   try {
-    return (await changedEntries(git)).length;
+    return await countChangedEntries(git);
   } catch (error) {
     const inWorkTree = await git.raw(["rev-parse", "--is-inside-work-tree"]).then(
       (output) => output.trim() !== "false",
@@ -212,7 +212,9 @@ export async function loadCommits(
   // The page may be shown again, so the rows are copies.
   const commits = entries
     .slice(0, pageSize)
-    .map((entry): GitCommitNode => Object.assign({}, entry, { refs: [] }));
+    .map((entry): GitCommitNode =>
+      Object.assign({}, entry, { parentHashes: [...entry.parentHashes], refs: [] })
+    );
   const byHash = new Map(commits.map((commit) => [commit.hash, commit]));
   for (const label of labels) {
     byHash.get(label.hash)?.refs.push(label);

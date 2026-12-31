@@ -14,7 +14,7 @@ import { createRpcServer } from "@/extension/rpc/rpc-server";
 import { initConfigWatcher } from "@/extension/watchers/config.watcher";
 import { watchGitRepo } from "@/extension/watchers/git-repo.watcher";
 import { watchGitDir } from "@/extension/watchers/git.watcher";
-import { addSessionRepo } from "@/extension/workspace-scan";
+import { addSessionRepo, invalidateWorkspaceScan } from "@/extension/workspace-scan";
 import type { ResponseMessage, SidebarPane } from "@/types";
 
 /**
@@ -59,7 +59,7 @@ export function createViewCommand(ctx: vscode.ExtensionContext): ViewCommand {
   let pendingPane: SidebarPane | undefined;
   /** The Go to picker was asked for before the page could hear of it. */
   let pendingGoTo = false;
-  /** Counts clicks with a folder; only the latest one may select its repository. */
+  /** Only the latest click with a folder in the current panel may select its repository. */
   let clicks = 0;
 
   function showPendingPane() {
@@ -148,6 +148,8 @@ export function createViewCommand(ctx: vscode.ExtensionContext): ViewCommand {
       watchGitDir(),
       watchGitRepo()
     ];
+    // Repositories can come and go while the panel is closed and its watchers are gone.
+    invalidateWorkspaceScan();
     const opened: OpenGraph = {
       panel,
       attachments,
@@ -166,6 +168,7 @@ export function createViewCommand(ctx: vscode.ExtensionContext): ViewCommand {
         return;
       }
       // Requests for this page end with it; the next panel starts afresh.
+      clicks++;
       graph = undefined;
       pendingRequest = undefined;
       pendingPane = undefined;

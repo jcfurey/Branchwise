@@ -1,5 +1,6 @@
 import type { ConflictForecastEntry, GitRef, HistoryEntry } from "@/backend/types";
 import { UNCOMMITTED_CHANGES } from "@/webview/constants";
+import { conflictForRef } from "@/webview/lib/conflict-forecast";
 import { checkedOutName } from "@/webview/lib/repository-actions";
 import { getRelativeDate } from "@/webview/utils/date";
 
@@ -116,13 +117,7 @@ export function commitRowLabel({
   if (current > 0) {
     refs.unshift(...refs.splice(current, 1));
   }
-  const conflicting = refs.some((ref) => {
-    if (ref.type === "tag") {
-      return false;
-    }
-    const entry = conflicts?.get(ref.type === "remote" ? `remotes/${ref.name}` : ref.name);
-    return (entry?.files.length ?? 0) > 0;
-  });
+  const conflicting = refs.some((ref) => (conflictForRef(ref, conflicts)?.files.length ?? 0) > 0);
   return describeCommitRow({
     subject: message,
     author: commit.author,

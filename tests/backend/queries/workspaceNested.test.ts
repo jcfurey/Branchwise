@@ -20,10 +20,11 @@ it("puts a repository cloned inside another under the innermost one holding it",
   );
   tree.repo("o/a", true);
   tree.repo("o/a/b/inner");
+  tree.repo("o/another");
   tree.repo("o/lib/deep");
   tree.repo("other");
   const entries = await loadWorkspace(
-    ["o", "o/a", "o/a/b/inner", "o/lib/deep", "other"].map((repo) => tree.at(repo)),
+    ["o", "o/a", "o/a/b/inner", "o/another", "o/lib/deep", "other"].map((repo) => tree.at(repo)),
     "git"
   );
   const parents = Object.fromEntries(
@@ -36,6 +37,7 @@ it("puts a repository cloned inside another under the innermost one holding it",
     o: [null, null],
     "o/a": ["o", null],
     "o/a/b/inner": ["o/a", null],
+    "o/another": ["o", null],
     "o/lib": ["o", "lib"],
     "o/lib/deep": ["o/lib", null],
     other: [null, null]

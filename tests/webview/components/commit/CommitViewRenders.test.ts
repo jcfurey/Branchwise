@@ -8,7 +8,7 @@ import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
-import type { HistoryEntry, RepositoryQuery } from "@/backend/types";
+import type { ConflictForecastEntry, HistoryEntry, RepositoryQuery } from "@/backend/types";
 import { CommitTable } from "@/webview/components/commit/CommitTable";
 import { branchStrokes } from "@/webview/graph/strokes";
 import { graphHeight } from "@/webview/graph/utils";
@@ -234,6 +234,35 @@ it("renders only the rows that a reload changed, and lets the others act on the 
   expect(selectedCommits.value).toContain(labelled);
   press(21, "End");
   expect(focusedCommit.value).toBe("r20");
+});
+
+it("redraws only rows with a conflict mark to show or remove when the forecast arrives", () => {
+  const commits = ROWS.slice();
+  for (const [index, type] of [
+    [3, "tag"],
+    [5, "head"],
+    [7, "remote"]
+  ] as const) {
+    const commit = commits[index]!;
+    commits[index] = { ...commit, refs: [{ hash: commit.hash, type, name: "origin/topic" }] };
+  }
+  const forecast = (conflicts: ConflictForecastEntry[]) =>
+    act(() => render(h(CommitTable, { commits, head: null, headBranch: null, conflicts }), host));
+  drawTable(commits, null, null);
+  renderedRows();
+
+  forecast([]);
+  expect(renderedRows()).toEqual([]);
+  const conflict = { branch: "origin/topic", files: ["a"], committer: "Ada", date: 0 };
+  forecast([{ ...conflict, remote: true }]);
+  expect(renderedRows()).toEqual([7]);
+  expect(row(7).querySelector("[data-conflicts]")).not.toBeNull();
+  forecast([{ ...conflict, remote: false }]);
+  expect(renderedRows()).toEqual([5, 7]);
+  expect(row(7).querySelector("[data-conflicts]")).toBeNull();
+  expect(row(5).querySelector("[data-conflicts]")).not.toBeNull();
+  forecast([]);
+  expect(renderedRows()).toEqual([5]);
 });
 
 it("opens the details of the row that was clicked, without drawing the others", () => {
