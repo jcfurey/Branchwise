@@ -1,5 +1,5 @@
 {
-  "description": "Histórico visual do Git com ações para branches, fluxos de trabalho em repositórios e suporte a contêineres de desenvolvimento.",
+  "description": "Explore o histórico do Git no gráfico de branches, antecipe conflitos de mesclagem e recupere commits perdidos no VS Code.",
   "command.view": "Ver gráfico (git log)",
   "config.autoCenterCommitDetailsView": "Ao abrir o painel de detalhes de um commit, rola o gráfico para centralizar o painel verticalmente. Quando essa opção está desativada, rola apenas o necessário para exibi-lo.",
   "config.commitDetailsPosition": "Onde abrir os detalhes de um commit ao selecioná-lo no gráfico. Um painel fixo fica aberto enquanto você seleciona outros commits. Para redimensioná-lo, arraste a borda ou use as teclas de seta.",

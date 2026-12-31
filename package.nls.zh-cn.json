@@ -1,5 +1,5 @@
 {
-  "description": "可视化 Git 历史记录，提供分支操作、仓库工作流和开发容器支持。",
+  "description": "在 VS Code 中通过分支图浏览 Git 历史，提前查看合并冲突，找回丢失的提交。",
   "command.view": "查看分支图 (git log)",
   "config.autoCenterCommitDetailsView": "打开提交详情面板时，滚动分支图使面板垂直居中。关闭此项时，仅滚动到刚好显示面板的位置。",
   "config.commitDetailsPosition": "在分支图中选择提交时，其详情在何处打开。停靠的窗格在你选择其他提交时保持打开，可以拖动其边缘或使用方向键调整大小。",

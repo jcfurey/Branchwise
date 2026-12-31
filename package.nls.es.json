@@ -1,5 +1,5 @@
 {
-  "description": "Historial visual de Git con acciones sobre ramas, flujos de trabajo para repositorios y compatibilidad con contenedores de desarrollo.",
+  "description": "Explora el historial de Git en un gráfico de ramas, anticipa conflictos de fusión y recupera commits perdidos en VS Code.",
   "command.view": "Ver gráfico (git log)",
   "config.autoCenterCommitDetailsView": "Al abrir los detalles de un commit, desplaza el gráfico para centrar el panel verticalmente. Si se desactiva esta opción, el gráfico se desplaza solo lo necesario para mostrar el panel.",
   "config.commitDetailsPosition": "Dónde se abren los detalles de un commit al seleccionarlo en el gráfico. Los paneles acoplados permanecen abiertos al seleccionar otros commits. Puedes cambiar su tamaño arrastrando el borde o con las teclas de dirección.",

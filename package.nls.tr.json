@@ -1,5 +1,5 @@
 {
-  "description": "Dal işlemleri, depo iş akışları ve geliştirme kapsayıcısı desteğiyle görsel Git geçmişi.",
+  "description": "VS Code'da Git geçmişini dal grafiğinde inceleyin, birleştirme çakışmalarını önceden görün ve kayıp commit'leri kurtarın.",
   "command.view": "Grafiği görüntüle (git log)",
   "config.autoCenterCommitDetailsView": "Bir commit'in ayrıntı paneli açıldığında grafiği, panel dikey olarak ortalanacak şekilde kaydırır. Bu seçenek kapalıysa yalnızca paneli gösterecek kadar kaydırır.",
   "config.commitDetailsPosition": "Grafikte bir commit seçildiğinde ayrıntılarının nerede açılacağını belirler. Sabitlenmiş bölme, başka commit'ler seçildiğinde açık kalır. Kenarını sürükleyerek veya ok tuşlarıyla boyutunu değiştirebilirsiniz.",

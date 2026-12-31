@@ -1,5 +1,5 @@
 {
-  "description": "Graficzna historia Git z operacjami na gałęziach, obsługą repozytoriów i kontenerów deweloperskich.",
+  "description": "Przeglądaj historię Git na grafie gałęzi, wykrywaj konflikty przed scaleniem i odzyskuj utracone commity w VS Code.",
   "command.view": "Pokaż graf (git log)",
   "config.autoCenterCommitDetailsView": "Po otwarciu szczegółów commitu przewija graf tak, aby panel znalazł się na środku w pionie. Po wyłączeniu przewija graf tylko na tyle, aby pokazać panel.",
   "config.commitDetailsPosition": "Miejsce otwierania szczegółów commitu wybranego na grafie. Zadokowany panel pozostaje otwarty podczas wybierania kolejnych commitów. Aby zmienić jego rozmiar, przeciągnij krawędź lub użyj klawiszy strzałek.",

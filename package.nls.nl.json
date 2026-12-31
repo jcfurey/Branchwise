@@ -1,5 +1,5 @@
 {
-  "description": "Visuele Git-geschiedenis met branchacties, workflows voor repository’s en ondersteuning voor devcontainers.",
+  "description": "Verken de Git-geschiedenis in een graaf van branches, zie conflicten vóór het samenvoegen en herstel verloren commits in VS Code.",
   "command.view": "Graaf weergeven (git log)",
   "config.autoCenterCommitDetailsView": "Scrol bij het openen van commitdetails zo dat het detailvenster verticaal gecentreerd is. Als dit uitstaat, scrolt de graaf net ver genoeg om het venster te tonen.",
   "config.commitDetailsPosition": "Waar de details van een geselecteerde commit in de graaf verschijnen. Een vastgezet deelvenster blijft open als je andere commits selecteert. Pas de grootte aan door aan de rand te slepen of met de pijltoetsen.",

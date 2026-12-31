@@ -1,5 +1,5 @@
 {
-  "description": "Historique Git visuel, actions sur les branches, gestion des dépôts et prise en charge des conteneurs de développement.",
+  "description": "Explorez l’historique Git dans un graphe de branches, anticipez les conflits de fusion et récupérez les commits perdus dans VS Code.",
   "command.view": "Afficher le graphe (git log)",
   "config.autoCenterCommitDetailsView": "À l’ouverture des détails d’un commit, faire défiler le graphe pour centrer le panneau verticalement. Si cette option est désactivée, limiter le défilement au nécessaire pour le rendre visible.",
   "config.commitDetailsPosition": "Emplacement des détails du commit sélectionné dans le graphe. Un volet ancré reste ouvert lorsque vous sélectionnez d’autres commits. Redimensionnez-le en faisant glisser son bord ou à l’aide des touches fléchées.",

@@ -1,5 +1,5 @@
 {
-  "description": "Visual Git history with branch actions, repository workflows, and devcontainer support.",
+  "description": "Explore Git history in a branch graph, preview merge conflicts, and recover lost commits in VS Code.",
   "command.view": "View Graph (git log)",
   "config.autoCenterCommitDetailsView": "When a commit's details panel opens, scroll the graph so that the panel is centred vertically. When this is off, scroll only as far as needed to show it.",
   "config.commitDetailsPosition": "Where a commit's details open when you select it in the graph. A docked pane stays open while you select other commits, and can be resized by dragging its edge or with the arrow keys.",

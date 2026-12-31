@@ -663,7 +663,7 @@
   ],
   "icon": "resources/icon.png",
   "galleryBanner": {
-    "color": "#1e1e1e",
+    "color": "#10223b",
     "theme": "dark"
   },
   "engines": {

@@ -105,15 +105,15 @@ function createDemoRepository(dir) {
 
   git(["checkout", "-b", "feature/offline-maps"]);
   commit("ravi", 12.4, "Cache map tiles for offline use", "src/map/offline.ts", "src/map/tiles.ts");
-  commit("ravi", 9.3, "Show download progress in the tiles panel", "src/ui/tiles-panel.tsx");
+  commit("ravi", 9.3, "Show tile download progress", "src/ui/tiles-panel.tsx");
   const pushed = git(["rev-parse", "HEAD"]);
-  commit("ravi", 5.2, "Limit the offline cache to 500 MB", "src/map/offline.ts");
+  commit("ravi", 5.2, "Limit the cache to 500 MB", "src/map/offline.ts");
   git(["update-ref", "refs/remotes/origin/feature/offline-maps", pushed]);
   git(["branch", "--set-upstream-to=origin/feature/offline-maps"]);
 
   git(["checkout", "main"]);
   git(["checkout", "-b", "fix/imperial-units"]);
-  const units = "Show distances in miles where the locale uses imperial units (#127)";
+  const units = "Use miles for imperial units (#127)";
   commit("ann", 10.3, units, "src/ui/units.ts");
   commit("ann", 10.1, "Convert elevation gain to feet as well", "src/ui/units.ts");
   git(["checkout", "main"]);
@@ -130,17 +130,11 @@ function createDemoRepository(dir) {
   git(["checkout", "main"]);
   git(["reset", "--hard", released]);
   git(["branch", "--set-upstream-to=origin/main"]);
-  commit("ann", 2.2, "Speed up route rendering with a spatial index", "src/map/render.ts");
+  commit("ann", 2.2, "Speed up route rendering", "src/map/render.ts");
   const antimeridian = commit(
     "mei",
     1.1,
-    [
-      "Fix the elevation profile of routes across the antimeridian (#123)",
-      "",
-      "Longitudes jump from `180` to `-180` there, so `segmentLength()` measured the long way round the globe.",
-      "",
-      "Unwrap them before measuring each segment."
-    ].join("\n"),
+    "Fix distance across the date line (#123)",
     "src/routes/elevation.ts",
     "src/routes/geometry.ts",
     "tests/elevation.test.ts"
@@ -168,7 +162,7 @@ module.exports = async function screenshots({
     .getConfiguration("git")
     .update("openRepositoryInParentFolders", "never", vscode.ConfigurationTarget.Global);
 
-  async function show(theme, kind, width = 1280, height = 800) {
+  async function show(theme, kind, width, height) {
     await page.call("Emulation.setDeviceMetricsOverride", {
       width,
       height,
@@ -205,22 +199,28 @@ module.exports = async function screenshots({
 
   const dir = path.join(directory(), "trailmap");
   const { antimeridian } = createDemoRepository(dir);
+  // Keep the lanes together above the details and leave room for branch names at README width.
+  const config = vscode.workspace.getConfiguration("branchwise");
+  await config.update("commitDetailsPosition", "bottom", vscode.ConfigurationTarget.Global);
+  await config.update("dateFormat", "Date Only", vscode.ConfigurationTarget.Global);
+  await config.update("showNearestBranch", false, vscode.ConfigurationTarget.Global);
   await openRepo(dir);
 
   // The graph, with a commit's details open.
-  await show("Dark Modern", "vscode-dark");
+  await show("Dark Modern", "vscode-dark", 1100, 720);
   await branches(false);
   // The hint about commit menus goes for good once dismissed.
   await graph().evaluate(`document.querySelector('[role="note"] button')?.click()`);
   const row = `document.querySelector('tr[data-commit-hash="${antimeridian}"]')`;
   await graph().evaluate(`${row}.click()`);
   await until(
-    () => graph().evaluate(`!!document.querySelector('[data-details-row] a[href$="/issues/123"]')`),
+    () =>
+      graph().evaluate(`!!document.querySelector('[data-details-pane] a[href$="/issues/123"]')`),
     "commit details with an issue link"
   );
   await capture("graph-dark.png");
   await graph().evaluate(`${row}.click()`);
-  await until(() => graph().evaluate(`!document.querySelector('[data-details-row]')`), "closed");
+  await until(() => graph().evaluate(`!document.querySelector('[data-details-pane]')`), "closed");
 
   // The Statistics tab.
   await show("Dark Modern", "vscode-dark", 1024, 720);
@@ -236,7 +236,7 @@ module.exports = async function screenshots({
   await graph().evaluate(`document.querySelector('[data-view-tab="graph"]').click()`);
 
   // Branch focus, in a light theme, with the Branches pane open.
-  await show("Light Modern", "vscode-light");
+  await show("Light Modern", "vscode-light", 1344, 690);
   await branches(true);
   await contextRef("feature/offline-maps");
   await menu("Focus This Branch");

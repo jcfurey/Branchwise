@@ -1,5 +1,5 @@
 {
-  "description": "Visualisasi riwayat Git dengan operasi cabang, alur kerja repositori, dan dukungan kontainer pengembangan.",
+  "description": "Jelajahi riwayat Git di grafik cabang, lihat potensi konflik penggabungan, dan pulihkan commit yang hilang di VS Code.",
   "command.view": "Lihat Grafik (git log)",
   "config.autoCenterCommitDetailsView": "Saat panel detail commit terbuka, gulir grafik agar panel berada di tengah secara vertikal. Jika dinonaktifkan, grafik hanya digulir sejauh yang diperlukan untuk menampilkan panel.",
   "config.commitDetailsPosition": "Lokasi detail commit saat Anda memilihnya di grafik. Panel yang disematkan tetap terbuka saat Anda memilih commit lain. Seret tepinya atau gunakan tombol panah untuk mengubah ukurannya.",

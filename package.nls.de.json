@@ -1,5 +1,5 @@
 {
-  "description": "Grafischer Git-Verlauf mit Branch-Aktionen, Repository-Workflows und Unterstützung für Dev Containers.",
+  "description": "In VS Code den Git-Verlauf im Branch-Graphen erkunden, Merge-Konflikte vorab erkennen und verlorene Commits wiederherstellen.",
   "command.view": "Graph anzeigen (git log)",
   "config.autoCenterCommitDetailsView": "Beim Öffnen der Commitdetails den Graphen so scrollen, dass der Detailbereich vertikal zentriert ist. Bei deaktivierter Einstellung nur so weit scrollen, bis der Bereich sichtbar ist.",
   "config.commitDetailsPosition": "Position der Details beim Auswählen eines Commits im Graphen. Ein angedockter Bereich bleibt beim Auswählen anderer Commits geöffnet. Seine Größe lässt sich durch Ziehen am Rand oder mit den Pfeiltasten ändern.",

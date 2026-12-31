@@ -1,5 +1,5 @@
 {
-  "description": "Lịch sử Git trực quan với các thao tác trên nhánh, quy trình làm việc với kho lưu trữ và khả năng hỗ trợ vùng chứa phát triển.",
+  "description": "Khám phá lịch sử Git trên đồ thị nhánh, xem trước xung đột khi hợp nhất và khôi phục commit bị mất trong VS Code.",
   "command.view": "Xem đồ thị (git log)",
   "config.autoCenterCommitDetailsView": "Khi mở bảng chi tiết của một commit, cuộn đồ thị để căn giữa bảng theo chiều dọc. Nếu tắt tùy chọn này, chỉ cuộn vừa đủ để hiển thị bảng.",
   "config.commitDetailsPosition": "Vị trí mở phần chi tiết khi bạn chọn một commit trong đồ thị. Ngăn được ghim vẫn mở khi bạn chọn commit khác. Bạn có thể đổi kích thước ngăn bằng cách kéo cạnh hoặc dùng các phím mũi tên.",

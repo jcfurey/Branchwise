@@ -1,5 +1,5 @@
 {
-  "description": "Cronologia visiva di Git con azioni sui rami, flussi di lavoro per i repository e supporto per i contenitori di sviluppo.",
+  "description": "Esplora la cronologia di Git nel grafico dei rami, individua i conflitti prima del merge e recupera i commit persi in VS Code.",
   "command.view": "Visualizza grafico (git log)",
   "config.autoCenterCommitDetailsView": "All'apertura dei dettagli di un commit, scorre il grafico per centrare verticalmente il pannello. Se l'opzione è disattivata, scorre solo quanto basta per mostrarlo.",
   "config.commitDetailsPosition": "Dove aprire i dettagli di un commit selezionato nel grafico. Un riquadro ancorato resta aperto quando selezioni altri commit. Puoi ridimensionarlo trascinandone il bordo o usando i tasti di direzione.",

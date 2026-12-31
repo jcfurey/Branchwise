@@ -1,5 +1,5 @@
 {
-  "description": "Grafická historie Gitu s akcemi pro větve, správou repozitářů a podporou vývojových kontejnerů.",
+  "description": "Ve VS Code procházejte historii Gitu v grafu větví, odhalte konflikty před sloučením a obnovte ztracené commity.",
   "command.view": "Zobrazit graf (git log)",
   "config.autoCenterCommitDetailsView": "Při otevření podrobností commitu posune graf tak, aby byl panel podrobností svisle uprostřed. Pokud je volba vypnutá, posune graf jen tolik, aby byl panel vidět.",
   "config.commitDetailsPosition": "Kde se otevřou podrobnosti commitu vybraného v grafu. Ukotvené podokno zůstává otevřené i při výběru dalších commitů. Jeho velikost změníte přetažením okraje nebo klávesami se šipkami.",

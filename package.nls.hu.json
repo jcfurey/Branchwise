@@ -1,5 +1,5 @@
 {
-  "description": "Grafikus Git-előzmények ágműveletekkel, tárolókezeléssel és fejlesztői konténerek támogatásával.",
+  "description": "A VS Code-ban az ágak gráfján böngészheti a Git-előzményeket, egyesítés előtt láthatja az ütközéseket, és visszaállíthatja az elveszett commitokat.",
   "command.view": "Gráf megjelenítése (git log)",
   "config.autoCenterCommitDetailsView": "A commit részleteinek megnyitásakor úgy görgeti a gráfot, hogy a részleteket mutató panel függőlegesen középre kerüljön. Kikapcsolva csak annyit görget, hogy a panel látható legyen.",
   "config.commitDetailsPosition": "A gráfon kijelölt commit részleteinek megjelenítési helye. A dokkolt panel más commitok kijelölésekor is nyitva marad. A mérete a szegély húzásával vagy a nyílbillentyűkkel módosítható.",
