@@ -10,7 +10,8 @@
  *
  * A translation file may hold no key its English file lacks, must hold a non-empty translation
  * of every key it has, and must use exactly the placeholders (`{0}`, `{1}`, …) of each English
- * string, in any order and as often as it likes. Every value must be a string.
+ * string, in any order and as often as it likes. Command links, setting names, search operators
+ * and issue link substitutions must also survive translation. Every value must be a string.
  *
  * `package.nls.json` is also checked against `package.json`, the manifest whose `%key%` strings
  * it resolves: every key the manifest refers to must be in it, and it may hold no key the
@@ -23,6 +24,30 @@
  */
 const fs = require("node:fs");
 const path = require("node:path");
+const { isDeepStrictEqual } = require("node:util");
+
+// Both the source tree and the installed VSIX must include both files for these locales.
+const SHIPPED_LOCALES = [
+  "cs",
+  "de",
+  "es",
+  "fr",
+  "hi",
+  "hu",
+  "id",
+  "it",
+  "ja",
+  "ko",
+  "nl",
+  "pl",
+  "pt-br",
+  "ru",
+  "tr",
+  "uk",
+  "vi",
+  "zh-cn",
+  "zh-tw"
+];
 
 /**
  * Each kind of translation file: where it lives, its English file, its own names, and the file
@@ -105,7 +130,16 @@ function manifestProblems(english, manifest) {
  * properties only, so a name that every object inherits, such as `toString`, is no exception.
  */
 function isTranslated(translated, key) {
-  return Object.hasOwn(translated, key) && translated[key] !== "";
+  return (
+    Object.hasOwn(translated, key) &&
+    (typeof translated[key] !== "string" || translated[key].trim() !== "")
+  );
+}
+
+/** These are part of the syntax, even when the surrounding sentence changes order. */
+function literals(text) {
+  const tokens = text.match(/\]\(command:[^)]+\)|branchwise\.\w+|\$\d+/g) ?? [];
+  return tokens.toSorted();
 }
 
 /**
@@ -146,6 +180,16 @@ function translationProblems(english, translated) {
     }
     for (const added of found.filter((token) => !expected.includes(token))) {
       problems.push(`placeholder ${added} added: "${key}"`);
+    }
+    if (!isDeepStrictEqual(literals(english[key]), literals(value))) {
+      problems.push(`changed command link, setting or substitution: "${key}"`);
+    }
+    for (const operator of new Set(
+      english[key].match(/\b(?:author|committer|branch|tag|path|changes|since|until):/g)
+    )) {
+      if (!value.includes(operator)) {
+        problems.push(`missing search operator ${operator} in "${key}"`);
+      }
     }
   }
 
@@ -210,6 +254,7 @@ function checkTranslations(root, out, err) {
 }
 
 module.exports = {
+  SHIPPED_LOCALES,
   checkTranslations,
   englishProblems,
   manifestKeys,

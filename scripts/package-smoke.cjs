@@ -4,6 +4,7 @@ const path = require("node:path");
 
 const vscode = require("vscode");
 
+const { SHIPPED_LOCALES } = require("./check-l10n.js");
 const { brokenLinks } = require("./markdown-links.cjs");
 
 exports.run = async () => {
@@ -20,11 +21,11 @@ exports.run = async () => {
     "THIRD-PARTY-NOTICES.txt",
     "changelog.md",
     "package.nls.json",
-    "package.nls.zh-cn.json",
-    "package.nls.zh-tw.json",
     "l10n/bundle.l10n.json",
-    "l10n/bundle.l10n.zh-cn.json",
-    "l10n/bundle.l10n.zh-tw.json",
+    ...SHIPPED_LOCALES.flatMap((locale) => [
+      `package.nls.${locale}.json`,
+      `l10n/bundle.l10n.${locale}.json`
+    ]),
     "docs/git-actions.md",
     "resources/icon.png",
     ...extension.packageJSON.contributes.walkthroughs.flatMap((walkthrough) =>

@@ -6,6 +6,7 @@ const path = require("node:path");
 const { test } = require("node:test");
 
 const {
+  SHIPPED_LOCALES,
   checkTranslations,
   englishProblems,
   manifestKeys,
@@ -92,11 +93,70 @@ test("names that every object inherits are compared as own keys", () => {
   assert.deepEqual(translationProblems({ toString: "T" }, {}), ['missing translation: "toString"']);
 });
 
-test("an empty translation is missing, and its placeholders are not reported again", () => {
-  assert.deepEqual(translationProblems(ENGLISH, { ...GOOD, "A {0}": "", D: "" }), [
+test("blank translations are missing, and their placeholders are not reported again", () => {
+  assert.deepEqual(translationProblems(ENGLISH, { ...GOOD, "A {0}": "", D: " \t" }), [
     'missing translation: "A {0}"',
     'missing translation: "D"'
   ]);
+});
+
+test("every shipped language has both a runtime bundle and a manifest", () => {
+  for (const [dir, prefix] of [
+    ["l10n", "bundle.l10n."],
+    [".", "package.nls."]
+  ]) {
+    const files = fs
+      .readdirSync(path.join(__dirname, "..", dir))
+      .filter((name) => name.startsWith(prefix) && name.slice(prefix.length).endsWith(".json"))
+      .toSorted();
+    assert.deepEqual(
+      files,
+      SHIPPED_LOCALES.map((locale) => prefix + locale + ".json")
+    );
+  }
+});
+
+test("the recovery dialog distinguishes cancelling the dialog from acting on Git", () => {
+  for (const locale of SHIPPED_LOCALES) {
+    const file = path.join(__dirname, "..", "l10n", `bundle.l10n.${locale}.json`);
+    const bundle = JSON.parse(fs.readFileSync(file, "utf8"));
+    for (const action of ["Abort", "Continue", "Skip Commit"]) {
+      assert.notEqual(
+        bundle[action].trim(),
+        bundle.Cancel.trim(),
+        `${locale}: ${action} and Cancel`
+      );
+    }
+  }
+});
+
+test("the search examples must use operators the parser understands", () => {
+  const english = { hint: "Try author: or tag:" };
+  assert.deepEqual(translationProblems(english, { hint: "Utilisez tag: ou author:" }), []);
+  assert.deepEqual(translationProblems(english, { hint: "Utilisez tag: ou auteur:" }), [
+    'missing search operator author: in "hint"'
+  ]);
+});
+
+test("walkthrough links, setting names and capture groups survive translation", () => {
+  const english = {
+    link: "[Open](command:branchwise.view)",
+    setting: "Use branchwise.issueLinks with $0 and $1"
+  };
+  const good = {
+    link: "[Ouvrir](command:branchwise.view)",
+    setting: "$1 et $0 avec branchwise.issueLinks"
+  };
+  assert.deepEqual(translationProblems(english, good), []);
+  for (const invalid of [
+    { link: "[Ouvrir](command:branchwise.other)" },
+    { link: "[Ouvrir](branchwise.view)" },
+    { link: good.link + " [Autre](command:other)" },
+    { setting: "branchwise.autre $0 $1" },
+    { setting: "branchwise.issueLinks $0 $2" }
+  ]) {
+    assert.equal(translationProblems(english, { ...good, ...invalid }).length, 1);
+  }
 });
 
 test("values that are not strings are reported instead of stopping the check", () => {

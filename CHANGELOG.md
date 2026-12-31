@@ -8,6 +8,10 @@ Branchwise's history up to 0.9.7, including how it replaced the code it inherite
 
 ## [Unreleased]
 
+### Added
+
+- The graph, commands, settings and walkthrough summaries now support Brazilian Portuguese, Czech, Dutch, French, German, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Polish, Russian, Spanish, Turkish, Ukrainian and Vietnamese.
+
 ### Changed
 
 - Refreshing is much faster. The history is read again only when a commit, branch or tag changed, saving a file no longer reads branches, stashes and conflict forecasts, and only the rows that changed are drawn again.
@@ -28,6 +32,7 @@ Branchwise's history up to 0.9.7, including how it replaced the code it inherite
 
 ### Fixed
 
+- Simplified and Traditional Chinese warnings now distinguish stashing changes from staging them, including before a hard reset or rebase.
 - The graph no longer stays blank or unstyled after it was closed while loading for the first time, which left an empty copy of its files in VS Code's cache.
 - Rebase, message edits, amending or squashing older commits, cherry-pick, revert, bisect and applying a stash stop before they overwrite or delete an ignored file, such as a `.env` that was once committed, and name it.
 - Hard Reset, checkout, pull, fast-forward and merge no longer overwrite or delete files inside a submodule or another clone that stands in the way, nor files of yours in the folder of a submodule that is not initialized. With `submodule.recurse` set, Hard Reset stops rather than discard work in submodules. It also stops before it deletes a folder of yours that took the place of a tracked file, when all its files are in folders inside it, or a file of yours where a submodule goes.

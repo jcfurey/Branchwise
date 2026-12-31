@@ -92,9 +92,17 @@ basics.
 
 - Multi-repository workspaces with submodules, nested repositories, remotes and worktrees
 - Workspace status: what needs attention across repositories, with Fetch, Pull and Push All
-- Remote - SSH, WSL, Dev Containers and Codespaces; English, Simplified and Traditional Chinese
+- Remote - SSH, WSL, Dev Containers and Codespaces
 
 The [user guide](docs/git-actions.md) describes every action.
+
+## Display languages
+
+Branchwise follows the display language of VS Code. The graph, commands, settings and
+walkthrough summaries are available in English, Brazilian Portuguese, Simplified and Traditional Chinese,
+Czech, Dutch, French, German, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Polish,
+Russian, Spanish, Turkish, Ukrainian and Vietnamese. The full walkthrough articles and user
+guide are in English.
 
 ## Settings
 
