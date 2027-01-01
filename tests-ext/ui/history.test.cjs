@@ -2442,15 +2442,14 @@ suite("Branchwise workflow UI", function () {
       "changed files"
     );
     await click("icon.svg");
+    const textDiffButton = "document.querySelector('[data-image-diff] [data-text-diff]')";
     await until(
-      async () =>
-        (
-          await fromFrames(
-            `(() => { const button = document.querySelector('[data-image-diff] [data-text-diff]'); button?.click(); return !!button; })()`
-          )
-        ).includes(true),
+      async () => (await fromFrames(`!!${textDiffButton}`)).includes(true),
       "Open Text Diff"
     );
+    // Opening the editor can destroy the preview's frame before CDP returns the click
+    // result. Wait for the actual text diff in VS Code to confirm the click.
+    await fromFrames(`${textDiffButton}?.click()`);
     const input = await until(() => {
       const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
       return tab?.input instanceof vscode.TabInputTextDiff ? tab.input : null;

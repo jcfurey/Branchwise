@@ -19,10 +19,10 @@ on:
   schedule:
     - cron: "23 5 * * *"
 
-# A newer run for the same ref replaces one still in progress. The group always ends in the ref,
-# so it never equals the group of a publish run that calls this workflow.
+# Supersede older builds of the same ref, but keep nightly and manual checks from
+# cancelling the post-merge run on main that a release waits for.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -77,7 +77,9 @@ jobs:
 
   test:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # On Windows the real Git fixtures can take 21 minutes, followed by 9 minutes
+    # in VS Code. Leave time for setup, diagnostics and shutdown on slower runners.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 45 || 30 }}
     strategy:
       # Let every platform finish and report, even when another fails.
       fail-fast: false
