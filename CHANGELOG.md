@@ -8,7 +8,7 @@ Branchwise's history up to 0.9.7, including how it replaced the code it inherite
 
 ## [Unreleased]
 
-## [0.21.0] - 2026-12-31
+## [0.21.0] - 2027-01-01
 
 ### Added
 
