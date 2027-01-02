@@ -3,6 +3,7 @@ import { useState } from "preact/hooks";
 import { QueryStatus, TextField } from "@/webview/components/history/QueryControls";
 import { Button } from "@/webview/components/ui/Button";
 import { closeDialog, openContentDialog } from "@/webview/lib/dialogs";
+import { Acts } from "@/webview/lib/host-features";
 import { focusHistory } from "@/webview/lib/navigation";
 import { confirmRepositoryAction, sendRepositoryAction } from "@/webview/lib/repository-actions";
 import { selectedRepo } from "@/webview/lib/stores";
@@ -155,7 +156,9 @@ export function BisectStatus() {
     <div class="flex flex-wrap items-center gap-2" role="status">
       <b>{state.firstBad ? window.l10n.bisectFound : window.l10n.bisectActive}</b>
       <code>{(state.firstBad ?? state.head).slice(0, 12)}</code>
-      <Button onClick={openBisect}>{window.l10n.bisectTitle}</Button>
+      <Acts>
+        <Button onClick={openBisect}>{window.l10n.bisectTitle}</Button>
+      </Acts>
     </div>
   );
 }

@@ -29,7 +29,8 @@ export function columnMenu(): Array<ContextMenuEntry> {
     return {
       title: columnTitle(column),
       checked: shown,
-      onClick: () => setColumnShown(column, !shown)
+      onClick: () => setColumnShown(column, !shown),
+      looks: true
     };
   });
 }

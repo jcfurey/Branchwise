@@ -7,6 +7,7 @@ import { App } from "./App";
 import { Button } from "./components/ui/Button";
 import { selectRepo } from "./lib/actions";
 import { startClock } from "./lib/clock";
+import { hostFeatures } from "./lib/host-features";
 import { loadRepoList, repoListError } from "./lib/load-repos";
 import { savedRepo } from "./lib/navigation";
 import { receiveNotification } from "./lib/notifications";
@@ -77,11 +78,12 @@ function Page() {
 async function start(root: HTMLElement) {
   try {
     // The page measures its own layout, so it waits for its styles.
-    const [{ l10n, config }] = await Promise.all([
+    const [{ l10n, config, features }] = await Promise.all([
       rpcClient.request("webview.initialize", null),
       ensureStylesheet()
     ]);
     window.l10n = l10n;
+    hostFeatures.value = features;
     initializeWebviewConfig(config);
     initializeStores(config.initialLoadCommits);
     startClock();

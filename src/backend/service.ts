@@ -21,6 +21,7 @@ import type {
 } from "@/backend/types";
 import { isRepoWithinPath } from "@/backend/utils/repoPath";
 import { remoteForRef } from "@/shared/remotes";
+import { onlyLooks } from "@/shared/viewActions";
 import type { RpcNotificationMap, RpcNotificationName } from "@/types";
 
 /** What an action did: what it produced to look at, and what the Safety Net kept of it. */
@@ -36,6 +37,8 @@ export type ServiceHost = {
     showUncommittedChanges(): boolean;
   };
   repoManager: RepoManager;
+  /** Refuse every action that changes a repository. */
+  readOnly?: boolean;
   /** The repositories of the workspace, for the Workspace pane. */
   listRepos(): Promise<string[]>;
   notify<N extends RpcNotificationName>(name: N, message: RpcNotificationMap[N]): void;
@@ -53,18 +56,6 @@ export type ServiceHost = {
   /** An action succeeded, and the repository is free again. */
   onDone?(repo: string, outcome: ActionOutcome): void;
 };
-
-/** Repository actions that only open an editor. They neither wait for other actions nor block them. */
-const VIEW_ONLY = new Set<RepositoryAction["kind"]>([
-  "viewWorkingTreeFile",
-  "viewRangeFile",
-  "viewHistoricalFile",
-  "viewCurrentFile",
-  "viewCommitChanges",
-  "viewLineChanges",
-  "viewRangeChanges",
-  "previewFileRestore"
-]);
 
 /** Repository actions that may change the repositories below theirs as well. */
 const WHOLE_TREE = new Set<RepositoryAction["kind"]>(["submodule", "submodulePointer"]);
@@ -217,7 +208,14 @@ export function createGitService(host: ServiceHost) {
     action: RepositoryAction,
     signal?: AbortSignal
   ): Promise<ActionOutcome> {
-    const hold = VIEW_ONLY.has(action.kind) ? undefined : take(repo, WHOLE_TREE.has(action.kind));
+    const looks = onlyLooks(action);
+    if (!looks && host.readOnly) {
+      throw new Error(
+        l10n.t("This window only shows the repository. Change it in your editor or a terminal.")
+      );
+    }
+    // Opening an editor neither waits for other actions nor blocks them.
+    const hold = looks ? undefined : take(repo, WHOLE_TREE.has(action.kind));
     if (hold !== undefined) {
       host.onHold?.(repo);
     }

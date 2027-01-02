@@ -14,11 +14,16 @@ export function fileContextMenu(
   const revision = deleted ? hash + "^" : hash;
   const historicalPath = deleted ? before : file;
   return [
-    { title: window.l10n.fileHistory, onClick: () => openFileHistory(historicalPath, revision) },
+    {
+      title: window.l10n.fileHistory,
+      onClick: () => openFileHistory(historicalPath, revision),
+      looks: true
+    },
     {
       title: window.l10n.openHistoricalFile,
       onClick: () =>
-        sendRepositoryAction({ kind: "viewHistoricalFile", hash: revision, path: historicalPath })
+        sendRepositoryAction({ kind: "viewHistoricalFile", hash: revision, path: historicalPath }),
+      looks: true
     },
     {
       title: window.l10n.restoreHistoricalFile,
@@ -38,7 +43,8 @@ export function lineChangesEntry(hash: string, filter: HistoryFilter): ContextMe
         path: filter.path,
         lines: filter.lines ?? "",
         revision: filter.revision
-      })
+      }),
+    looks: true
   };
 }
 
@@ -54,19 +60,22 @@ export function treeFileMenu(hash: string, entry: TreeEntry): ContextMenuEntry[]
       : [
           {
             title: window.l10n.openHistoricalFile,
-            onClick: () => sendRepositoryAction({ kind: "viewHistoricalFile", hash, path })
+            onClick: () => sendRepositoryAction({ kind: "viewHistoricalFile", hash, path }),
+            looks: true
           },
           {
             title: window.l10n.openCurrentFile,
-            onClick: () => sendRepositoryAction({ kind: "viewCurrentFile", path })
+            onClick: () => sendRepositoryAction({ kind: "viewCurrentFile", path }),
+            looks: true
           }
         ];
   return [
     ...open,
     {
       title: window.l10n.copyPath,
-      onClick: () => void copyToClipboard(window.l10n.typeFilePath, path)
+      onClick: () => void copyToClipboard(window.l10n.typeFilePath, path),
+      looks: true
     },
-    { title: window.l10n.fileHistory, onClick: () => openFileHistory(path, hash) }
+    { title: window.l10n.fileHistory, onClick: () => openFileHistory(path, hash), looks: true }
   ];
 }

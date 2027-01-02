@@ -1,6 +1,7 @@
 import type { ComponentChildren } from "preact";
 
 import type { GitFileChange, RepositoryAction } from "@/backend/types";
+import { onlyLooks } from "@/shared/viewActions";
 import type { LocalizedStrings } from "@/strings/webview";
 import { refresh } from "@/webview/lib/actions";
 import {
@@ -15,29 +16,13 @@ import {
   openFormDialog,
   openRunningDialog
 } from "@/webview/lib/dialogs";
+import { hostFeatures } from "@/webview/lib/host-features";
 import { workspaceRevision } from "@/webview/lib/repository-state";
 import { type RpcCall, rpcClient } from "@/webview/lib/rpc-client";
 import { dialog, selectedRepo } from "@/webview/lib/stores";
 import type { DialogState } from "@/webview/types";
 
 // Every `git.action` the page asks for starts and ends here.
-
-/** Actions that open nothing: the result shows in an editor, or only a failure is reported. */
-function runsInBackground(action: RepositoryAction) {
-  switch (action.kind) {
-    case "viewWorkingTreeFile":
-    case "previewFileRestore":
-    case "viewRangeFile":
-    case "viewHistoricalFile":
-    case "viewCurrentFile":
-    case "viewCommitChanges":
-    case "viewLineChanges":
-    case "viewRangeChanges":
-      return true;
-    default:
-      return false;
-  }
-}
 
 /** Actions that may run in a repository other than the one shown, such as a submodule's parent. */
 function reachesOtherRepo(action: RepositoryAction) {
@@ -86,7 +71,8 @@ export function sendRepositoryAction(
     return;
   }
   startAction(action, repo, {
-    background: runsInBackground(action),
+    // The result shows in an editor, or only a failure is reported.
+    background: onlyLooks(action),
     otherRepo: reachesOtherRepo(action),
     ...(onComplete === undefined ? {} : { onComplete })
   });
@@ -185,6 +171,12 @@ export function startAction(action: RepositoryAction, repo: string, options: Act
   if (viewRepo === undefined || (!options.otherRepo && viewRepo !== repo)) {
     closeDialog();
     options.onComplete?.(window.l10n.unableToRunGitAction);
+    return;
+  }
+  if (!hostFeatures.value.actions && !onlyLooks(action)) {
+    // The host would refuse it. Menus leave such actions out; this is for every other way.
+    openErrorDialog(window.l10n.readOnlyWindow);
+    options.onComplete?.(window.l10n.readOnlyWindow);
     return;
   }
   let call: RpcCall | undefined;

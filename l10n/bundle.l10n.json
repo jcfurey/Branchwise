@@ -178,6 +178,8 @@
   "Unable to revert the commit": "Unable to revert the commit",
   "Unable to open {0}": "Unable to open {0}",
   "Git does not accept this name, so {0} is unavailable.": "Git does not accept this name, so {0} is unavailable.",
+  "Read-only": "Read-only",
+  "This window only shows the repository. Change it in your editor or a terminal.": "This window only shows the repository. Change it in your editor or a terminal.",
   "Fetch": "Fetch",
   "Push Branch": "Push Branch",
   "Pull Branch": "Pull Branch",

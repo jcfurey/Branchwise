@@ -6,7 +6,7 @@ declare module "*.css";
 
 /**
  * The API that VS Code provides to the page. It may be acquired only once per page, which
- * `lib/vscode.ts` does for everyone.
+ * `lib/host.ts` does for everyone. It is not there in a browser window.
  */
 declare function acquireVsCodeApi(): {
   /** Whatever the page last saved, or `undefined`; unchecked, so readers must check it. */

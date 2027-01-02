@@ -97,6 +97,10 @@ test("opens the page with default colours and capped counts for unusable setting
 
 test("answers webview.initialize with the strings first, then the settings", async () => {
   const answer = await webviewInitialize();
-  expect(answer).toStrictEqual({ l10n: { a: "A" }, config: webviewConfig() });
-  expect(Object.keys(answer)).toEqual(["l10n", "config"]);
+  expect(answer).toStrictEqual({
+    l10n: { a: "A" },
+    config: webviewConfig(),
+    features: { actions: true, editorViews: true }
+  });
+  expect(Object.keys(answer)).toEqual(["l10n", "config", "features"]);
 });

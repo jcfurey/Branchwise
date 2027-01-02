@@ -1031,5 +1031,7 @@
   "With submodule.recurse set, a hard reset would also discard work in submodules, which nothing could bring back: {0}. Commit, stash or move it there first.": "При заданном параметре submodule.recurse жёсткий сброс также безвозвратно отбросит изменения в подмодулях: {0}. Сначала закоммитьте, отложите или переместите их в этих подмодулях.",
   "Choose a soft, mixed or hard reset.": "Выберите мягкий, смешанный или жёсткий сброс.",
   "None of the staged changes can be absorbed.": "Ни одно изменение из индекса нельзя распределить по коммитам.",
-  "The fixup commits and the changes left staged would not add up to the staged changes, so nothing was changed.": "Исправляющие коммиты и оставшиеся в индексе изменения вместе не воспроизводят исходное содержимое индекса, поэтому ничего не изменено."
+  "The fixup commits and the changes left staged would not add up to the staged changes, so nothing was changed.": "Исправляющие коммиты и оставшиеся в индексе изменения вместе не воспроизводят исходное содержимое индекса, поэтому ничего не изменено.",
+  "Read-only": "Только чтение",
+  "This window only shows the repository. Change it in your editor or a terminal.": "Это окно только показывает репозиторий. Изменяйте его в редакторе или терминале."
 }

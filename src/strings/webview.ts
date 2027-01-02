@@ -126,6 +126,12 @@ export function getWebviewLocalizedStrings() {
     // The tooltip of a disabled submit button; {0} is that button's label.
     invalidCharacters: l10n.t("Git does not accept this name, so {0} is unavailable."),
 
+    // A window beside an editor that shows the repository and changes nothing
+    readOnly: l10n.t("Read-only"),
+    readOnlyWindow: l10n.t(
+      "This window only shows the repository. Change it in your editor or a terminal."
+    ),
+
     // Remote actions
     fetch: l10n.t("Fetch"),
     pushBranch: l10n.t("Push Branch"),

@@ -19,6 +19,7 @@ import { runRowShortcut } from "@/webview/lib/commit-shortcuts";
 import { conflictForRef } from "@/webview/lib/conflict-forecast";
 import { openContextMenu } from "@/webview/lib/dialogs";
 import { dragAndDropOn } from "@/webview/lib/drag-drop";
+import { offered } from "@/webview/lib/host-features";
 import { revealCommit } from "@/webview/lib/jump-to-head";
 import {
   commitMenu,
@@ -241,12 +242,13 @@ export function MoreRefs({
           `refs:${refs[0]?.hash ?? ""}`,
           refs.map((ref) => ({
             title: ref.name,
+            looks: true,
             onClick: () => {
               const at = { x: event.clientX, y: event.clientY };
               const active = ref.type === "head" && ref.name === headBranch;
               contextMenu.value = {
                 ...at,
-                entries: refMenu(ref, active),
+                entries: offered(refMenu(ref, active)),
                 source: refMenuSource(ref)
               };
             }

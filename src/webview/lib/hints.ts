@@ -1,11 +1,11 @@
 import { effect, signal } from "@preact/signals";
 
+import { host } from "@/webview/lib/host";
 import { contextMenu } from "@/webview/lib/stores";
-import { vscode } from "@/webview/lib/vscode";
 
 type HintState = { commitMenu?: boolean };
 
-const initial = vscode.getState() as { hints?: HintState } | null;
+const initial = host.getState() as { hints?: HintState } | null;
 let saved: HintState = initial?.hints ?? {};
 
 /** The line above the graph that says where a commit's actions are. It goes once a commit menu opens. */
@@ -17,8 +17,8 @@ export function dismissCommitMenuHint() {
   }
   commitMenuHintDismissed.value = true;
   saved = { ...saved, commitMenu: true };
-  const current = vscode.getState();
-  vscode.setState({
+  const current = host.getState();
+  host.setState({
     ...(typeof current === "object" && current !== null ? current : {}),
     hints: saved
   });

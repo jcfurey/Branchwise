@@ -2,6 +2,7 @@ import type { GitCommitNode, GitRef } from "@/backend/types";
 import { openBatch } from "@/webview/components/history/HistoryTools";
 import { announce } from "@/webview/components/ui/Announcer";
 import { BATCH_LIMIT, UNCOMMITTED_CHANGES } from "@/webview/constants";
+import { offered } from "@/webview/lib/host-features";
 import { commitMenu, type CommitMessages, refMenu } from "@/webview/lib/menus";
 import { selectedCommits } from "@/webview/lib/navigation";
 import { type RowShortcutId, shortcutFor } from "@/webview/lib/shortcuts";
@@ -20,7 +21,7 @@ type Action = () => void;
 
 /** The entry of `entries` that the key `id` stands for, if the menu offers it. */
 function entryFor(entries: Array<ContextMenuEntry>, id: RowShortcutId): Action | null {
-  return entries.find((entry) => entry?.shortcut === id)?.onClick ?? null;
+  return offered(entries).find((entry) => entry?.shortcut === id)?.onClick ?? null;
 }
 
 /** A remote's `HEAD`, such as `origin/HEAD`, which only names another branch. */

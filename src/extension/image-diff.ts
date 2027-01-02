@@ -6,8 +6,8 @@ import type { GitClient } from "@/backend/gitClient";
 import { readFileAt } from "@/backend/queries/tree";
 import type { GitFileChange } from "@/backend/types";
 import { lfsPointer, readLfsFile } from "@/backend/utils/lfs";
-import { escapeAttribute } from "@/extension/html";
 import { imageType } from "@/shared/image";
+import { escapeAttribute } from "@/shared/pageHtml";
 
 /**
  * Two versions of an image side by side, in a webview panel of their own. VS Code's own image

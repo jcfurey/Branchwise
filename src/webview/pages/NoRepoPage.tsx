@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 
 import { Button } from "@/webview/components/ui/Button";
 import { Icon } from "@/webview/components/ui/Icons";
+import { Acts } from "@/webview/lib/host-features";
 import { rpcClient } from "@/webview/lib/rpc-client";
 
 /** `template` with its `{0}` replaced by `reason` as it is: a function replacement expands no `$`. */
@@ -151,33 +152,35 @@ export function NoRepoPage() {
         <h1 id="no-repo-title" class="text-xl font-semibold">
           {l10n.noRepo}
         </h1>
-        <div ref={actions} class="mt-6 flex flex-wrap justify-center gap-2">
-          <Button
-            variant="primary"
-            data-start="git.init"
-            disabled={busy}
-            onClick={() => void start("git.init", l10n.unableToInitializeRepo)}
-          >
-            <Glyph>{INITIALIZE_GLYPH}</Glyph>
-            {l10n.initializeRepo}
-          </Button>
-          <Button
-            data-start="git.clone"
-            disabled={busy}
-            onClick={() => void start("git.clone", l10n.unableToCloneRepo)}
-          >
-            <Glyph>{CLONE_GLYPH}</Glyph>
-            {l10n.cloneRepo}
-          </Button>
-          <Button
-            data-start="folder.open"
-            disabled={busy}
-            onClick={() => void start("folder.open", l10n.unableToOpenFolder)}
-          >
-            <Glyph>{OPEN_GLYPH}</Glyph>
-            {l10n.openFolder}
-          </Button>
-        </div>
+        <Acts>
+          <div ref={actions} class="mt-6 flex flex-wrap justify-center gap-2">
+            <Button
+              variant="primary"
+              data-start="git.init"
+              disabled={busy}
+              onClick={() => void start("git.init", l10n.unableToInitializeRepo)}
+            >
+              <Glyph>{INITIALIZE_GLYPH}</Glyph>
+              {l10n.initializeRepo}
+            </Button>
+            <Button
+              data-start="git.clone"
+              disabled={busy}
+              onClick={() => void start("git.clone", l10n.unableToCloneRepo)}
+            >
+              <Glyph>{CLONE_GLYPH}</Glyph>
+              {l10n.cloneRepo}
+            </Button>
+            <Button
+              data-start="folder.open"
+              disabled={busy}
+              onClick={() => void start("folder.open", l10n.unableToOpenFolder)}
+            >
+              <Glyph>{OPEN_GLYPH}</Glyph>
+              {l10n.openFolder}
+            </Button>
+          </div>
+        </Acts>
         {error !== undefined && (
           <p role="alert" class="mt-5 text-git-deleted">
             {error}

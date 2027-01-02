@@ -6,8 +6,8 @@ import type {
   RpcNotificationName,
   RpcRequest
 } from "@/types";
+import { host } from "@/webview/lib/host";
 import { shellText } from "@/webview/lib/shell-text";
-import { vscode } from "@/webview/lib/vscode";
 
 /** How long the host has to answer a `request`. */
 const DEADLINE_MS = 30_000;
@@ -76,7 +76,7 @@ export const rpcClient = {
     const id = crypto.randomUUID();
     const cancel = () => {
       if (waiting.has(id)) {
-        vscode.postMessage({ kind: "rpc.cancel", id });
+        host.postMessage({ kind: "rpc.cancel", id });
       }
     };
     // The entry is there before the message goes, as an answer may arrive while it is posted. The
@@ -85,7 +85,7 @@ export const rpcClient = {
     try {
       // Without a listener, the answer would be lost.
       listen();
-      vscode.postMessage({ kind: "rpc.request", id, method, params } as RpcRequest);
+      host.postMessage({ kind: "rpc.request", id, method, params } as RpcRequest);
     } catch (error: unknown) {
       // A message that cannot be cloned, for example. The host never saw the request.
       if (waiting.delete(id)) {
@@ -135,10 +135,9 @@ function listen(): void {
   if (listening) {
     return;
   }
-  // Each message is handled completely before `dispatchEvent` returns. An exception from one
-  // leaves the listener in place for the next.
-  window.addEventListener("message", (event: MessageEvent<unknown>) => {
-    const data = event.data;
+  // Each message is handled completely before the next. An exception from one leaves the listener
+  // in place.
+  host.listen((data) => {
     if (!isFields(data) || typeof data.id !== "string") {
       return;
     }

@@ -6,6 +6,7 @@ import { QueryStatus } from "@/webview/components/history/QueryControls";
 import { openAbsorb } from "@/webview/components/repository/Absorb";
 import { Button } from "@/webview/components/ui/Button";
 import { refresh } from "@/webview/lib/actions";
+import { Acts, hostFeatures } from "@/webview/lib/host-features";
 import { sendRepositoryAction } from "@/webview/lib/repository-actions";
 import { rpcClient } from "@/webview/lib/rpc-client";
 import { usePage } from "@/webview/lib/use-page";
@@ -77,9 +78,11 @@ export function WorkingTreeChanges() {
         <span class="flex shrink-0 gap-2">
           <Button onClick={refresh}>{window.l10n.refresh}</Button>
           {/* Where these changes are committed. A request that fails changes nothing here. */}
-          <Button onClick={() => void rpcClient.request("scm.show", null).catch(() => {})}>
-            {window.l10n.openSourceControl}
-          </Button>
+          {hostFeatures.value.editorViews && (
+            <Button onClick={() => void rpcClient.request("scm.show", null).catch(() => {})}>
+              {window.l10n.openSourceControl}
+            </Button>
+          )}
         </span>
       </div>
       <div
@@ -141,7 +144,9 @@ function FileGroup({ group, files }: { group: WorkingTreeGroup; files: WorkingTr
           {label} ({files.length})
         </h3>
         {group === "staged" && (
-          <Button onClick={openAbsorb}>{window.l10n.absorbStaged + "…"}</Button>
+          <Acts>
+            <Button onClick={openAbsorb}>{window.l10n.absorbStaged + "…"}</Button>
+          </Acts>
         )}
       </div>
       <ul class="list-none">

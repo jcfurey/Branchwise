@@ -5,6 +5,7 @@ import { Button } from "@/webview/components/ui/Button";
 import { Checkbox } from "@/webview/components/ui/Checkbox";
 import { selectRepo } from "@/webview/lib/actions";
 import { closeDialog, openContentDialog } from "@/webview/lib/dialogs";
+import { Acts } from "@/webview/lib/host-features";
 import { focusHistory } from "@/webview/lib/navigation";
 import { confirmRepositoryAction, sendRepositoryAction } from "@/webview/lib/repository-actions";
 import { repositoryRevision, repositoryState } from "@/webview/lib/repository-state";
@@ -128,30 +129,32 @@ function SubmoduleView({
           </dl>
           <p class="text-muted">{window.l10n.pointerHint}</p>
           <div class="flex flex-wrap gap-2">
-            <Button
-              busy={query.loading}
-              disabled={data.plan.head === data.plan.recorded}
-              onClick={() =>
-                sendRepositoryAction(
-                  { kind: "submodulePointer", operation: "stage", plan: data.plan },
-                  entry.parent!
-                )
-              }
-            >
-              {window.l10n.stagePointer}
-            </Button>
-            <Button
-              busy={query.loading}
-              disabled={data.plan.committed === data.plan.recorded}
-              onClick={() =>
-                sendRepositoryAction(
-                  { kind: "submodulePointer", operation: "unstage", plan: data.plan },
-                  entry.parent!
-                )
-              }
-            >
-              {window.l10n.unstagePointer}
-            </Button>
+            <Acts>
+              <Button
+                busy={query.loading}
+                disabled={data.plan.head === data.plan.recorded}
+                onClick={() =>
+                  sendRepositoryAction(
+                    { kind: "submodulePointer", operation: "stage", plan: data.plan },
+                    entry.parent!
+                  )
+                }
+              >
+                {window.l10n.stagePointer}
+              </Button>
+              <Button
+                busy={query.loading}
+                disabled={data.plan.committed === data.plan.recorded}
+                onClick={() =>
+                  sendRepositoryAction(
+                    { kind: "submodulePointer", operation: "unstage", plan: data.plan },
+                    entry.parent!
+                  )
+                }
+              >
+                {window.l10n.unstagePointer}
+              </Button>
+            </Acts>
             <Button
               onClick={() => {
                 closeDialog();

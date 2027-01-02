@@ -2,6 +2,7 @@ import { batch } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 
 import { captureFocus, restoreFocus } from "@/webview/lib/focus";
+import { offered } from "@/webview/lib/host-features";
 import { contextMenu, dialog, selectedRepo } from "@/webview/lib/stores";
 import type { ContextMenuEntry, DialogBody, DialogInput, DialogValues } from "@/webview/types";
 
@@ -83,6 +84,10 @@ export function openContextMenu(
 ): void {
   event.preventDefault();
   event.stopPropagation();
+  const shown = offered(entries);
+  if (shown.length === 0) {
+    return;
+  }
   captureFocus(event.target);
 
   // Enter or Space clicks with a count of 0; the menu key reports the viewport origin.
@@ -96,7 +101,7 @@ export function openContextMenu(
     x = box.left;
     y = box.bottom;
   }
-  contextMenu.value = { x, y, entries, source };
+  contextMenu.value = { x, y, entries: shown, source };
 }
 
 export function closeContextMenu(): void {

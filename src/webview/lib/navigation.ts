@@ -2,6 +2,7 @@ import { computed, signal } from "@preact/signals";
 
 import type { HistoryEntry, HistoryFilter } from "@/backend/types";
 import type { GraphPreferences, SidebarPane } from "@/types";
+import { host } from "@/webview/lib/host";
 import { pageScrollTop, scrollPageTo } from "@/webview/lib/page-scroll";
 import { rpcClient } from "@/webview/lib/rpc-client";
 import {
@@ -13,7 +14,6 @@ import {
   selectedRepo,
   showRemoteBranch
 } from "@/webview/lib/stores";
-import { vscode } from "@/webview/lib/vscode";
 import type { WorkspaceFilter, WorkspaceOrder } from "@/webview/lib/workspace-status";
 import type { BranchDisplay, FocusDimming } from "@/webview/types";
 
@@ -61,7 +61,7 @@ type NavigationState = {
 };
 /** The views the header switches between. */
 export type ViewTab = "graph" | "reflog" | "statistics";
-const initial = vscode.getState() as { navigation?: NavigationState } | null;
+const initial = host.getState() as { navigation?: NavigationState } | null;
 let saved: NavigationState = initial?.navigation ?? { repos: {}, workspace: false };
 export const historyFilter = signal<HistoryFilter>(emptyFilter());
 export const savedFilters = signal<SavedFilter[]>([]);
@@ -104,8 +104,8 @@ export function selectionInGraphOrder() {
 }
 
 function persist() {
-  const current = vscode.getState();
-  vscode.setState({
+  const current = host.getState();
+  host.setState({
     ...(typeof current === "object" && current !== null ? current : {}),
     navigation: saved
   });

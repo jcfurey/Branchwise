@@ -48,6 +48,7 @@ import {
 import { openContextMenu, openFormDialog } from "@/webview/lib/dialogs";
 import { focusSearch } from "@/webview/lib/focus";
 import { openGoTo } from "@/webview/lib/go-to";
+import { hostFeatures } from "@/webview/lib/host-features";
 import { jumpToHead, useHeadOutOfSight } from "@/webview/lib/jump-to-head";
 import {
   activeTab,
@@ -194,6 +195,7 @@ function toolsMenu(): Array<ContextMenuEntry> {
   const l10n = window.l10n;
   const remotesShown = showRemoteBranch.value;
   const undo = repositoryState.value?.undo;
+  const { editorViews } = hostFeatures.value;
   return [
     ...(undo
       ? [
@@ -212,33 +214,46 @@ function toolsMenu(): Array<ContextMenuEntry> {
     { title: dialog(l10n.cleanupBranches), onClick: openCleanup },
     { title: dialog(l10n.bisectTitle), onClick: openBisect },
     null,
-    { title: dialog(l10n.goTo), onClick: openGoTo },
-    { title: dialog(l10n.fileHistory), onClick: askForFileHistory },
+    ...(editorViews ? [{ title: dialog(l10n.goTo), onClick: openGoTo }] : []),
+    { title: dialog(l10n.fileHistory), onClick: askForFileHistory, looks: true },
     // The Reflog tab under the name of what it is for.
-    { title: l10n.reflog, onClick: openReflog },
-    { title: dialog(l10n.safetyNet), onClick: openSafetyNet },
-    { title: dialog(l10n.operationActivity), onClick: openActivity },
+    { title: l10n.reflog, onClick: openReflog, looks: true },
+    { title: dialog(l10n.safetyNet), onClick: openSafetyNet, looks: true },
+    { title: dialog(l10n.operationActivity), onClick: openActivity, looks: true },
     null,
     {
       title: l10n.showRemoteBranches,
       checked: remotesShown,
-      onClick: () => setShowRemoteBranch(!remotesShown)
+      onClick: () => setShowRemoteBranch(!remotesShown),
+      looks: true
     },
-    { title: dialog(l10n.hiddenBranches), onClick: () => openHiddenBranches() },
-    { title: dialog(l10n.columns), onClick: openColumnsDialog },
+    { title: dialog(l10n.hiddenBranches), onClick: () => openHiddenBranches(), looks: true },
+    { title: dialog(l10n.columns), onClick: openColumnsDialog, looks: true },
     null,
-    {
-      title: l10n.gettingStarted,
-      onClick: () => void rpcClient.request("walkthrough.open", null)
-    },
-    { title: dialog(l10n.legend), onClick: openLegend },
+    ...(editorViews
+      ? [
+          {
+            title: l10n.gettingStarted,
+            onClick: () => void rpcClient.request("walkthrough.open", null)
+          }
+        ]
+      : []),
+    { title: dialog(l10n.legend), onClick: openLegend, looks: true },
     {
       title: dialog(l10n.keyboardShortcuts),
       onClick: openShortcutSheet,
-      shortcut: "shortcutSheet"
+      shortcut: "shortcutSheet",
+      looks: true
     },
-    { title: l10n.learnMore, onClick: () => void rpcClient.request("docs.open", null) },
-    { title: l10n.openSettings, onClick: () => void rpcClient.request("settings.open", null) }
+    ...(editorViews
+      ? [
+          { title: l10n.learnMore, onClick: () => void rpcClient.request("docs.open", null) },
+          {
+            title: l10n.openSettings,
+            onClick: () => void rpcClient.request("settings.open", null)
+          }
+        ]
+      : [])
   ];
 }
 
@@ -282,6 +297,7 @@ export function MainHeader({ repos }: { repos: Array<GitRepo> }) {
   // Branches hidden by name patterns leave the picker, apart from the chosen one.
   const branches = visibleBranchList.value;
   const noRepo = repo === undefined;
+  const canAct = hostFeatures.value.actions;
   const refsOpen = refsVisible.value;
   const workspaceOpen = workspaceVisible.value;
   // A filter keeps the search row open even when its own toggle is off.
@@ -345,6 +361,15 @@ export function MainHeader({ repos }: { repos: Array<GitRepo> }) {
         onChange={(value) => setBranchDisplay(value as BranchDisplay)}
       />
       <div class="ml-auto flex items-center gap-0.5 py-1">
+        {!canAct && (
+          <span
+            data-read-only
+            class="rounded border border-line px-1.5 text-xs text-muted"
+            title={l10n.readOnlyWindow}
+          >
+            {l10n.readOnly}
+          </span>
+        )}
         <ActivityIndicator />
         <Button
           variant="ghost"
@@ -377,15 +402,17 @@ export function MainHeader({ repos }: { repos: Array<GitRepo> }) {
         <Button variant="ghost" aria-label={l10n.refresh} title={l10n.refresh} onClick={refresh}>
           <RefreshIcon class={ICON} />
         </Button>
-        <Button
-          variant="ghost"
-          aria-label={l10n.fetch}
-          title={l10n.fetch}
-          disabled={noRepo}
-          onClick={() => openRemoteAction("fetch")}
-        >
-          <FetchIcon class={ICON} />
-        </Button>
+        {canAct && (
+          <Button
+            variant="ghost"
+            aria-label={l10n.fetch}
+            title={l10n.fetch}
+            disabled={noRepo}
+            onClick={() => openRemoteAction("fetch")}
+          >
+            <FetchIcon class={ICON} />
+          </Button>
+        )}
         <Button
           variant="ghost"
           aria-label={l10n.compareSubmit}

@@ -1031,5 +1031,7 @@
   "With submodule.recurse set, a hard reset would also discard work in submodules, which nothing could bring back: {0}. Commit, stash or move it there first.": "submodule.recurse ayarı etkinken sert sıfırlama şu alt modüllerdeki çalışmayı da geri döndürülemez biçimde siler: {0}. Önce o alt modüllerde çalışmanızı commit edin, zulaya kaydedin veya taşıyın.",
   "Choose a soft, mixed or hard reset.": "Yumuşak, karma veya sert sıfırlama seçin.",
   "None of the staged changes can be absorbed.": "Hazırlanan değişikliklerin hiçbiri commit'lere dağıtılamıyor.",
-  "The fixup commits and the changes left staged would not add up to the staged changes, so nothing was changed.": "Düzeltme commit'leri ve hazırlama alanında kalan değişiklikler birlikte ilk hazırlanan içeriği oluşturmayacağı için hiçbir şey değiştirilmedi."
+  "The fixup commits and the changes left staged would not add up to the staged changes, so nothing was changed.": "Düzeltme commit'leri ve hazırlama alanında kalan değişiklikler birlikte ilk hazırlanan içeriği oluşturmayacağı için hiçbir şey değiştirilmedi.",
+  "Read-only": "Salt okunur",
+  "This window only shows the repository. Change it in your editor or a terminal.": "Bu pencere depoyu yalnızca gösterir. Depoyu düzenleyicinizde veya bir terminalde değiştirin."
 }

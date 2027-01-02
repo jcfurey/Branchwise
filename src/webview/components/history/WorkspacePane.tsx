@@ -21,6 +21,7 @@ import { INPUT_CLASS } from "@/webview/components/ui/Input";
 import { Select } from "@/webview/components/ui/Select";
 import { selectRepo } from "@/webview/lib/actions";
 import { openContextMenu } from "@/webview/lib/dialogs";
+import { Acts } from "@/webview/lib/host-features";
 import {
   setWorkspaceFilter,
   setWorkspaceOrder,
@@ -270,7 +271,11 @@ function RepoRow({
                       }
                     ]
                   : [
-                      { title: window.l10n.submoduleChanges, onClick: () => openSubmodule(entry) },
+                      {
+                        title: window.l10n.submoduleChanges,
+                        onClick: () => openSubmodule(entry),
+                        looks: true
+                      },
                       {
                         title: window.l10n.updateSubmodule,
                         onClick: () => submoduleAction(entry, "update")
@@ -505,12 +510,14 @@ export function WorkspacePane() {
             { value: "attention", label: window.l10n.workspaceOrderAttention }
           ]}
         />
-        <div role="group" aria-label={window.l10n.bulkActions} class="flex flex-wrap gap-2">
-          {bulk("fetch")}
-          {bulk("pull")}
-          {bulk("push")}
-        </div>
-        <Button onClick={openWorkspaceSync}>{window.l10n.workspaceSync}</Button>
+        <Acts>
+          <div role="group" aria-label={window.l10n.bulkActions} class="flex flex-wrap gap-2">
+            {bulk("fetch")}
+            {bulk("pull")}
+            {bulk("push")}
+          </div>
+          <Button onClick={openWorkspaceSync}>{window.l10n.workspaceSync}</Button>
+        </Acts>
       </div>
       {rows}
       {/* Last, so that the rows stay under the pointer whenever the workspace is read again. */}

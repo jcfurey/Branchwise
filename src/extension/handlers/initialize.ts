@@ -35,5 +35,9 @@ export function webviewConfig(): WebviewConfig {
 
 /** Everything the page needs before it can render: its strings and its settings. */
 export async function webviewInitialize(): Promise<WebviewInitialize> {
-  return { l10n: getWebviewLocalizedStrings(), config: webviewConfig() };
+  return {
+    l10n: getWebviewLocalizedStrings(),
+    config: webviewConfig(),
+    features: { actions: true, editorViews: true }
+  };
 }

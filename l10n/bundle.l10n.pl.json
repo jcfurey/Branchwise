@@ -1031,5 +1031,7 @@
   "With submodule.recurse set, a hard reset would also discard work in submodules, which nothing could bring back: {0}. Commit, stash or move it there first.": "Przy włączonej opcji submodule.recurse twardy reset nieodwracalnie odrzuciłby też pracę w podmodułach: {0}. Najpierw zatwierdź tam zmiany, zapisz je w skrytce lub przenieś.",
   "Choose a soft, mixed or hard reset.": "Wybierz reset w trybie soft, mixed lub hard.",
   "None of the staged changes can be absorbed.": "Nie można włączyć żadnej zmiany z indeksu do commitów.",
-  "The fixup commits and the changes left staged would not add up to the staged changes, so nothing was changed.": "Commity fixup i zmiany pozostawione w indeksie nie odtwarzałyby razem pierwotnych zmian w indeksie, więc niczego nie zmieniono."
+  "The fixup commits and the changes left staged would not add up to the staged changes, so nothing was changed.": "Commity fixup i zmiany pozostawione w indeksie nie odtwarzałyby razem pierwotnych zmian w indeksie, więc niczego nie zmieniono.",
+  "Read-only": "Tylko do odczytu",
+  "This window only shows the repository. Change it in your editor or a terminal.": "To okno tylko pokazuje repozytorium. Zmień je w edytorze lub terminalu."
 }

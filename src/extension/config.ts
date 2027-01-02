@@ -2,27 +2,10 @@ import { existsSync } from "node:fs";
 
 import * as vscode from "vscode";
 
-import type { ConflictForecastScope, DateType } from "@/backend/types";
 import { readIssueLinks } from "@/extension/issue-links";
-import type { CommitDetailsPosition, DateFormat, GraphStyle, RowDensity } from "@/types";
+import { DEFAULT_DISPLAY, DEFAULT_SETTINGS, THEME_GRAPH_COLOURS } from "@/shared/defaultSettings";
 
 type TabIconColourTheme = "colour" | "grey";
-
-/** The colours package.json declares as the default of `branchwise.graphColours`. */
-const DEFAULT_GRAPH_COLOURS: readonly string[] = [
-  "#0085d9",
-  "#d9008f",
-  "#00d90a",
-  "#d98500",
-  "#a300d9",
-  "#ff0000",
-  "#00d9cc",
-  "#e138e8",
-  "#85d900",
-  "#dc5b23",
-  "#6f24d6",
-  "#ffcc00"
-];
 
 /**
  * The item `pattern` of `branchwise.graphColours` in package.json. Using the same rule means the
@@ -110,19 +93,26 @@ function setting<T>(key: string, fallback: T): T {
   return vscode.workspace.getConfiguration("branchwise").get<T>(key, fallback);
 }
 
-function wholeNumberSetting(key: string, minimum: number, fallback: number): number {
-  return wholeNumber(setting<unknown>(key, fallback), minimum, fallback);
-}
+const DEFAULTS = { ...DEFAULT_DISPLAY, ...DEFAULT_SETTINGS };
 
-/**
- * The lane colours Branchwise contributes to colour themes, `branchwise.graphLane1` to
- * `branchwise.graphLane12`, as the CSS variables VS Code gives the page. Each falls back to the
- * setting's default colour for the lane, which is also its default in every theme, so the graph
- * looks the same until a theme or `workbench.colorCustomizations` changes one.
- */
-const THEME_GRAPH_COLOURS: readonly string[] = DEFAULT_GRAPH_COLOURS.map(
-  (colour, index) => `var(--vscode-branchwise-graphLane${index + 1}, ${colour})`
-);
+/** Reads one of the settings that hold a single value. */
+const reader =
+  <K extends keyof typeof DEFAULTS>(key: K) =>
+  () =>
+    setting<(typeof DEFAULTS)[K]>(key, DEFAULTS[key]);
+
+/** Reads a count or a depth of at least `minimum`. */
+const wholeNumberReader =
+  (
+    key:
+      | "initialLoadCommits"
+      | "loadMoreCommits"
+      | "maxDepthOfRepoSearch"
+      | "nestedRepoSearchDepth",
+    minimum: number
+  ) =>
+  () =>
+    wholeNumber(setting<unknown>(key, DEFAULTS[key]), minimum, DEFAULTS[key]);
 
 /** Whether the user set `branchwise.graphColours` anywhere, rather than leaving the default. */
 function graphColoursSet(): boolean {
@@ -158,36 +148,36 @@ function graphColours(): string[] {
  * Members never use `this`, so callers may pass them around on their own.
  */
 export const extConfig = {
-  autoCenterCommitDetailsView: () => setting<boolean>("autoCenterCommitDetailsView", true),
-  branchHoverPreview: () => setting<boolean>("branchHoverPreview", true),
-  commitHoverCards: () => setting<boolean>("commitHoverCards", true),
-  commitDetailsPosition: () => setting<CommitDetailsPosition>("commitDetailsPosition", "inline"),
-  conflictForecast: () => setting<ConflictForecastScope>("conflictForecast", "localAndRemote"),
-  dateFormat: () => setting<DateFormat>("dateFormat", "Date & Time"),
-  dateSeparators: () => setting<boolean>("dateSeparators", true),
-  dateType: () => setting<DateType>("dateType", "Author Date"),
-  dragAndDrop: () => setting<boolean>("dragAndDrop", true),
+  autoCenterCommitDetailsView: reader("autoCenterCommitDetailsView"),
+  branchHoverPreview: reader("branchHoverPreview"),
+  commitHoverCards: reader("commitHoverCards"),
+  commitDetailsPosition: reader("commitDetailsPosition"),
+  conflictForecast: reader("conflictForecast"),
+  dateFormat: reader("dateFormat"),
+  dateSeparators: reader("dateSeparators"),
+  dateType: reader("dateType"),
+  dragAndDrop: reader("dragAndDrop"),
   /** The built-in Git extension's executable when known, otherwise the `git.path` setting. */
   gitPath: (): string =>
     builtInGitPath ?? configuredGitPath(vscode.workspace.getConfiguration("git").get("path")),
   graphColours,
-  graphStyle: () => setting<GraphStyle>("graphStyle", "rounded"),
-  initialLoadCommits: () => wholeNumberSetting("initialLoadCommits", 1, 300),
+  graphStyle: reader("graphStyle"),
+  initialLoadCommits: wholeNumberReader("initialLoadCommits", 1),
   /** The valid entries of `branchwise.issueLinks`; the others are reported in the log. */
   issueLinks: () => readIssueLinks(setting<unknown>("issueLinks", [])),
-  loadMoreCommits: () => wholeNumberSetting("loadMoreCommits", 1, 100),
-  markAppliedCommits: () => setting<boolean>("markAppliedCommits", true),
-  maxDepthOfRepoSearch: () => wholeNumberSetting("maxDepthOfRepoSearch", 0, 0),
-  nestedRepoSearchDepth: () => wholeNumberSetting("nestedRepoSearchDepth", 0, 3),
-  rowDensity: () => setting<RowDensity>("rowDensity", "default"),
-  overviewMarkers: () => setting<boolean>("overviewMarkers", true),
-  showChangesColumn: () => setting<boolean>("showChangesColumn", false),
-  showCurrentBranchByDefault: () => setting<boolean>("showCurrentBranchByDefault", false),
-  showNearestBranch: () => setting<boolean>("showNearestBranch", true),
-  showSignatures: () => setting<boolean>("showSignatures", true),
-  showUncommittedChanges: () => setting<boolean>("showUncommittedChanges", true),
-  showWorktrees: () => setting<boolean>("showWorktrees", true),
-  singleKeyShortcuts: () => setting<boolean>("singleKeyShortcuts", true),
+  loadMoreCommits: wholeNumberReader("loadMoreCommits", 1),
+  markAppliedCommits: reader("markAppliedCommits"),
+  maxDepthOfRepoSearch: wholeNumberReader("maxDepthOfRepoSearch", 0),
+  nestedRepoSearchDepth: wholeNumberReader("nestedRepoSearchDepth", 0),
+  rowDensity: reader("rowDensity"),
+  overviewMarkers: reader("overviewMarkers"),
+  showChangesColumn: reader("showChangesColumn"),
+  showCurrentBranchByDefault: reader("showCurrentBranchByDefault"),
+  showNearestBranch: reader("showNearestBranch"),
+  showSignatures: reader("showSignatures"),
+  showUncommittedChanges: reader("showUncommittedChanges"),
+  showWorktrees: reader("showWorktrees"),
+  singleKeyShortcuts: reader("singleKeyShortcuts"),
   tabIconColourTheme: () => setting<TabIconColourTheme>("tabIconColourTheme", "colour")
 };
 

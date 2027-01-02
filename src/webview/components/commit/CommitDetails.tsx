@@ -17,6 +17,7 @@ import { closeCommitDetails } from "@/webview/lib/actions";
 import { copyToClipboard } from "@/webview/lib/actions/clipboard";
 import { CommitMessage, repositoryTracker } from "@/webview/lib/commit-message";
 import { composing } from "@/webview/lib/composing";
+import { Acts } from "@/webview/lib/host-features";
 import { openAllCommitChanges } from "@/webview/lib/repository-actions";
 import { repositoryState } from "@/webview/lib/repository-state";
 import { shownColumns } from "@/webview/lib/stores";
@@ -262,24 +263,26 @@ export function CommitDetailsContent({
           <div class="flex flex-wrap items-center">
             <CopyButton label={l10n.copyCommitHashShort} text={abbrevCommit(details.hash)} />
             <CopyButton label={l10n.copyCommitHashFull} text={details.hash} />
-            {onCheckedOutLine(details.hash) && (
-              <button
-                type="button"
-                class="ml-1.5 shrink-0 cursor-pointer rounded-sm px-1 text-xs text-muted hover:bg-btn-hover hover:text-fg focus:outline-1 focus:outline-focus"
-                onClick={() => openEditMessage(details.hash)}
-              >
-                {l10n.editMessage + "…"}
-              </button>
-            )}
-            {onCheckedOutLine(details.hash) && details.parents.length < 2 && (
-              <button
-                type="button"
-                class="ml-1.5 shrink-0 cursor-pointer rounded-sm px-1 text-xs text-muted hover:bg-btn-hover hover:text-fg focus:outline-1 focus:outline-focus"
-                onClick={() => openSplitCommit(details.hash)}
-              >
-                {l10n.splitCommit + "…"}
-              </button>
-            )}
+            <Acts>
+              {onCheckedOutLine(details.hash) && (
+                <button
+                  type="button"
+                  class="ml-1.5 shrink-0 cursor-pointer rounded-sm px-1 text-xs text-muted hover:bg-btn-hover hover:text-fg focus:outline-1 focus:outline-focus"
+                  onClick={() => openEditMessage(details.hash)}
+                >
+                  {l10n.editMessage + "…"}
+                </button>
+              )}
+              {onCheckedOutLine(details.hash) && details.parents.length < 2 && (
+                <button
+                  type="button"
+                  class="ml-1.5 shrink-0 cursor-pointer rounded-sm px-1 text-xs text-muted hover:bg-btn-hover hover:text-fg focus:outline-1 focus:outline-focus"
+                  onClick={() => openSplitCommit(details.hash)}
+                >
+                  {l10n.splitCommit + "…"}
+                </button>
+              )}
+            </Acts>
           </div>
         </div>
         <Fact template={l10n.detailParents}>{details.parents.join(", ")}</Fact>

@@ -18,8 +18,13 @@ import type {
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
 const mocks = vi.hoisted(() => ({ postMessage: vi.fn() }));
-vi.mock("@/webview/lib/vscode", () => ({
-  vscode: { postMessage: mocks.postMessage, getState: vi.fn(), setState: vi.fn() }
+vi.mock("@/webview/lib/host", () => ({
+  host: {
+    postMessage: mocks.postMessage,
+    listen: vi.fn(),
+    getState: vi.fn(),
+    setState: vi.fn()
+  }
 }));
 
 let Dialog: typeof import("@/webview/components/ui/Dialog").Dialog;

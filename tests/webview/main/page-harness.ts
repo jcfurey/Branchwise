@@ -45,7 +45,11 @@ export const PAGE_CONFIG: WebviewConfig = {
 };
 
 export const initialized = (): Reply => ({
-  result: { l10n: PAGE_STRINGS, config: PAGE_CONFIG }
+  result: {
+    l10n: PAGE_STRINGS,
+    config: PAGE_CONFIG,
+    features: { actions: true, editorViews: true }
+  }
 });
 
 export const scanned = (...repos: GitRepo[]): Reply => ({ result: { repos } });

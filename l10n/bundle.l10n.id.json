@@ -1031,5 +1031,7 @@
   "With submodule.recurse set, a hard reset would also discard work in submodules, which nothing could bring back: {0}. Commit, stash or move it there first.": "Karena submodule.recurse diatur, pengaturan ulang hard juga akan membuang pekerjaan di submodul dan pekerjaan itu tidak dapat dipulihkan: {0}. Lakukan commit, simpan dalam stash, atau pindahkan pekerjaan itu di submodul terkait dahulu.",
   "Choose a soft, mixed or hard reset.": "Pilih pengaturan ulang soft, mixed, atau hard.",
   "None of the staged changes can be absorbed.": "Tidak ada perubahan yang disiapkan yang dapat diserap.",
-  "The fixup commits and the changes left staged would not add up to the staged changes, so nothing was changed.": "Gabungan commit perbaikan dan perubahan yang tetap disiapkan tidak akan sama dengan perubahan yang semula disiapkan sehingga tidak ada yang diubah."
+  "The fixup commits and the changes left staged would not add up to the staged changes, so nothing was changed.": "Gabungan commit perbaikan dan perubahan yang tetap disiapkan tidak akan sama dengan perubahan yang semula disiapkan sehingga tidak ada yang diubah.",
+  "Read-only": "Hanya baca",
+  "This window only shows the repository. Change it in your editor or a terminal.": "Jendela ini hanya menampilkan repositori. Ubah di editor atau terminal Anda."
 }

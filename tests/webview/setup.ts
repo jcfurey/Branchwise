@@ -1,6 +1,6 @@
 // Setup file of the `webview` project: it runs before every test file's own imports, in both the
 // node and jsdom environments, so it touches nothing but `globalThis`. Tests import it to reach the
-// stand-in for the VS Code API that the page acquires in `src/webview/lib/vscode.ts`.
+// stand-in for the VS Code API that the page acquires in `src/webview/lib/host.ts`.
 import { type Mock, vi } from "vitest";
 
 /**

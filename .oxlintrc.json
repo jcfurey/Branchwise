@@ -81,13 +81,18 @@
       }
     },
     {
+      // These also run without VS Code, in the window of their own that src/window/ serves.
+      "files": ["src/{backend,shared,strings,window}/**/*.ts"],
+      "rules": { "eslint/no-restricted-imports": ["error", "vscode"] }
+    },
+    {
       // The webview is a browser page inside VS Code, where Node's globals do not exist.
       "files": ["src/webview/**/*.{ts,tsx}"],
       "env": { "node": false, "browser": true }
     },
     {
       // VS Code lets a page acquire its API once, so only this module may call it.
-      "files": ["src/webview/lib/vscode.ts"],
+      "files": ["src/webview/lib/host.ts"],
       "globals": { "acquireVsCodeApi": "readonly" }
     },
     {

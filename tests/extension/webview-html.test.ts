@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 
-import { createWebviewHtml, escapeAttribute } from "@/extension/html";
+import { createWebviewHtml } from "@/extension/html";
+import { escapeAttribute } from "@/shared/pageHtml";
 
 vi.mock("vscode", () => ({
   env: { language: "zh-tw" },

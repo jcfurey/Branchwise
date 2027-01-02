@@ -27,6 +27,7 @@ import { appliedCommitsQuery } from "@/webview/lib/applied-commits";
 import { previewTarget, usePreviewMembership } from "@/webview/lib/branch-preview";
 import { conflictForecastQuery } from "@/webview/lib/conflict-forecast";
 import { commitMenuHintDismissed, dismissCommitMenuHint } from "@/webview/lib/hints";
+import { Acts } from "@/webview/lib/host-features";
 import {
   emptyFilter,
   historyActive,
@@ -240,24 +241,26 @@ function SelectionBar({ selected }: { selected: Array<HistoryEntry> }) {
       {selected.length === 2 && first !== undefined && second !== undefined && (
         <Button onClick={() => openCompare(first.hash, second.hash)}>{l10n.compareSelected}</Button>
       )}
-      <Button disabled={tooMany} onClick={() => openBatch("cherry-pick")}>
-        {l10n.batchCherryPick}
-      </Button>
-      <Button disabled={tooMany} onClick={() => openBatch("revert")}>
-        {l10n.batchRevert}
-      </Button>
-      {/* Unlike the batches, a squash can only be offered for some selections: say why not. */}
-      <Button
-        disabled={"reason" in squash}
-        title={"reason" in squash ? squash.reason : undefined}
-        onClick={() => {
-          if ("base" in squash) {
-            openInteractiveRebase(squash.base, false, squash.hashes);
-          }
-        }}
-      >
-        {fill(l10n.squashSelected, String(selected.length))}
-      </Button>
+      <Acts>
+        <Button disabled={tooMany} onClick={() => openBatch("cherry-pick")}>
+          {l10n.batchCherryPick}
+        </Button>
+        <Button disabled={tooMany} onClick={() => openBatch("revert")}>
+          {l10n.batchRevert}
+        </Button>
+        {/* Unlike the batches, a squash can only be offered for some selections: say why not. */}
+        <Button
+          disabled={"reason" in squash}
+          title={"reason" in squash ? squash.reason : undefined}
+          onClick={() => {
+            if ("base" in squash) {
+              openInteractiveRebase(squash.base, false, squash.hashes);
+            }
+          }}
+        >
+          {fill(l10n.squashSelected, String(selected.length))}
+        </Button>
+      </Acts>
       <Button
         onClick={() => {
           selectedCommits.value = [];

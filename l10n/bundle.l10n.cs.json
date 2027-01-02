@@ -1031,5 +1031,7 @@
   "With submodule.recurse set, a hard reset would also discard work in submodules, which nothing could bring back: {0}. Commit, stash or move it there first.": "Při nastavení submodule.recurse by tvrdý reset nenávratně zahodil i práci v podmodulech: {0}. Nejprve tam změny potvrďte, uložte do úschovy nebo přesuňte.",
   "Choose a soft, mixed or hard reset.": "Vyberte reset v režimu soft, mixed nebo hard.",
   "None of the staged changes can be absorbed.": "Žádnou z připravených změn nelze začlenit.",
-  "The fixup commits and the changes left staged would not add up to the staged changes, so nothing was changed.": "Commity fixup a změny ponechané připravené by dohromady neodpovídaly původním připraveným změnám, takže se nic nezměnilo."
+  "The fixup commits and the changes left staged would not add up to the staged changes, so nothing was changed.": "Commity fixup a změny ponechané připravené by dohromady neodpovídaly původním připraveným změnám, takže se nic nezměnilo.",
+  "Read-only": "Jen pro čtení",
+  "This window only shows the repository. Change it in your editor or a terminal.": "Toto okno repozitář jen zobrazuje. Změny proveďte v editoru nebo v terminálu."
 }

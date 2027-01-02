@@ -1031,5 +1031,7 @@
   "With submodule.recurse set, a hard reset would also discard work in submodules, which nothing could bring back: {0}. Commit, stash or move it there first.": "Khi bật submodule.recurse, đặt lại cứng cũng sẽ loại bỏ vĩnh viễn công việc trong các mô-đun con sau: {0}. Trước tiên hãy commit, lưu tạm hoặc di chuyển công việc trong các mô-đun đó.",
   "Choose a soft, mixed or hard reset.": "Chọn đặt lại mềm, hỗn hợp hoặc cứng.",
   "None of the staged changes can be absorbed.": "Không thể phân bổ bất kỳ thay đổi nào trong vùng chờ vào các commit.",
-  "The fixup commits and the changes left staged would not add up to the staged changes, so nothing was changed.": "Các commit hiệu chỉnh và các thay đổi còn lại trong vùng chờ khi kết hợp sẽ không khớp với nội dung vùng chờ ban đầu nên không có gì bị thay đổi."
+  "The fixup commits and the changes left staged would not add up to the staged changes, so nothing was changed.": "Các commit hiệu chỉnh và các thay đổi còn lại trong vùng chờ khi kết hợp sẽ không khớp với nội dung vùng chờ ban đầu nên không có gì bị thay đổi.",
+  "Read-only": "Chỉ đọc",
+  "This window only shows the repository. Change it in your editor or a terminal.": "Cửa sổ này chỉ hiển thị kho này. Hãy thay đổi trong trình soạn thảo hoặc terminal."
 }

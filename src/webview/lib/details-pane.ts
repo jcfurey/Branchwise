@@ -1,7 +1,7 @@
 import { signal } from "@preact/signals";
 
 import type { CommitDetailsPosition } from "@/types";
-import { vscode } from "@/webview/lib/vscode";
+import { host } from "@/webview/lib/host";
 import { getWebviewConfig } from "@/webview/lib/webview-config";
 
 /** The places a commit's details can be docked, beside the graph rather than inside it. */
@@ -37,7 +37,7 @@ export function clampPaneSize(size: unknown): number {
   return Math.round(Math.min(PANE_MAX, Math.max(PANE_MIN, size)) * 1000) / 1000;
 }
 
-const initial = vscode.getState() as { detailsPane?: Partial<PaneSizes> } | null;
+const initial = host.getState() as { detailsPane?: Partial<PaneSizes> } | null;
 
 /**
  * The pane's size in each position. It belongs to the page rather than to a repository, and is
@@ -49,8 +49,8 @@ export const paneSizes = signal<PaneSizes>({
 });
 
 export function savePaneSizes(): void {
-  const current = vscode.getState();
-  vscode.setState({
+  const current = host.getState();
+  host.setState({
     ...(typeof current === "object" && current !== null ? current : {}),
     detailsPane: paneSizes.value
   });

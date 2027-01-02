@@ -3,6 +3,7 @@ import { BisectStatus } from "@/webview/components/repository/BisectView";
 import { openTracking } from "@/webview/components/repository/RemoteManager";
 import { Button } from "@/webview/components/ui/Button";
 import { BranchIcon } from "@/webview/components/ui/Icons";
+import { Acts } from "@/webview/lib/host-features";
 import { openRemoteAction } from "@/webview/lib/remote-actions";
 import { confirmRepositoryAction, sendRepositoryAction } from "@/webview/lib/repository-actions";
 import { repositoryState, repositoryStateError } from "@/webview/lib/repository-state";
@@ -100,43 +101,55 @@ function StatusStrip({ state }: { state: RepositoryState }) {
             : window.l10n.noUpstream}
         </span>
         {/* What the counts beside them call for, each opening the review its menu entry opens. */}
-        {tracking && operation === null && behind(tracking) && (
-          <Button
-            variant="ghost"
-            class={STRIP_ACTION}
-            onClick={() => openRemoteAction("pull", tracking.name)}
-          >
-            {`${window.l10n.pullBranch}…`}
-          </Button>
-        )}
-        {tracking && operation === null && unpushed(tracking, state) && (
-          <Button
-            variant="ghost"
-            class={STRIP_ACTION}
-            onClick={() => openRemoteAction("push", tracking.name)}
-          >
-            {`${window.l10n.pushBranch}…`}
-          </Button>
-        )}
-        {tracking && (
-          <Button variant="ghost" class={STRIP_ACTION} onClick={() => openTracking(tracking.name)}>
-            {window.l10n.configureUpstream}
-          </Button>
-        )}
+        <Acts>
+          {tracking && operation === null && behind(tracking) && (
+            <Button
+              variant="ghost"
+              class={STRIP_ACTION}
+              onClick={() => openRemoteAction("pull", tracking.name)}
+            >
+              {`${window.l10n.pullBranch}…`}
+            </Button>
+          )}
+          {tracking && operation === null && unpushed(tracking, state) && (
+            <Button
+              variant="ghost"
+              class={STRIP_ACTION}
+              onClick={() => openRemoteAction("push", tracking.name)}
+            >
+              {`${window.l10n.pushBranch}…`}
+            </Button>
+          )}
+          {tracking && (
+            <Button
+              variant="ghost"
+              class={STRIP_ACTION}
+              onClick={() => openTracking(tracking.name)}
+            >
+              {window.l10n.configureUpstream}
+            </Button>
+          )}
+        </Acts>
       </div>
       {operation !== null && (
         <div class="flex flex-wrap items-center gap-2" role="status">
           <b>{format(window.l10n.operationInProgress, operationLabel(operation.kind))}</b>
-          <Button
-            disabled={state.conflicts.length > 0}
-            onClick={() => recover(operation, "continue")}
-          >
-            {window.l10n.continueOperation}
-          </Button>
-          <Button onClick={() => recover(operation, "abort")}>{window.l10n.abortOperation}</Button>
-          {operation.kind !== "merge" && (
-            <Button onClick={() => recover(operation, "skip")}>{window.l10n.skipOperation}</Button>
-          )}
+          <Acts>
+            <Button
+              disabled={state.conflicts.length > 0}
+              onClick={() => recover(operation, "continue")}
+            >
+              {window.l10n.continueOperation}
+            </Button>
+            <Button onClick={() => recover(operation, "abort")}>
+              {window.l10n.abortOperation}
+            </Button>
+            {operation.kind !== "merge" && (
+              <Button onClick={() => recover(operation, "skip")}>
+                {window.l10n.skipOperation}
+              </Button>
+            )}
+          </Acts>
         </div>
       )}
       {state.conflicts.length > 0 && (
@@ -148,25 +161,30 @@ function StatusStrip({ state }: { state: RepositoryState }) {
             {state.conflicts.map((file) => (
               <div key={file} class="flex flex-wrap items-center gap-2">
                 <span class="break-all">{file}</span>
-                <Button
-                  onClick={() =>
-                    sendRepositoryAction({ kind: "conflict", path: file, operation: "open" }, repo)
-                  }
-                >
-                  {window.l10n.openConflict}
-                </Button>
-                <Button
-                  onClick={() =>
-                    confirmRepositoryAction(
-                      format(window.l10n.stageResolutionConfirm, <b>{file}</b>),
-                      window.l10n.stageResolution,
-                      { kind: "conflict", path: file, operation: "stage" },
-                      repo
-                    )
-                  }
-                >
-                  {window.l10n.stageResolution}
-                </Button>
+                <Acts>
+                  <Button
+                    onClick={() =>
+                      sendRepositoryAction(
+                        { kind: "conflict", path: file, operation: "open" },
+                        repo
+                      )
+                    }
+                  >
+                    {window.l10n.openConflict}
+                  </Button>
+                  <Button
+                    onClick={() =>
+                      confirmRepositoryAction(
+                        format(window.l10n.stageResolutionConfirm, <b>{file}</b>),
+                        window.l10n.stageResolution,
+                        { kind: "conflict", path: file, operation: "stage" },
+                        repo
+                      )
+                    }
+                  >
+                    {window.l10n.stageResolution}
+                  </Button>
+                </Acts>
               </div>
             ))}
           </div>

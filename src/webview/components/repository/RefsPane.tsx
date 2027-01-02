@@ -55,6 +55,7 @@ import {
 import { conflictForecastQuery, conflictsByBranch } from "@/webview/lib/conflict-forecast";
 import { openContextMenu, openFormDialog } from "@/webview/lib/dialogs";
 import { dragHandlers, DROP_TARGET_CLASS, refDragAttributes } from "@/webview/lib/drag-drop";
+import { Acts } from "@/webview/lib/host-features";
 import { checkoutBranchAction, refMenu, refMenuSource } from "@/webview/lib/menus";
 import { collapsedSections, focusHistory, toggleSection } from "@/webview/lib/navigation";
 import { openRemoteAction } from "@/webview/lib/remote-actions";
@@ -338,14 +339,16 @@ function RemoteBranches({
             menu={() => refMenu(gitRef, false)}
             preview={refPreviewTarget(gitRef)}
             actions={
-              <button
-                type="button"
-                class={ACTION_CLASS}
-                aria-label={`${window.l10n.checkout} refs/remotes/${ref.name}`}
-                onClick={() => checkoutBranchAction(gitRef)}
-              >
-                {window.l10n.checkout}
-              </button>
+              <Acts>
+                <button
+                  type="button"
+                  class={ACTION_CLASS}
+                  aria-label={`${window.l10n.checkout} refs/remotes/${ref.name}`}
+                  onClick={() => checkoutBranchAction(gitRef)}
+                >
+                  {window.l10n.checkout}
+                </button>
+              </Acts>
             }
           />
         );
@@ -457,16 +460,18 @@ export function RefsPane() {
                 >
                   <ClockIcon class={`size-3.5 ${sort === "recent" ? "text-focus" : ""}`} />
                 </button>
-                <button
-                  type="button"
-                  class={ACTION_CLASS}
-                  aria-label={window.l10n.createBranchHere}
-                  title={window.l10n.createBranchHere}
-                  disabled={head === null}
-                  onClick={() => head !== null && newBranch(head)}
-                >
-                  <PlusIcon class="size-3.5" />
-                </button>
+                <Acts>
+                  <button
+                    type="button"
+                    class={ACTION_CLASS}
+                    aria-label={window.l10n.createBranchHere}
+                    title={window.l10n.createBranchHere}
+                    disabled={head === null}
+                    onClick={() => head !== null && newBranch(head)}
+                  >
+                    <PlusIcon class="size-3.5" />
+                  </button>
+                </Acts>
               </>
             }
           >
@@ -578,14 +583,16 @@ export function RefsPane() {
                         <PinIcon class="size-3.5" />
                       </button>
                       {!isHead && !worktree && (
-                        <button
-                          type="button"
-                          class={ACTION_CLASS}
-                          aria-label={`${window.l10n.checkout} refs/heads/${branch.name}`}
-                          onClick={() => checkoutBranchAction(gitRef)}
-                        >
-                          {window.l10n.checkout}
-                        </button>
+                        <Acts>
+                          <button
+                            type="button"
+                            class={ACTION_CLASS}
+                            aria-label={`${window.l10n.checkout} refs/heads/${branch.name}`}
+                            onClick={() => checkoutBranchAction(gitRef)}
+                          >
+                            {window.l10n.checkout}
+                          </button>
+                        </Acts>
                       )}
                     </>
                   }
@@ -615,16 +622,18 @@ export function RefsPane() {
                 >
                   {remotesShown ? <EyeIcon class="size-3.5" /> : <EyeClosedIcon class="size-3.5" />}
                 </button>
-                <button
-                  type="button"
-                  class={ACTION_CLASS}
-                  aria-label={window.l10n.addRemote}
-                  title={window.l10n.addRemote}
-                  disabled={repo === undefined}
-                  onClick={() => repo !== undefined && addRemote(repo)}
-                >
-                  <PlusIcon class="size-3.5" />
-                </button>
+                <Acts>
+                  <button
+                    type="button"
+                    class={ACTION_CLASS}
+                    aria-label={window.l10n.addRemote}
+                    title={window.l10n.addRemote}
+                    disabled={repo === undefined}
+                    onClick={() => repo !== undefined && addRemote(repo)}
+                  >
+                    <PlusIcon class="size-3.5" />
+                  </button>
+                </Acts>
               </>
             }
           >
@@ -653,29 +662,33 @@ export function RefsPane() {
                       >
                         {shown ? <EyeIcon class="size-3.5" /> : <EyeClosedIcon class="size-3.5" />}
                       </button>
-                      <button
-                        type="button"
-                        class={ACTION_CLASS}
-                        onClick={() => openRemoteAction("fetch", "", group.remote + "/")}
-                      >
-                        {window.l10n.fetch}
-                      </button>
-                      {group.details !== undefined && repo !== undefined && (
+                      <Acts>
                         <button
                           type="button"
                           class={ACTION_CLASS}
-                          aria-label={window.l10n.remoteActions.replace("{0}", group.remote)}
-                          aria-haspopup="menu"
-                          onClick={(event) =>
-                            openContextMenu(
-                              event,
-                              `remote:${group.remote}`,
-                              remoteMenu(group.details!, repo)
-                            )
-                          }
+                          onClick={() => openRemoteAction("fetch", "", group.remote + "/")}
                         >
-                          <KebabIcon class="size-3.5" />
+                          {window.l10n.fetch}
                         </button>
+                      </Acts>
+                      {group.details !== undefined && repo !== undefined && (
+                        <Acts>
+                          <button
+                            type="button"
+                            class={ACTION_CLASS}
+                            aria-label={window.l10n.remoteActions.replace("{0}", group.remote)}
+                            aria-haspopup="menu"
+                            onClick={(event) =>
+                              openContextMenu(
+                                event,
+                                `remote:${group.remote}`,
+                                remoteMenu(group.details!, repo)
+                              )
+                            }
+                          >
+                            <KebabIcon class="size-3.5" />
+                          </button>
+                        </Acts>
                       )}
                     </span>
                   }
@@ -725,16 +738,18 @@ export function RefsPane() {
             count={stashes.length}
             icon={<StashIcon class={ROW_ICON} />}
             trailing={
-              <button
-                type="button"
-                class={ACTION_CLASS}
-                aria-label={window.l10n.saveStash}
-                title={window.l10n.saveStash}
-                disabled={repo === undefined}
-                onClick={() => repo !== undefined && saveStash(repo)}
-              >
-                <PlusIcon class="size-3.5" />
-              </button>
+              <Acts>
+                <button
+                  type="button"
+                  class={ACTION_CLASS}
+                  aria-label={window.l10n.saveStash}
+                  title={window.l10n.saveStash}
+                  disabled={repo === undefined}
+                  onClick={() => repo !== undefined && saveStash(repo)}
+                >
+                  <PlusIcon class="size-3.5" />
+                </button>
+              </Acts>
             }
           >
             {stashQuery.error !== null && <Hint tone="error">{stashQuery.error}</Hint>}
@@ -755,24 +770,28 @@ export function RefsPane() {
                   menu={() => stashMenu(stash, repo)}
                   actions={
                     <>
-                      <button
-                        type="button"
-                        class={ACTION_CLASS}
-                        title={window.l10n.applyStash}
-                        aria-label={`${window.l10n.applyShort} ${stash.ref}`}
-                        onClick={() => applyStash("apply", stash, repo)}
-                      >
-                        {window.l10n.applyShort}
-                      </button>
-                      <button
-                        type="button"
-                        class={ACTION_CLASS}
-                        title={window.l10n.popStash}
-                        aria-label={`${window.l10n.popShort} ${stash.ref}`}
-                        onClick={() => applyStash("pop", stash, repo)}
-                      >
-                        {window.l10n.popShort}
-                      </button>
+                      <Acts>
+                        <button
+                          type="button"
+                          class={ACTION_CLASS}
+                          title={window.l10n.applyStash}
+                          aria-label={`${window.l10n.applyShort} ${stash.ref}`}
+                          onClick={() => applyStash("apply", stash, repo)}
+                        >
+                          {window.l10n.applyShort}
+                        </button>
+                      </Acts>
+                      <Acts>
+                        <button
+                          type="button"
+                          class={ACTION_CLASS}
+                          title={window.l10n.popStash}
+                          aria-label={`${window.l10n.popShort} ${stash.ref}`}
+                          onClick={() => applyStash("pop", stash, repo)}
+                        >
+                          {window.l10n.popShort}
+                        </button>
+                      </Acts>
                     </>
                   }
                 />

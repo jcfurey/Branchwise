@@ -1031,5 +1031,7 @@
   "With submodule.recurse set, a hard reset would also discard work in submodules, which nothing could bring back: {0}. Commit, stash or move it there first.": "submodule.recurse が設定されているため、ハードリセットすると次のサブモジュール内の作業も破棄され、復元できなくなります: {0}。先にそのサブモジュールでコミット、スタッシュ、移動のいずれかを行ってください。",
   "Choose a soft, mixed or hard reset.": "ソフト、混合、ハードのいずれかのリセットを選択してください。",
   "None of the staged changes can be absorbed.": "ステージ済みの変更に取り込めるものはありません。",
-  "The fixup commits and the changes left staged would not add up to the staged changes, so nothing was changed.": "修正コミットとステージに残す変更を合わせた結果が元のステージ済みの変更と一致しないため、何も変更しませんでした。"
+  "The fixup commits and the changes left staged would not add up to the staged changes, so nothing was changed.": "修正コミットとステージに残す変更を合わせた結果が元のステージ済みの変更と一致しないため、何も変更しませんでした。",
+  "Read-only": "読み取り専用",
+  "This window only shows the repository. Change it in your editor or a terminal.": "このウィンドウはリポジトリを表示するだけです。変更はエディターまたはターミナルで行ってください。"
 }

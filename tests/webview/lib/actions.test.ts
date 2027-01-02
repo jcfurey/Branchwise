@@ -93,7 +93,7 @@ function listeningButton(box = { left: 120, bottom: 64 }) {
 }
 
 function openFromWindow(event: MouseEvent) {
-  dialogs.openContextMenu(event, "window", []);
+  dialogs.openContextMenu(event, "window", [null]);
 }
 
 /** Where the open menu was placed, as `[x, y]`. */
@@ -1067,7 +1067,7 @@ describe("openContextMenu", () => {
     parent.append(child);
     document.body.append(parent);
     vi.spyOn(parent, "getBoundingClientRect").mockReturnValue({ left: 1, bottom: 4 } as DOMRect);
-    parent.addEventListener("click", (event) => dialogs.openContextMenu(event, "parent", []));
+    parent.addEventListener("click", (event) => dialogs.openContextMenu(event, "parent", [null]));
     child.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0, clientX: 50 }));
     expect(placed()).toEqual([1, 4]);
   });
@@ -1083,7 +1083,7 @@ describe("openContextMenu", () => {
     dialogs.openContextMenu(
       new MouseEvent("click", { detail: 0, clientX: 11, clientY: 12 }),
       "synthetic",
-      []
+      [null]
     );
     expect(placed()).toEqual([11, 12]);
   });

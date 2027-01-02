@@ -106,11 +106,19 @@ function isRemoteHead(gitRef: GitRef) {
 }
 
 function compareEntry(hash: string): Entry {
-  return { title: window.l10n.compareWith, onClick: () => openCompare("HEAD", hash) };
+  return {
+    title: window.l10n.compareWith,
+    onClick: () => openCompare("HEAD", hash),
+    looks: true
+  };
 }
 
 function focusEntry(branch: string): Entry {
-  return { title: window.l10n.focusThisBranch, onClick: () => focusBranchInGraph(branch) };
+  return {
+    title: window.l10n.focusThisBranch,
+    onClick: () => focusBranchInGraph(branch),
+    looks: true
+  };
 }
 
 /**
@@ -123,7 +131,8 @@ function hostEntry(title: string, page: HostPage | null, shortcut?: ShortcutId):
   }
   const entry: Entry = {
     title: title.replaceAll("{0}", () => page.host),
-    onClick: () => void openUrl(page.url)
+    onClick: () => void openUrl(page.url),
+    looks: true
   };
   return [shortcut === undefined ? entry : { ...entry, shortcut }];
 }
@@ -137,6 +146,10 @@ function reviewTitle(kind: ReviewRequest["kind"], push: boolean) {
   return more(push ? l10n.pushAndCreateMergeRequest : l10n.createMergeRequest);
 }
 
+function openReviewEntry({ kind, url }: ReviewRequest): Entry {
+  return { title: reviewTitle(kind, false), onClick: () => void openUrl(url), looks: true };
+}
+
 /**
  * The entry that proposes a local branch for review on its upstream's host. A branch without an
  * upstream, or whose upstream was deleted, is pushed first, through the push dialog with "set
@@ -148,7 +161,7 @@ function localReviewEntry(branch: string): Array<Entry> {
     return [];
   }
   if (!request.push) {
-    return [{ title: reviewTitle(request.kind, false), onClick: () => void openUrl(request.url) }];
+    return [openReviewEntry(request)];
   }
   return [
     {
@@ -167,15 +180,14 @@ function localReviewEntry(branch: string): Array<Entry> {
 /** The entry that proposes a remote-tracking branch, such as `origin/topic`, for review. */
 function remoteReviewEntry(name: string): Array<Entry> {
   const request = remoteBranchReviewRequest(repositoryState.peek(), name);
-  return request === null
-    ? []
-    : [{ title: reviewTitle(request.kind, false), onClick: () => void openUrl(request.url) }];
+  return request === null ? [] : [openReviewEntry(request)];
 }
 
 function copyBranchEntry(name: string): Entry {
   return {
     title: window.l10n.copyBranchName,
-    onClick: () => copyToClipboard(window.l10n.typeBranchName, name)
+    onClick: () => copyToClipboard(window.l10n.typeBranchName, name),
+    looks: true
   };
 }
 
@@ -183,7 +195,8 @@ function copyBranchEntry(name: string): Entry {
 function hideLikeEntry(gitRef: GitRef): Entry {
   return {
     title: more(window.l10n.hideBranchesLikeThis),
-    onClick: () => openHiddenBranches(patternLike(gitRef))
+    onClick: () => openHiddenBranches(patternLike(gitRef)),
+    looks: true
   };
 }
 
@@ -446,12 +459,18 @@ export function commitMenu(
     ],
     // Looking: what the commit changed, and where else that is.
     [
-      { title: l10n.openAllChanges, onClick: () => openAllCommitChanges(hash) },
+      { title: l10n.openAllChanges, onClick: () => openAllCommitChanges(hash), looks: true },
       compareEntry(hash),
       // A commit of another branch may have been picked onto this one under another ID. A merge
       // has no single change to look for.
       ...(!onCheckedOutLine(hash) && commit.parentHashes.length < 2 && commitHead.value !== null
-        ? [{ title: l10n.findEquivalentCommit, onClick: () => findEquivalentCommit(hash) }]
+        ? [
+            {
+              title: l10n.findEquivalentCommit,
+              onClick: () => findEquivalentCommit(hash),
+              looks: true as const
+            }
+          ]
         : [])
     ],
     [
@@ -461,11 +480,17 @@ export function commitMenu(
     // Taking the commit elsewhere: its page on the host, its ID on the clipboard.
     [
       ...hostEntry(l10n.openCommitOnHost, commitPage(repositoryState.peek(), hash), "openOnHost"),
-      { title: l10n.copyCommitHash, onClick: () => copyCommitId(hash), shortcut: "copyFullId" },
+      {
+        title: l10n.copyCommitHash,
+        onClick: () => copyCommitId(hash),
+        shortcut: "copyFullId",
+        looks: true
+      },
       {
         title: l10n.copyShortCommitHash,
         onClick: () => copyCommitId(abbrevCommit(hash)),
-        shortcut: "copyShortId"
+        shortcut: "copyShortId",
+        looks: true
       }
     ]
   );
@@ -634,7 +659,11 @@ function tagMenu(gitRef: GitRef) {
     ],
     [
       ...hostEntry(l10n.openTagOnHost, tagPage(repositoryState.peek(), name)),
-      { title: l10n.copyTagName, onClick: () => copyToClipboard(window.l10n.typeTagName, name) }
+      {
+        title: l10n.copyTagName,
+        onClick: () => copyToClipboard(window.l10n.typeTagName, name),
+        looks: true
+      }
     ]
   );
 }

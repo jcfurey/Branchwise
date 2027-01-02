@@ -56,7 +56,7 @@ export function dropStash(stash: StashDetails, repo: string) {
 
 export function stashMenu(stash: StashDetails, repo: string): Array<ContextMenuEntry> {
   return [
-    { title: window.l10n.inspectStash, onClick: () => inspectStash(stash, repo) },
+    { title: window.l10n.inspectStash, onClick: () => inspectStash(stash, repo), looks: true },
     { title: `${window.l10n.applyStash}…`, onClick: () => applyStash("apply", stash, repo) },
     { title: `${window.l10n.popStash}…`, onClick: () => applyStash("pop", stash, repo) },
     null,

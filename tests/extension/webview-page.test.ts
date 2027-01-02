@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-import { createWebviewHtml, escapeAttribute } from "@/extension/html";
+import { createWebviewHtml } from "@/extension/html";
 import { RELOAD_BUNDLE } from "@/extension/reload-bundle";
+import { escapeAttribute } from "@/shared/pageHtml";
 
 const fake = vi.hoisted(() => ({
   env: { language: "en" },

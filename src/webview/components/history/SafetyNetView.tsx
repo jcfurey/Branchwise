@@ -2,6 +2,7 @@ import type { SafetyNetEntry, SafetyRefChange } from "@/backend/types";
 import { recoverCommit } from "@/webview/components/history/ReflogView";
 import { Button } from "@/webview/components/ui/Button";
 import { openContentDialog } from "@/webview/lib/dialogs";
+import { Acts } from "@/webview/lib/host-features";
 import { sendRepositoryAction } from "@/webview/lib/repository-actions";
 import { useRepositoryQuery } from "@/webview/lib/use-repository-query";
 import { getCommitDate } from "@/webview/utils/date";
@@ -62,12 +63,14 @@ function Entry({ entry }: { entry: SafetyNetEntry }) {
           <span class="rounded border border-line px-1.5 text-xs text-muted">{badge}</span>
         )}
         {entry.restorable && (
-          <Button
-            class="ml-auto"
-            onClick={() => sendRepositoryAction({ kind: "undoSafetyNet", id: entry.id })}
-          >
-            {l10n.safetyNetRestore}
-          </Button>
+          <Acts>
+            <Button
+              class="ml-auto"
+              onClick={() => sendRepositoryAction({ kind: "undoSafetyNet", id: entry.id })}
+            >
+              {l10n.safetyNetRestore}
+            </Button>
+          </Acts>
         )}
       </div>
       <ul class="space-y-0.5">

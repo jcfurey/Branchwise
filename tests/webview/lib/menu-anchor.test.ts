@@ -26,8 +26,10 @@ beforeEach(() => {
     width: 30,
     height: 24
   } as DOMRect);
-  button.addEventListener("click", (event) => dialogs.openContextMenu(event, "tools", []));
-  button.addEventListener("contextmenu", (event) => dialogs.openContextMenu(event, "tools", []));
+  button.addEventListener("click", (event) => dialogs.openContextMenu(event, "tools", [null]));
+  button.addEventListener("contextmenu", (event) =>
+    dialogs.openContextMenu(event, "tools", [null])
+  );
 });
 
 const position = () => {

@@ -7,6 +7,7 @@ import { KebabIcon } from "@/webview/components/ui/Icons";
 import { INPUT_CLASS } from "@/webview/components/ui/Input";
 import { Select } from "@/webview/components/ui/Select";
 import { openContextMenu, openFormDialog } from "@/webview/lib/dialogs";
+import { Acts } from "@/webview/lib/host-features";
 import { checkoutCommit, resetToCommit } from "@/webview/lib/menus";
 import { focusHistory } from "@/webview/lib/navigation";
 import { sendRepositoryAction } from "@/webview/lib/repository-actions";
@@ -107,21 +108,23 @@ function Row({ entry, index }: { entry: ReflogEntry; index: number }) {
       <td class={`${CELL} whitespace-nowrap text-right`}>
         <div class="flex items-center justify-end gap-1">
           <Button onClick={() => focusHistory(entry.hash)}>{l10n.showInGraph}</Button>
-          <Button
-            aria-label={l10n.reflogEntryActions.replace("{0}", entry.selector)}
-            title={l10n.reflogEntryActions.replace("{0}", entry.selector)}
-            aria-haspopup="menu"
-            onClick={(event) =>
-              openContextMenu(event, source, [
-                { title: l10n.recoverBranch + "…", onClick: () => recoverCommit(entry.hash) },
-                null,
-                { title: l10n.checkout + "…", onClick: () => checkoutCommit(entry.hash) },
-                { title: l10n.reset + "…", onClick: () => resetToCommit(entry.hash) }
-              ])
-            }
-          >
-            <KebabIcon class="size-3.5" />
-          </Button>
+          <Acts>
+            <Button
+              aria-label={l10n.reflogEntryActions.replace("{0}", entry.selector)}
+              title={l10n.reflogEntryActions.replace("{0}", entry.selector)}
+              aria-haspopup="menu"
+              onClick={(event) =>
+                openContextMenu(event, source, [
+                  { title: l10n.recoverBranch + "…", onClick: () => recoverCommit(entry.hash) },
+                  null,
+                  { title: l10n.checkout + "…", onClick: () => checkoutCommit(entry.hash) },
+                  { title: l10n.reset + "…", onClick: () => resetToCommit(entry.hash) }
+                ])
+              }
+            >
+              <KebabIcon class="size-3.5" />
+            </Button>
+          </Acts>
         </div>
       </td>
     </tr>

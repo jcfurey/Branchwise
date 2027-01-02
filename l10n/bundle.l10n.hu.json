@@ -1031,5 +1031,7 @@
   "With submodule.recurse set, a hard reset would also discard work in submodules, which nothing could bring back: {0}. Commit, stash or move it there first.": "Bekapcsolt submodule.recurse esetén a hard reset az almodulokban végzett munkát is végleg elvetné: {0}. Előbb ott véglegesítse, tegye félre vagy helyezze át a módosításokat.",
   "Choose a soft, mixed or hard reset.": "Válasszon soft, mixed vagy hard visszaállítást.",
   "None of the staged changes can be absorbed.": "Egyik előkészített módosítás sem építhető be.",
-  "The fixup commits and the changes left staged would not add up to the staged changes, so nothing was changed.": "A fixup-commitok és az előkészítve maradó módosítások együtt nem adnák ki az eredeti előkészített módosításokat, ezért semmi sem változott."
+  "The fixup commits and the changes left staged would not add up to the staged changes, so nothing was changed.": "A fixup-commitok és az előkészítve maradó módosítások együtt nem adnák ki az eredeti előkészített módosításokat, ezért semmi sem változott.",
+  "Read-only": "Csak olvasható",
+  "This window only shows the repository. Change it in your editor or a terminal.": "Ez az ablak csak megjeleníti a tárolót. A szerkesztőjében vagy egy terminálban módosíthatja."
 }

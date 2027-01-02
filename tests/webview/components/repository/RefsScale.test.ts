@@ -8,8 +8,8 @@ import type { RepositoryState } from "@/backend/types";
 
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
-vi.mock("@/webview/lib/vscode", () => ({
-  vscode: { postMessage: vi.fn(), getState: vi.fn(), setState: vi.fn() }
+vi.mock("@/webview/lib/host", () => ({
+  host: { postMessage: vi.fn(), listen: vi.fn(), getState: vi.fn(), setState: vi.fn() }
 }));
 
 let pane: typeof import("@/webview/components/repository/RefsPane");

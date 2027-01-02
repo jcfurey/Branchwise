@@ -207,7 +207,7 @@ describe("names", () => {
   });
 
   it("give each answer record its own keys", () => {
-    expectTypeOf<keyof WebviewInitialize>().toEqualTypeOf<"l10n" | "config">();
+    expectTypeOf<keyof WebviewInitialize>().toEqualTypeOf<"l10n" | "config" | "features">();
     expectTypeOf<keyof ScanRepoResult>().toEqualTypeOf<"repos">();
   });
 });

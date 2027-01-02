@@ -23,6 +23,8 @@ export type ContextMenuEntry = {
   onClick: () => void;
   shortcut?: ShortcutId;
   checked?: boolean;
+  /** It changes nothing in a repository, so a window that only shows one has it too. */
+  looks?: boolean;
 } | null;
 
 /** The open context menu. */

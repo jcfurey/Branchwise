@@ -29,6 +29,20 @@ export type RowDensity = "compact" | "default" | "comfortable";
 export type IssueLink = Readonly<{ pattern: string; url: string }>;
 
 /**
+ * What the page's host can do for it. The page leaves out what the host cannot, and a host refuses
+ * what it did not offer all the same.
+ */
+export type HostFeatures = Readonly<{
+  /** Run actions that change a repository. Without them, the page only shows it. */
+  actions: boolean;
+  /**
+   * Open what belongs to VS Code: its Source Control view and settings, the walkthrough and the
+   * guide, and the Go to picker.
+   */
+  editorViews: boolean;
+}>;
+
+/**
  * The display settings the page works from. The extension builds a fresh object from the
  * `branchwise.*` settings and the display language, sends it in `webview.initialize`, and sends the
  * whole of it again in `config.changed`; the page replaces its copy rather than editing it.

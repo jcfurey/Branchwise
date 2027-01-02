@@ -12,7 +12,7 @@ import type {
 } from "@/backend/types";
 import type { LocalizedStrings } from "@/strings/webview";
 
-import type { WebviewConfig } from "./config";
+import type { HostFeatures, WebviewConfig } from "./config";
 import type { GitRepo, RepoUpdate } from "./git.types";
 import type { GitRepoState } from "./repo-state";
 
@@ -20,8 +20,13 @@ import type { GitRepoState } from "./repo-state";
 // every message between them. Nothing checks these shapes at run time; the types keep both ends
 // in step.
 
-/** The answer to `webview.initialize`: the page's strings and its first display settings. */
-export type WebviewInitialize = { l10n: LocalizedStrings; config: WebviewConfig };
+/** The answer to `webview.initialize`: what the page needs to know before it shows anything. */
+export type WebviewInitialize = {
+  l10n: LocalizedStrings;
+  /** The first display settings. */
+  config: WebviewConfig;
+  features: HostFeatures;
+};
 
 /** The answer to `repo.scan`: the workspace's repositories, sorted by path. */
 export type ScanRepoResult = { repos: GitRepo[] };
