@@ -54,8 +54,8 @@ describe.skipIf(onWindows)("cancelling the client's signal", () => {
     const script = [
       `trap 'sleep 0.2; echo stopped > "${file}"; exit 1' TERM`,
       "cat > /dev/null",
-      `echo started > "${file}"`,
-      `sleep ${seconds}`,
+      // Written by the program that goes on, so that it is there to be stopped by then.
+      `sh -c 'echo started > "${file}"; exec sleep ${seconds}' & wait`,
       `echo done > "${file}"`
     ];
     execFileSync("git", ["config", "alias.slow", `!${script.join("; ")}`], { cwd: repo });
