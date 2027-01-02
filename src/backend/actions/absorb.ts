@@ -3,12 +3,12 @@ import os from "node:os";
 import path from "node:path";
 
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
 import { requireIdle } from "@/backend/actions/rebase";
-import { gitEnvironment } from "@/backend/gitClient";
+import type { GitClient } from "@/backend/gitClient";
 import { analyzeAbsorb, type StagedFile, type StagedHunk } from "@/backend/queries/absorb";
 import type { AbsorbPlan } from "@/backend/types";
+import { gitEnvironment } from "@/backend/utils/gitProcess";
 import { readGitCode, runGit, runGitWithInput } from "@/backend/utils/runGit";
 import { requireCurrentBranch } from "@/backend/utils/validation";
 
@@ -67,7 +67,7 @@ function patchAll(files: StagedFile[], chosen: Set<StagedHunk>, applied: Set<Sta
  * the fixups plus the left-over changes must rebuild the staged tree exactly; if anything differs
  * or moved meanwhile, the absorb stops with nothing changed.
  */
-export async function absorbStaged(git: SimpleGit, expected: AbsorbPlan, binary: string) {
+export async function absorbStaged(git: GitClient, expected: AbsorbPlan) {
   await requireIdle(git);
   await requireCurrentBranch(git, expected.branch, expected.head);
   const { plan, files, whole, names } = await analyzeAbsorb(git);
@@ -92,12 +92,12 @@ export async function absorbStaged(git: SimpleGit, expected: AbsorbPlan, binary:
     const copy = path.join(directory, "staged");
     await copyFile(realIndex, copy);
     return (
-      await runGit(git, ["write-tree"], binary, { ...gitEnvironment(), GIT_INDEX_FILE: copy })
+      await runGit(git, ["write-tree"], { env: { ...gitEnvironment(), GIT_INDEX_FILE: copy } })
     ).trim();
   };
   try {
     const staged = await stagedTree();
-    await runGit(git, ["read-tree", plan.head], binary, env);
+    await runGit(git, ["read-tree", plan.head], { env });
     const apply = (patch: Buffer) =>
       runGitWithInput(
         git,
@@ -112,7 +112,7 @@ export async function absorbStaged(git: SimpleGit, expected: AbsorbPlan, binary:
         files.flatMap((file) => file.hunks.filter((hunk) => hunk.target === target.hash))
       );
       await apply(patchAll(files, chosen, applied));
-      const tree = (await runGit(git, ["write-tree"], binary, env)).trim();
+      const tree = (await runGit(git, ["write-tree"], { env })).trim();
       const message = Buffer.from(`fixup! ${names.get(target.hash) ?? target.subject}\n`);
       const commit = await runGitWithInput(
         git,
@@ -170,7 +170,7 @@ export async function absorbStaged(git: SimpleGit, expected: AbsorbPlan, binary:
         env
       );
     }
-    const rebuilt = (await runGit(git, ["write-tree"], binary, env)).trim();
+    const rebuilt = (await runGit(git, ["write-tree"], { env })).trim();
     if (rebuilt !== staged) {
       throw new Error(
         l10n.t(
@@ -183,11 +183,14 @@ export async function absorbStaged(git: SimpleGit, expected: AbsorbPlan, binary:
       throw new Error(l10n.t("The staged changes changed. Review them again."));
     }
     // Only if HEAD is still where the plan began, so a commit made meanwhile is never lost.
-    await runGit(
-      git,
-      ["update-ref", "-m", "absorb: fixup commits for staged changes", "HEAD", parent, plan.head],
-      binary
-    );
+    await runGit(git, [
+      "update-ref",
+      "-m",
+      "absorb: fixup commits for staged changes",
+      "HEAD",
+      parent,
+      plan.head
+    ]);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

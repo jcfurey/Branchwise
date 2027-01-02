@@ -1,5 +1,4 @@
-import type { SimpleGit } from "simple-git";
-
+import type { GitClient } from "@/backend/gitClient";
 import { readGitBytes } from "@/backend/utils/runGit";
 
 const HEADER = Buffer.from("diff --git ");
@@ -13,7 +12,7 @@ const NEXT_HEADER = Buffer.from("\ndiff --git ");
  * separate hunks, and the options keep the user's diff settings out of the form.
  */
 export async function loadFilePatches<Entry extends { status: string }>(
-  git: SimpleGit,
+  git: GitClient,
   entries: Entry[],
   command: string[],
   sides: string[] = []

@@ -31,7 +31,7 @@ test("writes each repository as a web address", () => {
 
 test("lists every bundled package with its license text, and the committed file matches", async () => {
   const text = await notices();
-  for (const name of ["simple-git", "preact", "@preact/signals", "@vscode/l10n", "tailwindcss"]) {
+  for (const name of ["preact", "@preact/signals", "@vscode/l10n", "tailwindcss"]) {
     assert.match(text, new RegExp(`^${name.replace("/", "\\/")}\\nLicense: MIT\\n`, "m"));
   }
   assert.match(text, /Copyright \(c\) Microsoft Corporation\./);

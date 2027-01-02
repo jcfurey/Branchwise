@@ -28,18 +28,18 @@ code --install-extension branchwise.vsix --force
 
 ## Where things are
 
-| Path                         | What it holds                                                               |
-| ---------------------------- | --------------------------------------------------------------------------- |
-| `src/backend/`               | Git queries and actions through simple-git, and the service a page talks to |
-| `src/shared/`                | Pure helpers used by both the backend and the webview                       |
-| `src/strings/`               | The text the page shows, in English, as it is handed to the page            |
-| `src/extension/`             | The extension host: commands, the webview panel, watchers and diffs         |
-| `src/webview/`               | The graph page, written in Preact and styled with Tailwind                  |
-| `tests/`                     | Vitest tests for the backend, the extension host and the webview            |
-| `tests-ext/`                 | Tests that drive the graph inside a real VS Code                            |
-| `l10n/`, `package.nls*.json` | Translations of the page and of the manifest                                |
-| `walkthroughs/`              | The Getting Started walkthrough                                             |
-| `docs/`                      | The user guide and the project's notes                                      |
+| Path                         | What it holds                                                       |
+| ---------------------------- | ------------------------------------------------------------------- |
+| `src/backend/`               | Git queries and actions, and the service a page talks to            |
+| `src/shared/`                | Pure helpers used by both the backend and the webview               |
+| `src/strings/`               | The text the page shows, in English, as it is handed to the page    |
+| `src/extension/`             | The extension host: commands, the webview panel, watchers and diffs |
+| `src/webview/`               | The graph page, written in Preact and styled with Tailwind          |
+| `tests/`                     | Vitest tests for the backend, the extension host and the webview    |
+| `tests-ext/`                 | Tests that drive the graph inside a real VS Code                    |
+| `l10n/`, `package.nls*.json` | Translations of the page and of the manifest                        |
+| `walkthroughs/`              | The Getting Started walkthrough                                     |
+| `docs/`                      | The user guide and the project's notes                              |
 
 ## Check a change
 

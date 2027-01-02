@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { isAbsolute, join, sep } from "node:path";
 
-import type { SimpleGit } from "simple-git";
 import * as vscode from "vscode";
 
+import type { GitClient } from "@/backend/gitClient";
 import { readRevisions } from "@/backend/queries/revisions";
 import type { Revision } from "@/backend/queries/revisions";
 import { lacksFileContents } from "@/backend/utils/partialClone";
@@ -157,13 +157,13 @@ async function textOf(bytes: Buffer, file: string, revision: Revision) {
 const BATCH_LIMIT = 100;
 
 /** Makes a Git client for a repository folder, or promises one where it cannot be made yet. */
-export type ClientFor = (repo: string) => SimpleGit | Promise<SimpleGit>;
+export type ClientFor = (repo: string) => GitClient | Promise<GitClient>;
 
 /** A document to read, and where its contents go: null for one there is nothing to read of. */
 type Waiting = { revision: Revision; resolve: (contents: Buffer | null) => void };
 
 /** What is still to be read from one repository, and the client that reads it. */
-type Queue = { client: SimpleGit | Promise<SimpleGit>; waiting: Waiting[] };
+type Queue = { client: GitClient | Promise<GitClient>; waiting: Waiting[] };
 
 /**
  * Serves `branchwise:` documents from Git. Anything it refuses, and anything that fails, is an

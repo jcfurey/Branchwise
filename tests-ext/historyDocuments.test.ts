@@ -6,7 +6,7 @@ import * as path from "node:path";
 
 import * as vscode from "vscode";
 
-import { gitClientFactory } from "@/backend/gitClient";
+import { createGit } from "@/backend/gitClient";
 import { decodeDiffDocUri, DiffDocProvider, encodeDiffDocUri } from "@/extension/diff-doc-provider";
 
 suite("History documents", () => {
@@ -35,7 +35,7 @@ suite("History documents", () => {
     const file = "file # with spaces.txt";
     const repos = [path.join(root, "first"), path.join(root, "second")];
     const provider = new DiffDocProvider(
-      (repo) => gitClientFactory(repo, "git").getInstance(),
+      (repo) => createGit(repo, "git"),
       () => false
     );
     try {

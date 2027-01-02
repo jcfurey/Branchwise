@@ -2,8 +2,8 @@ import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
 
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
+import type { GitClient } from "@/backend/gitClient";
 import { readGitWithInput } from "@/backend/utils/runGit";
 
 /** How many paths one Git process is asked about, which keeps its command line short. */
@@ -136,7 +136,7 @@ function onDisk(root: string) {
  * need a separate check, since the index cannot tell what will be written there.
  */
 export async function untrackedInTheWay(
-  git: SimpleGit,
+  git: GitClient,
   target: string,
   limit = 20,
   operation: "hard" | "replace" | "merge" = "hard"
@@ -247,7 +247,7 @@ export async function untrackedInTheWay(
  * leaves one that is there alone, whatever it holds, but replaces a file there or above it.
  */
 async function untrackedAt(
-  git: SimpleGit,
+  git: GitClient,
   written: string[],
   submodules: Set<string>,
   limit: number,
@@ -344,7 +344,7 @@ function missing(files: string[], known: string[]) {
  * these, so those of `names` that it does not list as tracked either are looked up.
  */
 async function named(
-  git: SimpleGit,
+  git: GitClient,
   root: string,
   names: string[],
   listed: string[],
@@ -419,7 +419,7 @@ function refuse(files: string[]) {
 
 /** Refuse before moving a ref if a target tree could cover local files. */
 export async function protectUntrackedFiles(
-  git: SimpleGit,
+  git: GitClient,
   targets: string[],
   operation: "replace" | "merge" = "replace"
 ) {
@@ -450,7 +450,7 @@ type Change = [commit: string, base?: string];
  * that are not tracked now are looked up on disk.
  */
 export async function untrackedInChanges(
-  git: SimpleGit,
+  git: GitClient,
   changes: Change[],
   how: "apply" | "revert" | "visit" = "apply"
 ) {
@@ -511,7 +511,7 @@ export async function protectFromChanges(...args: Parameters<typeof untrackedInC
  * with `--no-overwrite-ignore`. But where the target has a file in place of a submodule, it deletes
  * the folder with all the work in it. `target` is a full ref or a commit ID.
  */
-export async function protectSubmodules(git: SimpleGit, target: string) {
+export async function protectSubmodules(git: GitClient, target: string) {
   const found = await git
     .raw(["rev-parse", `${target}^{commit}`, "HEAD^{commit}"])
     // Without either of them, Git says what is wrong, or has nothing to replace.

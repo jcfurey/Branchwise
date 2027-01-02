@@ -1,7 +1,6 @@
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
-import { gitProcessOf } from "@/backend/gitClient";
+import type { GitClient } from "@/backend/gitClient";
 import type { ContainingRefs, RefDetails } from "@/backend/types";
 import { remoteVisibility, type RemoteVisibility } from "@/backend/utils/remoteVisibility";
 import { listTags } from "@/backend/utils/tags";
@@ -14,7 +13,7 @@ const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
  * patterns other than the checked-out one and the one chosen. Symbolic refs such as `origin/HEAD`
  * are left out, as the branch list leaves them out.
  */
-async function containingBranches(git: SimpleGit, hash: string, visibility: RemoteVisibility) {
+async function containingBranches(git: GitClient, hash: string, visibility: RemoteVisibility) {
   const showRemotes = visibility.showRemoteBranches !== false;
   const [listed, { excluded, hiddenBranches }] = await Promise.all([
     git.raw([
@@ -53,7 +52,7 @@ async function containingBranches(git: SimpleGit, hash: string, visibility: Remo
  * The tags that contain `hash`. `creatordate` is the tagger's date for an annotated tag and the
  * commit's date for a lightweight one, so the first is the earliest release with the commit.
  */
-function containingTags(git: SimpleGit, hash: string): Promise<RefDetails[]> {
+function containingTags(git: GitClient, hash: string): Promise<RefDetails[]> {
   return listTags(git, `--contains=${hash}`, "--sort=creatordate");
 }
 
@@ -61,7 +60,7 @@ function containingTags(git: SimpleGit, hash: string): Promise<RefDetails[]> {
  * The nearest tag reachable from the commit's first parent, with its commit. Git fails for a
  * root commit and when no tag is reachable; both mean there is nothing to follow.
  */
-async function precedingTag(git: SimpleGit, hash: string): Promise<RefDetails | null> {
+async function precedingTag(git: GitClient, hash: string): Promise<RefDetails | null> {
   try {
     const name = (await git.raw(["describe", "--tags", "--abbrev=0", `${hash}^`])).trim();
     if (name === "") {
@@ -73,7 +72,7 @@ async function precedingTag(git: SimpleGit, hash: string): Promise<RefDetails | 
     return { name, hash: commit };
   } catch (error) {
     // A cancelled request must not read as a commit without a tag before it.
-    if (gitProcessOf(git)?.abort?.aborted === true) {
+    if (git.signal?.aborted === true) {
       throw error;
     }
     return null;
@@ -87,7 +86,7 @@ async function precedingTag(git: SimpleGit, hash: string): Promise<RefDetails | 
  * cancels it when they close. Nothing on disk changes.
  */
 export async function loadContainingRefs(
-  git: SimpleGit,
+  git: GitClient,
   hash: string,
   visibility: RemoteVisibility
 ): Promise<ContainingRefs> {

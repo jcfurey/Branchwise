@@ -1,14 +1,13 @@
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
-import { writeLocalConfig } from "@/backend/gitClient";
+import type { GitClient } from "@/backend/gitClient";
 import type { ActionPayload } from "@/backend/types";
 import { refNames } from "@/backend/utils/refs";
 import { runGit } from "@/backend/utils/runGit";
 import { protectSubmodules } from "@/backend/utils/untracked";
 import { requireBranchName, splitRemoteRef } from "@/backend/utils/validation";
 
-async function localBranchExists(git: SimpleGit, branch: string) {
+async function localBranchExists(git: GitClient, branch: string) {
   return (await refNames(git, "refs/heads/")).includes(branch);
 }
 
@@ -16,22 +15,22 @@ async function localBranchExists(git: SimpleGit, branch: string) {
  * Switch to a local branch the caller knows exists. `--` keeps Git from reading the name as a
  * path, and `--no-guess` from creating a tracking branch should the branch vanish meanwhile.
  */
-async function switchTo(git: SimpleGit, branch: string) {
+async function switchTo(git: GitClient, branch: string) {
   await protectSubmodules(git, `refs/heads/${branch}`);
   await git.raw(["checkout", "--no-overwrite-ignore", "--no-guess", branch, "--"]);
 }
 
-export async function createBranch(git: SimpleGit, input: ActionPayload<"createBranch">) {
+export async function createBranch(git: GitClient, input: ActionPayload<"createBranch">) {
   await requireBranchName(git, input.branchName);
   await git.raw(["branch", "--", input.branchName, input.commitHash]);
 }
 
-export async function deleteBranch(git: SimpleGit, input: ActionPayload<"deleteBranch">) {
+export async function deleteBranch(git: GitClient, input: ActionPayload<"deleteBranch">) {
   // Refs such as `-D` arrive through clones and fetches, so the name is not validated.
   await git.raw(["branch", input.forceDelete ? "-D" : "-d", "--", input.branchName]);
 }
 
-export async function renameBranch(git: SimpleGit, input: ActionPayload<"renameBranch">) {
+export async function renameBranch(git: GitClient, input: ActionPayload<"renameBranch">) {
   await requireBranchName(git, input.newName);
   await git.raw(["branch", "-m", "--", input.oldName, input.newName]);
 }
@@ -40,7 +39,7 @@ export async function renameBranch(git: SimpleGit, input: ActionPayload<"renameB
  * The remote and branch that a remote-tracking name such as `team/origin/main` comes from. With a
  * fetch the remote must be known; without one, an unknown remote only means no tracking.
  */
-async function trackedRemote(git: SimpleGit, remoteBranch: string, fetch: boolean) {
+async function trackedRemote(git: GitClient, remoteBranch: string, fetch: boolean) {
   try {
     return await splitRemoteRef(git, remoteBranch);
   } catch (error) {
@@ -57,25 +56,26 @@ async function trackedRemote(git: SimpleGit, remoteBranch: string, fetch: boolea
  * update, and a clone made with `--depth` or `--single-branch` has one for a single branch.
  */
 export async function writeUpstream(
-  git: SimpleGit,
+  git: GitClient,
   branch: string,
   remote: string,
   remoteBranch: string
 ) {
-  await writeLocalConfig(git, "--replace-all", `branch.${branch}.remote`, remote);
-  await writeLocalConfig(
-    git,
+  await git.raw(["config", "--local", "--replace-all", `branch.${branch}.remote`, remote]);
+  await git.raw([
+    "config",
+    "--local",
     "--replace-all",
     `branch.${branch}.merge`,
     `refs/heads/${remoteBranch}`
-  );
+  ]);
 }
 
 /**
  * Check out a local branch. With `remoteBranch`, first bring it up to date with that
  * remote-tracking branch: create it tracking the remote, or fast-forward the existing branch.
  */
-export async function checkoutBranch(git: SimpleGit, input: ActionPayload<"checkoutBranch">) {
+export async function checkoutBranch(git: GitClient, input: ActionPayload<"checkoutBranch">) {
   const { branchName, remoteBranch } = input;
   await requireBranchName(git, branchName);
 

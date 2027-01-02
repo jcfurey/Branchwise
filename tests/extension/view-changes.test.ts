@@ -22,7 +22,7 @@ vi.mock("vscode", () => ({
   Uri: { from: (parts: object) => parts }
 }));
 vi.mock("@/backend/gitClient", () => ({
-  gitClientFactory: (repo: string) => ({ getInstance: () => ({ client: repo }) })
+  createGit: (repo: string) => ({ client: repo })
 }));
 vi.mock("@/backend/actions/repository", () => ({ runRepositoryAction: vi.fn() }));
 vi.mock("@/extension/workspace-scan", () => ({

@@ -2,9 +2,8 @@ import { lstat } from "node:fs/promises";
 import path from "node:path";
 
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
-import { createGit, gitProcessOf } from "@/backend/gitClient";
+import { createGit, type GitClient } from "@/backend/gitClient";
 import type { ActionPayload, GitResetMode } from "@/backend/types";
 import {
   protectFromChanges,
@@ -37,7 +36,7 @@ function mainlineArgs(parentIndex: number) {
 
 /** Refuse a cherry-pick or revert that would write over local files. */
 async function protectFromPick(
-  git: SimpleGit,
+  git: GitClient,
   { commitHash, parentIndex }: ActionPayload<"cherrypickCommit">,
   how: "apply" | "revert"
 ) {
@@ -47,7 +46,7 @@ async function protectFromPick(
   await protectFromChanges(git, [change], how);
 }
 
-export async function checkoutCommit(git: SimpleGit, input: ActionPayload<"checkoutCommit">) {
+export async function checkoutCommit(git: GitClient, input: ActionPayload<"checkoutCommit">) {
   requireCommitId(input.commitHash);
   await protectSubmodules(git, input.commitHash);
   await git.raw([
@@ -60,14 +59,14 @@ export async function checkoutCommit(git: SimpleGit, input: ActionPayload<"check
   ]);
 }
 
-export async function cherrypickCommit(git: SimpleGit, input: ActionPayload<"cherrypickCommit">) {
+export async function cherrypickCommit(git: GitClient, input: ActionPayload<"cherrypickCommit">) {
   requireCommitId(input.commitHash);
   const mainline = mainlineArgs(input.parentIndex);
   await protectFromPick(git, input, "apply");
   await git.raw(["cherry-pick", ...mainline, input.commitHash]);
 }
 
-export async function revertCommit(git: SimpleGit, input: ActionPayload<"revertCommit">) {
+export async function revertCommit(git: GitClient, input: ActionPayload<"revertCommit">) {
   requireCommitId(input.commitHash);
   const mainline = mainlineArgs(input.parentIndex);
   await protectFromPick(git, input, "revert");
@@ -95,7 +94,7 @@ const NAMED_FILES = 5;
  * submodules with modified files, and untracked files in the way of the commit a submodule
  * moves to, all as paths from this repository's root.
  */
-async function workInSubmodules(git: SimpleGit, target: string): Promise<string[]> {
+async function workInSubmodules(git: GitClient, target: string): Promise<string[]> {
   const [status, moves] = await Promise.all([
     git.raw([
       "status",
@@ -137,7 +136,7 @@ async function workInSubmodules(git: SimpleGit, target: string): Promise<string[
         () => false
       ))
     ) {
-      const child = createGit(folder, gitProcessOf(git)?.gitPath ?? "git");
+      const child = createGit(folder, git.gitPath);
       // eslint-disable-next-line no-await-in-loop
       const inside = await Promise.all([
         untrackedInTheWay(child, commit!, NAMED_FILES + 1),
@@ -160,7 +159,7 @@ const named = (files: string[]) =>
  * the reset goes into the submodules as well, and the backup, like any stash, holds nothing of
  * theirs, so work there is refused too.
  */
-export async function requireNothingInTheWay(git: SimpleGit, commitHash: string) {
+export async function requireNothingInTheWay(git: GitClient, commitHash: string) {
   requireCommitId(commitHash);
   const files = await untrackedInTheWay(git, commitHash, NAMED_FILES + 1);
   if (files.length > 0) {
@@ -186,7 +185,7 @@ export async function requireNothingInTheWay(git: SimpleGit, commitHash: string)
   }
 }
 
-export async function resetToCommit(git: SimpleGit, input: ActionPayload<"resetToCommit">) {
+export async function resetToCommit(git: GitClient, input: ActionPayload<"resetToCommit">) {
   requireCommitId(input.commitHash);
   if (!RESET_MODES.has(input.resetMode)) {
     throw new Error(l10n.t("Choose a soft, mixed or hard reset."));

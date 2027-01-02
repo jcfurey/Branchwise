@@ -1,10 +1,11 @@
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
+import type { GitClient } from "@/backend/gitClient";
 import { loadStagedPlan } from "@/backend/queries/history";
 import type { AmendPlan, EditPlan } from "@/backend/types";
 import { headBranchName } from "@/backend/utils/refs";
 import { readGitCode } from "@/backend/utils/runGit";
+import { readStatus } from "@/backend/utils/status";
 import { resolveCommit } from "@/backend/utils/validation";
 
 /**
@@ -16,7 +17,7 @@ import { resolveCommit } from "@/backend/utils/validation";
  * itself, rather than rebasing them, passes `olderRoot` to take the first commit too.
  */
 export async function loadEditPlan(
-  git: SimpleGit,
+  git: GitClient,
   target: string,
   olderRoot = false
 ): Promise<EditPlan> {
@@ -97,9 +98,9 @@ function rebases(plan: EditPlan) {
  * An edit of a commit's message. HEAD is amended whatever the working tree holds; an older
  * commit is rebased, which needs a clean working tree, as the rebase editor does.
  */
-export async function loadRewordPlan(git: SimpleGit, target: string): Promise<EditPlan> {
+export async function loadRewordPlan(git: GitClient, target: string): Promise<EditPlan> {
   const plan = await loadEditPlan(git, target);
-  if (rebases(plan) && !(await git.status()).isClean()) {
+  if (rebases(plan) && (await readStatus(git)).files.length > 0) {
     throw new Error(l10n.t("Commit or stash your changes before rebasing."));
   }
   return plan;
@@ -110,14 +111,14 @@ export async function loadRewordPlan(git: SimpleGit, target: string): Promise<Ed
  * an older commit the staged changes become a fixup commit, and the autosquash rebase after it
  * needs a working tree with nothing else in it, untracked files included.
  */
-export async function loadAmendPlan(git: SimpleGit, target: string): Promise<AmendPlan> {
+export async function loadAmendPlan(git: GitClient, target: string): Promise<AmendPlan> {
   const plan = await loadEditPlan(git, target);
-  const status = await git.status();
-  // The index column is blank for unstaged paths, `?` for untracked and `!` for ignored ones.
-  if (status.files.every((file) => " ?!".includes(file.index))) {
+  const status = await readStatus(git);
+  // The index column is blank for unstaged paths, and `?` for untracked ones.
+  if (status.files.every((file) => " ?".includes(file.index))) {
     throw new Error(l10n.t("Stage the changes to add to this commit first."));
   }
-  if (rebases(plan) && status.files.some((file) => file.working_dir !== " ")) {
+  if (rebases(plan) && status.files.some((file) => file.workTree !== " ")) {
     throw new Error(
       l10n.t(
         "Stage or stash the unstaged and untracked changes first. The rebase that adds the staged changes needs a clean working tree."

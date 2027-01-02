@@ -4,6 +4,7 @@
   "Deleted by {0}": "Törölte: {0}",
   "Another Git operation is running in this repository. Wait for it to finish.": "Ebben a tárolóban már fut egy másik Git-művelet. Várja meg, amíg befejeződik.",
   "The Git operation was cancelled.": "A Git-művelet megszakadt.",
+  "The folder {0} does not exist.": "A(z) {0} mappa nem létezik.",
   "Undo Restore": "Visszaállítás visszavonása",
   "Restored {0}. Its previous contents are kept in Git until its next garbage collection.": "A fájl helyreállt: {0}. A Git a következő objektumtakarításig megőrzi a korábbi tartalmat.",
   "Save or revert the unsaved changes to {0} in the editor first; saving them later would undo the restore.": "Előbb mentse vagy vesse el a(z) {0} fájl nem mentett módosításait a szerkesztőben. A későbbi mentés visszavonná a visszaállítást.",

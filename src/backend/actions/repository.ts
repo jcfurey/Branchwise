@@ -2,7 +2,6 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
 import { absorbStaged } from "@/backend/actions/absorb";
 import { checkoutBranch, createBranch, deleteBranch, renameBranch } from "@/backend/actions/branch";
@@ -28,6 +27,7 @@ import { splitCommit } from "@/backend/actions/splitCommit";
 import { addTag, deleteTag, pushTag } from "@/backend/actions/tag";
 import { runWorkflowAction } from "@/backend/actions/workflows";
 import { viewCurrentFile, viewWorkingTreeFile } from "@/backend/actions/workingTree";
+import type { GitClient } from "@/backend/gitClient";
 import { loadOperation, loadStashes, loadWorktrees } from "@/backend/queries/repository";
 import { loadWorkingTree } from "@/backend/queries/workingTree";
 import type { RepositoryAction, RestoreBackup, StashDetails } from "@/backend/types";
@@ -35,6 +35,7 @@ import { literalPath } from "@/backend/utils/history";
 import { keptOnlyByHead } from "@/backend/utils/keptCommits";
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
 import { runGit } from "@/backend/utils/runGit";
+import { readStatus } from "@/backend/utils/status";
 import { protectFromChanges } from "@/backend/utils/untracked";
 import { requireBranchName, resolveCommit } from "@/backend/utils/validation";
 import { abbrevCommit } from "@/shared/string";
@@ -73,7 +74,7 @@ export type RepositoryEffect =
   | { kind: "nestedRepository"; path: string }
   | void;
 
-async function findStash(git: SimpleGit, stash: StashDetails) {
+async function findStash(git: GitClient, stash: StashDetails) {
   const stashes = await loadStashes(git);
   const exact = stashes.find((item) => item.ref === stash.ref && item.hash === stash.hash);
   if (exact !== undefined) {
@@ -94,9 +95,8 @@ async function isFolder(folder: string) {
 }
 
 export async function runRepositoryAction(
-  git: SimpleGit,
-  action: RepositoryAction,
-  binary = "git"
+  git: GitClient,
+  action: RepositoryAction
 ): Promise<RepositoryEffect> {
   switch (action.kind) {
     case "addTag":
@@ -122,9 +122,9 @@ export async function runRepositoryAction(
     case "resetToCommit":
       return resetToCommit(git, action);
     case "mergeBranch":
-      return mergeBranch(git, action, binary);
+      return mergeBranch(git, action);
     case "mergeCommit":
-      return mergeCommit(git, action, binary);
+      return mergeCommit(git, action);
     case "fetchRemote":
       return fetchRemote(git, action);
     case "viewWorkingTreeFile":
@@ -138,7 +138,7 @@ export async function runRepositoryAction(
     case "fastForward":
     case "bisectStart":
     case "bisectMark":
-      return runWorkflowAction(git, action, binary);
+      return runWorkflowAction(git, action);
     case "submodule":
     case "restoreFile":
     case "undoRestore":
@@ -151,7 +151,7 @@ export async function runRepositoryAction(
     case "viewCommitChanges":
     case "viewLineChanges":
     case "viewRangeChanges":
-      return runHistoryAction(git, action, binary);
+      return runHistoryAction(git, action);
     case "addRemote":
     case "editRemote":
     case "renameRemote":
@@ -203,11 +203,12 @@ export async function runRepositoryAction(
         await requireIdle(git);
         // Git itself refuses over the untracked files a stash holds, but not over its tracked ones.
         await protectFromChanges(git, [[stash.hash, await resolveCommit(git, `${stash.hash}^1`)]]);
-        await runGit(
-          git,
-          ["stash", "apply", ...(action.reinstateIndex ? ["--index"] : []), stash.hash],
-          binary
-        );
+        await runGit(git, [
+          "stash",
+          "apply",
+          ...(action.reinstateIndex ? ["--index"] : []),
+          stash.hash
+        ]);
       }
       // A conflicting pop leaves the stash intact. Resolve its selector again
       // after apply, since another Git client may have pushed a newer stash.
@@ -217,17 +218,17 @@ export async function runRepositoryAction(
       return;
     }
     case "rebase":
-      return rebaseBranch(git, action.branch, action.onto, action.expectedHead, binary);
+      return rebaseBranch(git, action.branch, action.onto, action.expectedHead);
     case "interactiveRebase":
-      return interactiveRebase(git, action.plan, binary);
+      return interactiveRebase(git, action.plan);
     case "reword":
-      return rewordCommit(git, action.plan, action.message, binary);
+      return rewordCommit(git, action.plan, action.message);
     case "amendCommit":
-      return amendCommit(git, action.plan, binary);
+      return amendCommit(git, action.plan);
     case "splitCommit":
-      return splitCommit(git, action.plan, action.messages, action.assignment, binary);
+      return splitCommit(git, action.plan, action.messages, action.assignment);
     case "absorb":
-      return absorbStaged(git, action.plan, binary);
+      return absorbStaged(git, action.plan);
     case "recover": {
       const current = await loadOperation(git);
       if (
@@ -240,10 +241,13 @@ export async function runRepositoryAction(
       if (action.resolution === "skip" && current.kind === "merge") {
         throw new Error(l10n.t("A merge cannot be skipped. Continue or abort it."));
       }
-      if (action.resolution === "continue" && (await git.status()).conflicted.length > 0) {
+      if (
+        action.resolution === "continue" &&
+        (await readStatus(git)).files.some((file) => file.conflicted)
+      ) {
         throw new Error(l10n.t("Resolve and stage the conflicted files before continuing."));
       }
-      return recoverOperation(git, current.kind, action.resolution, binary);
+      return recoverOperation(git, current.kind, action.resolution);
     }
     case "conflict": {
       const conflict = (await loadWorkingTree(git)).find(
@@ -256,7 +260,7 @@ export async function runRepositoryAction(
         await git.raw(["add", "--", literalPath(action.path)]);
         return;
       }
-      const root = (await git.revparse(["--show-toplevel"])).trim();
+      const root = (await git.raw(["rev-parse", "--show-toplevel"])).trim();
       return { kind: "conflict", path: path.join(root, action.path), status: conflict.status };
     }
     case "addWorktree": {
@@ -297,7 +301,7 @@ export async function runRepositoryAction(
           path: worktree.path
         };
       }
-      const current = normalizeRepoPath((await git.revparse(["--show-toplevel"])).trim());
+      const current = normalizeRepoPath((await git.raw(["rev-parse", "--show-toplevel"])).trim());
       if (worktree.path === current || worktrees[0]?.path === worktree.path) {
         throw new Error(l10n.t("The current or main worktree cannot be removed here."));
       }

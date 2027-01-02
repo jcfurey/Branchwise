@@ -1,6 +1,6 @@
-import type { SimpleGit } from "simple-git";
 import { expect, test, vi } from "vitest";
 
+import type { GitClient } from "@/backend/gitClient";
 import { DiffDocProvider, encodeDiffDocUri } from "@/extension/diff-doc-provider";
 
 // Windows path rules on any system: `\` separates folders and `C:\` starts an absolute path.
@@ -8,6 +8,14 @@ vi.mock("node:path", async (importOriginal) => {
   const { win32 } = await importOriginal<typeof import("node:path")>();
   return { ...win32, default: win32 };
 });
+
+// Git's answers come from the fake client of each test.
+vi.mock("@/backend/utils/runGit", () => ({
+  // Objects that cannot be read together are then asked for one by one, with `git show`.
+  readBytesWithInput: () => Promise.reject(new Error("no batch")),
+  readGitBytes: (git: { show(args: string[]): Promise<Buffer> }, [, ...args]: string[]) =>
+    git.show(args)
+}));
 
 vi.mock("vscode", () => ({
   Uri: {
@@ -37,7 +45,7 @@ test("recognises a repository whatever the case of its drive letter or its separ
   const saved = vi.fn(() => false);
   const provider = new DiffDocProvider((folder) => {
     folders.push(folder);
-    return { showBuffer: async () => Buffer.from("from Windows") } as unknown as SimpleGit;
+    return { show: async () => Buffer.from("from Windows") } as unknown as GitClient;
   }, saved);
   const uri = {
     path: "f",
@@ -55,7 +63,7 @@ test("refuses a repository without a drive or root", () => {
   const provider = new DiffDocProvider(
     (folder) => {
       folders.push(folder);
-      return {} as SimpleGit;
+      return {} as GitClient;
     },
     () => true
   );

@@ -1,6 +1,6 @@
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
+import type { GitClient } from "@/backend/gitClient";
 import type { HistoryFilter } from "@/backend/types";
 import { literalPath, repoFile } from "@/backend/utils/history";
 import { readGit, readGitWithInput } from "@/backend/utils/runGit";
@@ -38,7 +38,7 @@ function lineNumber(value: number) {
  * reads `contents` from its standard input, which Git has supported since long before 2.0.
  */
 export async function lineOrigin(
-  git: SimpleGit,
+  git: GitClient,
   file: string,
   line: number,
   options: { revision?: string; contents?: Uint8Array } = {}
@@ -87,7 +87,7 @@ export async function lineOrigin(
  * that its lines may be numbered differently there. Otherwise it is `committed`.
  */
 export async function lineFileState(
-  git: SimpleGit,
+  git: GitClient,
   file: string,
   revision?: string
 ): Promise<"untracked" | "uncommitted" | "changed" | "committed"> {
@@ -156,7 +156,7 @@ export function lineLogRecords(output: string, marker: string, fields: number) {
  * line history that listed the commit.
  */
 export async function lineChanges(
-  git: SimpleGit,
+  git: GitClient,
   hash: string,
   file: string,
   span: LineSpan,

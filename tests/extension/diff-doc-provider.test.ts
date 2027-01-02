@@ -45,7 +45,7 @@ vi.mock("vscode", () => {
 
 const repo = makeRepo();
 const other = makeRepo();
-const head = createGit(repo, "git").revparse(["HEAD"]);
+const head = createGit(repo, "git").raw(["rev-parse", "HEAD"]);
 const victim = path.join(repo, "victim.txt");
 const opened: string[] = [];
 
@@ -73,8 +73,8 @@ function uri(query: string, file = "f") {
 it("shows files at a commit, its parent, and blob IDs", async () => {
   fs.writeFileSync(path.join(repo, "f"), "second");
   git(["commit", "-am", "second"], repo);
-  const commit = (await createGit(repo, "git").revparse(["HEAD"])).trim();
-  const blob = (await createGit(repo, "git").revparse([`${commit}:f`])).trim();
+  const commit = (await createGit(repo, "git").raw(["rev-parse", "HEAD"])).trim();
+  const blob = (await createGit(repo, "git").raw(["rev-parse", `${commit}:f`])).trim();
   const docs = provider();
 
   expect(await docs.provideTextDocumentContent(encodeDiffDocUri(repo, "f", commit))).toBe("second");
@@ -124,7 +124,7 @@ it("rejects relative and unknown repositories without running Git", async () => 
 });
 
 it("reopens documents for repositories with saved state", async () => {
-  const commit = (await createGit(other, "git").revparse(["HEAD"])).trim();
+  const commit = (await createGit(other, "git").raw(["rev-parse", "HEAD"])).trim();
   // Saved state is keyed by normalized paths, as the repository manager stores them.
   const content = await provider(
     (dir) => dir === normalizeRepoPath(other)

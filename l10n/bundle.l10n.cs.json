@@ -4,6 +4,7 @@
   "Deleted by {0}": "Odstranil(a) {0}",
   "Another Git operation is running in this repository. Wait for it to finish.": "V tomto repozitáři už probíhá jiná operace Gitu. Počkejte na její dokončení.",
   "The Git operation was cancelled.": "Operace Gitu byla zrušena.",
+  "The folder {0} does not exist.": "Složka {0} neexistuje.",
   "Undo Restore": "Vrátit obnovení zpět",
   "Restored {0}. Its previous contents are kept in Git until its next garbage collection.": "Soubor {0} byl obnoven. Git uchová předchozí obsah do příštího vyčištění nepotřebných objektů.",
   "Save or revert the unsaved changes to {0} in the editor first; saving them later would undo the restore.": "Nejprve v editoru uložte nebo zahoďte neuložené změny souboru {0}. Pozdějším uložením byste obnovení vrátili zpět.",

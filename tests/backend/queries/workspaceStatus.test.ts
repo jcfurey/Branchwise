@@ -237,7 +237,7 @@ it("leaves every repository untouched while it reads them", async () => {
 });
 
 /**
- * `loadWorkspace` afresh, over a client factory that tells `onClient` each repository it is asked
+ * `loadWorkspace` afresh, over clients made by a function that tells `onClient` each repository it is asked
  * for, and whose clients pass each command to `onRaw` before running it.
  */
 async function watchedLoad(
@@ -249,16 +249,15 @@ async function watchedLoad(
     const actual = await importOriginal<typeof import("@/backend/gitClient")>();
     return {
       ...actual,
-      gitClientFactory: (...args: Parameters<typeof actual.gitClientFactory>) => {
+      createGit: (...args: Parameters<typeof actual.createGit>) => {
         onClient(args[0]);
-        const factory = actual.gitClientFactory(...args);
-        const client = factory.getInstance();
+        const client = actual.createGit(...args);
         const raw = client.raw.bind(client);
         client.raw = (async (command: string[]) => {
           await onRaw(args[0], command);
           return raw(command);
         }) as typeof client.raw;
-        return { ...factory, getInstance: () => client };
+        return client;
       }
     };
   });

@@ -1,6 +1,6 @@
-import type { SimpleGit } from "simple-git";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
+import type { GitClient } from "@/backend/gitClient";
 import { DiffDocProvider, encodeDiffDocUri } from "@/extension/diff-doc-provider";
 
 /** What the provider did with the VS Code API. */
@@ -9,6 +9,14 @@ const api = vi.hoisted(() => ({
   emitters: 0,
   fired: 0,
   released: [] as string[]
+}));
+
+// Git's answers come from the fake client of each test.
+vi.mock("@/backend/utils/runGit", () => ({
+  // Objects that cannot be read together are then asked for one by one, with `git show`.
+  readBytesWithInput: () => Promise.reject(new Error("no batch")),
+  readGitBytes: (git: { show(args: string[]): Promise<Buffer> }, [, ...args]: string[]) =>
+    git.show(args)
 }));
 
 vi.mock("vscode", () => ({
@@ -80,8 +88,8 @@ function setup(
   const provider = new DiffDocProvider((folder) => {
     folders.push(folder);
     // The provider reads bytes; the answers of these tests are text, so they are encoded.
-    const showBuffer = async (args: string[]) => Buffer.from(await show(args));
-    return { showBuffer } as unknown as SimpleGit;
+    const shown = async (args: string[]) => Buffer.from(await show(args));
+    return { show: shown } as unknown as GitClient;
   }, saved);
   return { provider, folders, show };
 }
@@ -99,7 +107,7 @@ function closeDocument(key: string) {
 
 describe("constructing", () => {
   test("subscribes to closed documents and makes one emitter, without calling back", () => {
-    const repos = vi.fn(() => ({}) as SimpleGit);
+    const repos = vi.fn(() => ({}) as GitClient);
     const saved = vi.fn(() => true);
     const provider = new DiffDocProvider(repos, saved);
     expect(api.closeListeners).toHaveLength(1);
@@ -259,8 +267,8 @@ describe("failures", () => {
 
   test("serve an empty document at once when no client can be made, every time", () => {
     const folder = freshFolder();
-    const repos = vi.fn((): SimpleGit => {
-      throw new Error("Cannot use simple-git on a directory that does not exist");
+    const repos = vi.fn((): GitClient => {
+      throw new Error("The folder does not exist.");
     });
     const provider = new DiffDocProvider(repos, () => true);
     const uri = encodeDiffDocUri(folder, "f", id);

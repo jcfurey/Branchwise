@@ -35,11 +35,7 @@ it("reads the graph, repository state, and workspace without rewriting the index
     showUncommittedChanges: true
   });
   await repositoryQuery(createGit(repo, "git"), { kind: "state" });
-  await repositoryQuery(
-    createGit(repo, "git"),
-    { kind: "workspace" },
-    { repos: [repo], binary: "git" }
-  );
+  await repositoryQuery(createGit(repo, "git"), { kind: "workspace" }, { repos: [repo] });
   expect(index()).toEqual(before);
 
   // Plain `git status` takes the optional lock and refreshes the index.

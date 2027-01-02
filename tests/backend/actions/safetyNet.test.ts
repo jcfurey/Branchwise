@@ -54,7 +54,7 @@ function commit(file: string, contents: string, message = contents) {
 /** Run one action as the extension does: inside the Safety Net. */
 function act(action: RepositoryAction, root = repo) {
   const client = createGit(root, "git");
-  return recordedAction(client, action, () => runRepositoryAction(client, action, "git"));
+  return recordedAction(client, action, () => runRepositoryAction(client, action));
 }
 
 /** Undo the action the header would offer to undo. */
@@ -481,7 +481,7 @@ describe("recording and undoing each destructive action", () => {
     await expect(
       recordedAction(client, action, () => {
         read(["push", "-q", "origin", "HEAD:refs/heads/topic"]);
-        return runRepositoryAction(client, action, "git");
+        return runRepositoryAction(client, action);
       })
     ).rejects.toThrow(/changed/);
     expect(await readSafetyJournal(client)).toEqual([]);
@@ -1677,7 +1677,7 @@ describe("which action a Safety Net record belongs to", () => {
     await expect(
       recordedAction(client, action, async () => {
         read(["branch", "-f", "behind", tip]);
-        await runRepositoryAction(client, action, "git");
+        await runRepositoryAction(client, action);
       })
     ).rejects.toThrow(/changed/);
     expect(await loadSafetyUndo(client)).toBeNull();
@@ -1718,7 +1718,7 @@ describe("which action a Safety Net record belongs to", () => {
     await expect(
       recordedAction(client, action, async () => {
         read(["branch", "-f", "temp", tip]);
-        return runRepositoryAction(client, action, "git");
+        return runRepositoryAction(client, action);
       })
     ).rejects.toThrow(/plan changed/);
     const offer = await loadSafetyUndo(client);
@@ -1757,7 +1757,7 @@ it("leaves a deleted branch that another client recreated before the journal set
   const action = { kind: "cleanup", plan: await loadCleanupPlan(git()) } as const;
   const client = git();
   const { record } = await recordedAction(client, action, async () => {
-    await runRepositoryAction(client, action, "git");
+    await runRepositoryAction(client, action);
     read(["branch", "temp", tip]);
   });
   await expect(undoRecord(record!)).rejects.toThrow(/changed/);

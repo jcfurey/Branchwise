@@ -1,10 +1,8 @@
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
-import { gitFolderOf, gitProcessOf } from "@/backend/gitClient";
+import type { GitClient } from "@/backend/gitClient";
 import type { CommitStats } from "@/backend/types";
 import { lacksFileContents } from "@/backend/utils/partialClone";
-import { readDirectory } from "@/backend/utils/runGit";
 
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
@@ -137,7 +135,7 @@ function parseLog(output: string) {
  * in one. Nothing on disk changes.
  */
 export async function loadCommitStats(
-  git: SimpleGit,
+  git: GitClient,
   hashes: string[]
 ): Promise<Record<string, CommitStats>> {
   // The list arrives unchecked from the page. Full IDs only: anything else could be read as an
@@ -153,7 +151,7 @@ export async function loadCommitStats(
       l10n.t("Ask for the changes of at most {0} commits at a time.", COMMIT_STATS_LIMIT)
     );
   }
-  const folder = gitFolderOf(git) ?? (await readDirectory(git));
+  const folder = git.folder;
   const result: Record<string, CommitStats> = {};
   const unknown: string[] = [];
   for (const hash of new Set(list as string[])) {
@@ -166,7 +164,7 @@ export async function loadCommitStats(
   }
   // Counting a commit's lines takes both versions of each file it changed. A clone without
   // them would fetch every one from its remote, for a column nobody asked to have filled.
-  const signal = gitProcessOf(git)?.abort;
+  const signal = git.signal;
   signal?.throwIfAborted();
   if (unknown.length > 0 && (await lacksFileContents(git))) {
     return result;

@@ -1,6 +1,6 @@
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
+import type { GitClient } from "@/backend/gitClient";
 import type { Contributor, Statistics, StatisticsQuery } from "@/backend/types";
 import { remoteVisibility, type RemoteVisibility } from "@/backend/utils/remoteVisibility";
 
@@ -13,7 +13,7 @@ export const STATISTICS_RANGES = { "30": 30, "90": 90, "365": 365, all: null } a
 export const ACTIVITY_DAYS = 372;
 
 /** The revisions to count: one local branch, or what the graph shows when every branch is. */
-async function scope(git: SimpleGit, branch: string, visibility: RemoteVisibility) {
+async function scope(git: GitClient, branch: string, visibility: RemoteVisibility) {
   if (branch !== "") {
     const branches = await git.raw(["for-each-ref", "--format=%(refname)", "refs/heads/"]);
     if (!branches.split("\n").includes(branch)) {
@@ -36,7 +36,7 @@ const NOTHING_TO_COUNT = /does not have any commits|unknown revision|bad default
  * who committed under several addresses counts once. Days are the author's own calendar days.
  */
 export async function loadStatistics(
-  git: SimpleGit,
+  git: GitClient,
   query: Omit<StatisticsQuery, "kind">,
   now = Math.floor(Date.now() / 1000)
 ): Promise<Statistics> {

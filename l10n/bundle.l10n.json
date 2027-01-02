@@ -870,6 +870,7 @@
   "Unable to list the branches and tags: {0}": "Unable to list the branches and tags: {0}",
   "Another Git operation is running in this repository. Wait for it to finish.": "Another Git operation is running in this repository. Wait for it to finish.",
   "The Git operation was cancelled.": "The Git operation was cancelled.",
+  "The folder {0} does not exist.": "The folder {0} does not exist.",
   "Remote '{0}' is not configured for this repository.": "Remote '{0}' is not configured for this repository.",
   "Enter a valid branch name.": "Enter a valid branch name.",
   "Enter a valid tag name.": "Enter a valid tag name.",

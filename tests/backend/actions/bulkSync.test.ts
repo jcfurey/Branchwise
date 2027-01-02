@@ -320,8 +320,6 @@ it("reads many outgoing branches without loading either side's history or starti
   }
   const client = createGit(dir, "git");
   const raw = vi.spyOn(client, "raw");
-  const remotes = vi.spyOn(client, "getRemotes");
-  const status = vi.spyOn(client, "status");
   const result = await repositoryQuery(client, { kind: "bulkSyncPlan", operation: "push" });
   if (result.kind !== "bulkSyncPlan") {
     throw new Error("Expected a workspace plan.");
@@ -340,8 +338,8 @@ it("reads many outgoing branches without loading either side's history or starti
     expect(sync).not.toHaveProperty("outgoing");
     expect(sync).not.toHaveProperty("incoming");
   }
-  expect(status).not.toHaveBeenCalled();
-  expect(raw.mock.calls.length + remotes.mock.calls.length).toBe(2);
+  // One finds the Git directory and one lists the branches. Neither is a status of the work tree.
+  expect(raw.mock.calls.map(([[command]]) => command)).toEqual(["rev-parse", "for-each-ref"]);
 
   commit(dir, "f", "work after the preview");
   await expect(apply(dir, result.plan)).rejects.toThrow("changed");

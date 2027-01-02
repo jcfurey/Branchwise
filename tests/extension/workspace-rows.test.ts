@@ -7,7 +7,7 @@ import { hostPage } from "@tests/extension/host-page";
 const listRepos = vi.hoisted(() => vi.fn(async () => ["/ws/a", "/ws/b"]));
 
 vi.mock("@/backend/gitClient", () => ({
-  gitClientFactory: (repo: string) => ({ getInstance: () => ({ repo }) })
+  createGit: (repo: string) => ({ repo })
 }));
 vi.mock("@/backend/queries/repository", () => ({
   repositoryQuery: vi.fn(async () => ({ kind: "workspace", entries: [] }))

@@ -1,7 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
-import type { SimpleGit } from "simple-git";
+import type { GitClient } from "@/backend/gitClient";
 
 /** A file kept in Git LFS: the SHA-256 hash of its contents, and their size in bytes. */
 export type LfsPointer = { oid: string; size: number };
@@ -22,7 +22,7 @@ export function lfsPointer(bytes: Buffer): LfsPointer | null {
 }
 
 /** The folder Git LFS keeps the repository's downloaded files in. */
-async function storage(git: SimpleGit) {
+async function storage(git: GitClient) {
   const [common, configured] = await Promise.all([
     git.raw(["rev-parse", "--path-format=absolute", "--git-common-dir"]),
     // Git exits with 1 when the setting is not there, which is usual.
@@ -35,7 +35,7 @@ async function storage(git: SimpleGit) {
  * The contents `pointer` stands for, or null when they are not on this computer. Nothing is
  * downloaded: looking at an old version must not depend on a server, or ask for a password.
  */
-export async function readLfsFile(git: SimpleGit, pointer: LfsPointer): Promise<Buffer | null> {
+export async function readLfsFile(git: GitClient, pointer: LfsPointer): Promise<Buffer | null> {
   const { oid, size } = pointer;
   try {
     const file = path.join(await storage(git), "objects", oid.slice(0, 2), oid.slice(2, 4), oid);

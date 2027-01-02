@@ -20,7 +20,7 @@ let dirs: string[];
 const read = (args: string[], cwd = repo) =>
   execFileSync("git", args, { cwd, stdio: "pipe" }).toString().trim();
 const git = () => createGit(repo, "git");
-const run = (action: RepositoryAction) => runRepositoryAction(git(), action, "git");
+const run = (action: RepositoryAction) => runRepositoryAction(git(), action);
 function directory() {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "ngg-guard-")));
   dirs.push(dir);

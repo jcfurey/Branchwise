@@ -33,7 +33,7 @@ vi.mock("vscode", () => ({
   Uri: { from: (parts: object) => parts }
 }));
 vi.mock("@/backend/gitClient", () => ({
-  gitClientFactory: (repo: string) => ({ getInstance: () => ({ client: repo }) })
+  createGit: (repo: string) => ({ client: repo })
 }));
 vi.mock("@/backend/queries/tree", () => ({ readFileAt: vi.fn() }));
 vi.mock("@/extension/watchers/git-repo.watcher");

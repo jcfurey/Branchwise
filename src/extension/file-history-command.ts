@@ -2,7 +2,7 @@ import path from "node:path";
 
 import * as vscode from "vscode";
 
-import { gitClientFactory } from "@/backend/gitClient";
+import { createGit } from "@/backend/gitClient";
 import { workTreeRoot } from "@/backend/utils/git";
 import { extConfig } from "@/extension/config";
 
@@ -14,7 +14,7 @@ export async function locateRepoFile(
   fsPath: string
 ): Promise<{ repo: string; path: string } | null> {
   const folder = path.dirname(fsPath);
-  const git = gitClientFactory(folder, extConfig.gitPath()).getInstance();
+  const git = createGit(folder, extConfig.gitPath());
   // The folder's path within the repository holds even when the file was opened through
   // a symlink, which a path relative to the repository's real location would not.
   const [repo, prefix] = await Promise.all([

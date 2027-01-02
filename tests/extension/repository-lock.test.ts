@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runRepositoryAction } from "@/backend/actions/repository";
-import { gitClientFactory } from "@/backend/gitClient";
+import { createGit } from "@/backend/gitClient";
 import { loadRemotes } from "@/backend/queries/loadRemotes";
 import type { RemoteSettings, RepositoryAction } from "@/backend/types";
 import {
@@ -24,8 +24,6 @@ vi.mock("@/backend/queries/loadRemotes", () => ({ loadRemotes: vi.fn() }));
 vi.mock("@/extension/watchers/git-repo.watcher");
 
 const BUSY = "Another Git operation is running in this repository. Wait for it to finish.";
-const MISSING = "Cannot use simple-git on a directory that does not exist";
-
 let root: string;
 let one: string;
 let two: string;
@@ -64,7 +62,7 @@ function hold() {
 
 /** The abort signal of the Git client made last, which is the one the running action uses. */
 function latestSignal(): AbortSignal {
-  const signal = vi.mocked(gitClientFactory).mock.lastCall?.[2];
+  const signal = vi.mocked(createGit).mock.lastCall?.[2];
   if (signal === undefined) {
     throw new Error("No client was made with a signal");
   }
@@ -75,7 +73,7 @@ describe("cancelling an action", () => {
   it("needs the id of its request", async () => {
     vi.mocked(runRepositoryAction).mockImplementationOnce(() => {
       const signal = latestSignal();
-      // Fails as simple-git does once its signal fires.
+      // Fails as a stopped Git process does.
       return new Promise((_resolve, reject) => {
         signal.addEventListener("abort", () => reject(new Error("process killed")), { once: true });
       });
@@ -95,7 +93,7 @@ describe("cancelling an action", () => {
     });
     expect(page.received).toHaveLength(1);
     // The Safety Net has a client that nobody can cancel, to write down how far it got.
-    expect(vi.mocked(gitClientFactory).mock.calls).toEqual([
+    expect(vi.mocked(createGit).mock.calls).toEqual([
       [one, "git", undefined],
       [one, "git", signal]
     ]);
@@ -163,12 +161,12 @@ describe("the repository lock", () => {
     }
   );
 
-  it("answers an action in a missing folder with simple-git's refusal and releases it", async () => {
+  it("answers an action in a missing folder with the reason and releases it", async () => {
     const missing = join(root, "missing");
     const page = hostPage();
 
-    expect(await page.act(missing, tag)).toBe(MISSING);
-    expect(await page.act(missing, tag)).toBe(MISSING);
+    expect(await page.act(missing, tag)).toBe(`The folder ${missing} does not exist.`);
+    expect(await page.act(missing, tag)).toBe(`The folder ${missing} does not exist.`);
 
     expect(runRepositoryAction).not.toHaveBeenCalled();
     expect(vi.mocked(muteGitRepoWatcher).mock.calls).toEqual([[missing], [missing]]);
@@ -267,10 +265,10 @@ describe("the watcher", () => {
     expect(await pushing).toBeNull();
 
     expect(unmuteGitRepoWatcher).toHaveBeenCalledExactlyOnceWith(one);
-    expect(gitClientFactory).toHaveBeenCalledWith(one, "git", expect.any(AbortSignal));
+    expect(createGit).toHaveBeenCalledWith(one, "git", expect.any(AbortSignal));
     const [git, action] = vi.mocked(runRepositoryAction).mock.calls[0]!;
     expect(action).toEqual(push);
-    expect(git).toBe(vi.mocked(gitClientFactory).mock.results[1]!.value.getInstance());
+    expect(git).toBe(vi.mocked(createGit).mock.results[1]!.value);
   });
 
   it("is not muted for a refused action", async () => {

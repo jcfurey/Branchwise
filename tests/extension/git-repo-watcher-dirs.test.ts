@@ -6,7 +6,7 @@ import path from "node:path";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { PARSED_OUTPUT_ARGS } from "@/backend/gitClient";
+import { PARSED_OUTPUT_ARGS } from "@/backend/utils/gitProcess";
 import { selectWatchedRepo, watchGitRepo } from "@/extension/watchers/git-repo.watcher";
 
 type FileHandler = (uri: { fsPath: string }) => void;

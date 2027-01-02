@@ -24,7 +24,7 @@ const backend = vi.hoisted(() => ({
 }));
 
 vi.mock("@/backend/gitClient", () => ({
-  gitClientFactory: (repo: string) => ({ getInstance: () => ({ repo }) })
+  createGit: (repo: string, gitPath: string) => ({ repo, gitPath })
 }));
 // The stand-in clients cannot run Git, so actions run without the Safety Net's records.
 vi.mock("@/backend/actions/safetyNet", () => ({
@@ -51,43 +51,41 @@ beforeEach(() => {
 const config = { gitPath: () => "/usr/bin/git" };
 
 describe("action dispatch", () => {
-  it.each<[RefAction["kind"], boolean]>([
-    ["addTag", false],
-    ["deleteTag", false],
-    ["pushTag", false],
-    ["createBranch", false],
-    ["deleteBranch", false],
-    ["renameBranch", false],
-    ["checkoutBranch", false],
-    ["checkoutCommit", false],
-    ["cherrypickCommit", false],
-    ["revertCommit", false],
-    ["resetToCommit", false],
-    ["mergeBranch", true],
-    ["mergeCommit", true],
-    ["fetchRemote", false]
-  ])("runs %s in the requested repository", async (kind, binary) => {
+  it.each<RefAction["kind"]>([
+    "addTag",
+    "deleteTag",
+    "pushTag",
+    "createBranch",
+    "deleteBranch",
+    "renameBranch",
+    "checkoutBranch",
+    "checkoutCommit",
+    "cherrypickCommit",
+    "revertCommit",
+    "resetToCommit",
+    "mergeBranch",
+    "mergeCommit",
+    "fetchRemote"
+  ])("runs %s in the requested repository", async (kind) => {
     const page = hostPage({ config });
     const action = { kind, field: "value" } as unknown as RepositoryAction;
 
     expect(await page.act("/repo", action)).toBeNull();
 
     expect(backend[kind]).toHaveBeenCalledExactlyOnceWith(
-      { repo: "/repo" },
-      action,
-      ...(binary ? ["/usr/bin/git"] : [])
+      { repo: "/repo", gitPath: "/usr/bin/git" },
+      action
     );
     const others = Object.entries(backend).filter(([name]) => name !== kind);
     expect(others.every(([, other]) => other.mock.calls.length === 0)).toBe(true);
   });
 
-  it("runs a repository action with its action and Git path", async () => {
+  it("runs a repository action with a client of the configured Git", async () => {
     const action: RepositoryAction = { kind: "removeRemote", name: "origin" };
     expect(await hostPage({ config }).act("/repo", action)).toBeNull();
     expect(runRepositoryAction).toHaveBeenCalledExactlyOnceWith(
-      { repo: "/repo" },
-      action,
-      "/usr/bin/git"
+      { repo: "/repo", gitPath: "/usr/bin/git" },
+      action
     );
   });
 

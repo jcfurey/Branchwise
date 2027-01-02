@@ -4,6 +4,7 @@
   "Deleted by {0}": "{0} で削除",
   "Another Git operation is running in this repository. Wait for it to finish.": "このリポジトリでは別の Git 操作が実行中です。完了するまでお待ちください。",
   "The Git operation was cancelled.": "Git 操作がキャンセルされました。",
+  "The folder {0} does not exist.": "フォルダー {0} は存在しません。",
   "Undo Restore": "復元を元に戻す",
   "Restored {0}. Its previous contents are kept in Git until its next garbage collection.": "{0} を復元しました。復元前の内容は、次回のガベージコレクションまで Git に保持されます。",
   "Save or revert the unsaved changes to {0} in the editor first; saving them later would undo the restore.": "先にエディターで {0} の未保存の変更を保存するか、元に戻してください。復元後に保存すると、復元した内容が上書きされます。",

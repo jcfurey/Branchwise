@@ -245,12 +245,12 @@ describe("showing the picker", () => {
 
   it("reports a folder Git cannot start in", () => {
     world.createGit.mockImplementation(() => {
-      throw new Error("Cannot use simple-git on a directory that does not exist");
+      throw new Error("The folder /gone does not exist.");
     });
     showGoTo({ repo: "/gone" });
     expect(picker().disposed).toBe(true);
     expect(world.showErrorMessage).toHaveBeenCalledExactlyOnceWith(
-      "Cannot use simple-git on a directory that does not exist"
+      "The folder /gone does not exist."
     );
   });
 });

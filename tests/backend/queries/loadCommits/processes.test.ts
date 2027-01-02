@@ -150,7 +150,7 @@ describe("cancellation", () => {
     const { repo } = repoA(tempDir());
     const recorder = posix ? recordingGit(tempDir()) : undefined;
     const client = createGit(repo, recorder?.gitPath ?? "git", AbortSignal.abort());
-    await expect(loadCommits(client, defaults)).rejects.toThrow("Abort already signaled");
+    await expect(loadCommits(client, defaults)).rejects.toThrow("aborted");
     expect(recorder?.runs() ?? []).toEqual([]);
   });
 
@@ -158,7 +158,8 @@ describe("cancellation", () => {
     const { repo } = repoA(tempDir());
     const controller = new AbortController();
     const load = loadCommits(createGit(repo, "git", controller.signal), defaults);
-    controller.abort();
-    await expect(load).rejects.toThrow(/^Abort (already signaled|signal received)$/);
+    const reason = new Error("no longer wanted");
+    controller.abort(reason);
+    await expect(load).rejects.toBe(reason);
   });
 });

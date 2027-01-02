@@ -1,9 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
 
-import type { SimpleGit } from "simple-git";
-
-import { gitProcessOf } from "@/backend/gitClient";
+import type { GitClient } from "@/backend/gitClient";
 import { gitDirectory, loadWorktrees, readOptional } from "@/backend/queries/repository";
 import { commonDirectory } from "@/backend/queries/safetyNet";
 import type { WorktreeChange, WorktreeDetails } from "@/backend/types";
@@ -45,7 +43,7 @@ async function folderExists(folder: string, timeout: number): Promise<boolean | 
  * large tree. Like every read, it runs with `--no-optional-locks`, so Git does not write the
  * refreshed index back.
  */
-async function hasChanges(git: SimpleGit, folder: string, timeout: number) {
+async function hasChanges(git: GitClient, folder: string, timeout: number) {
   try {
     const output = await readGitWithTimeout(
       git,
@@ -56,7 +54,7 @@ async function hasChanges(git: SimpleGit, folder: string, timeout: number) {
     return output === null ? null : output.stdout !== "";
   } catch {
     // Cancelling the read stops everything; a worktree Git cannot read is only left unchecked.
-    gitProcessOf(git)?.abort?.throwIfAborted();
+    git.signal?.throwIfAborted();
     return null;
   }
 }
@@ -69,7 +67,7 @@ async function hasChanges(git: SimpleGit, folder: string, timeout: number) {
  * disk changes.
  */
 export async function loadWorktreeChanges(
-  git: SimpleGit,
+  git: GitClient,
   limit = WORKTREE_CHECK_LIMIT,
   timeout = WORKTREE_CHECK_TIMEOUT
 ): Promise<WorktreeChange[]> {
@@ -121,7 +119,7 @@ async function heldIn(directory: string) {
  * IDs may be among the names: a bisect started on a detached HEAD notes one.
  */
 export async function loadHeldBranches(
-  git: SimpleGit
+  git: GitClient
 ): Promise<{ here: string[]; elsewhere: string[] }> {
   const directory = await gitDirectory(git);
   const common = await commonDirectory(directory);

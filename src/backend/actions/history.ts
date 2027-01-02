@@ -13,19 +13,20 @@ import os from "node:os";
 import path from "node:path";
 
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
 import { requireIdle, withRecoveryEditor } from "@/backend/actions/rebase";
 import type { RepositoryEffect } from "@/backend/actions/repository";
-import { gitClientFactory, gitEnvironment } from "@/backend/gitClient";
+import { createGit, type GitClient } from "@/backend/gitClient";
 import { commitDetails } from "@/backend/queries/commitDetails";
 import { loadBatchPlan, loadStagedPlan, sourceFile } from "@/backend/queries/history";
 import { lineChanges, lineSpan } from "@/backend/queries/lineHistory";
 import { loadWorkspace, submoduleLinks } from "@/backend/queries/workspace";
 import type { HistoryAction, RestoreBackup, WorkspaceEntry } from "@/backend/types";
+import { gitEnvironment } from "@/backend/utils/gitProcess";
 import { checkedWorktreePath, fileSnapshot, repoFile } from "@/backend/utils/history";
 import { keptOnlyByHead } from "@/backend/utils/keptCommits";
 import { readBlob, runGit, writeBlob } from "@/backend/utils/runGit";
+import { readStatus } from "@/backend/utils/status";
 import { protectFromInitializing } from "@/backend/utils/submodules";
 import { protectFromChanges } from "@/backend/utils/untracked";
 import { requireBranchName, requireCurrentBranch, resolveCommit } from "@/backend/utils/validation";
@@ -36,7 +37,7 @@ import { abbrevCommit } from "@/shared/string";
  * for byte and without filters, unless the file is missing or already holds the source.
  */
 async function backupFile(
-  git: SimpleGit,
+  git: GitClient,
   file: string,
   source: { mode: string; blob: string }
 ): Promise<Omit<RestoreBackup, "path" | "after"> | null> {
@@ -62,7 +63,7 @@ async function backupFile(
  * HEAD that a checkout put where it is holds nobody's work, even at a commit no branch has: an
  * update itself fetches a recorded commit by its ID when no branch of the remote contains it.
  */
-async function requireNoWorkOnDetachedHead(child: SimpleGit, entry: WorkspaceEntry) {
+async function requireNoWorkOnDetachedHead(child: GitClient, entry: WorkspaceEntry) {
   if (!entry.detached || entry.head === null || entry.head === entry.recorded) {
     return;
   }
@@ -93,14 +94,14 @@ async function requireNoWorkOnDetachedHead(child: SimpleGit, entry: WorkspaceEnt
  * and is deleted. Any other Git directory stays, as it may be older than the update. A repository
  * whose `.git` is a folder stays as it is: a person made it, as the clone of a submodule has a file.
  */
-async function undoUnfinishedClones(folder: string, before: Set<string>, binary: string) {
-  const entries = await loadWorkspace([folder], binary);
+async function undoUnfinishedClones(gitPath: string, folder: string, before: Set<string>) {
+  const entries = await loadWorkspace([folder], gitPath);
   const begun = entries.filter(
     (entry) => entry.initialized && entry.error === null && !before.has(entry.path)
   );
   await Promise.all(
     begun.map(async (entry) => {
-      const child = gitClientFactory(entry.path, binary).getInstance();
+      const child = createGit(entry.path, gitPath);
       const link = path.join(entry.path, ".git");
       const directory = (await child.raw(["rev-parse", "--absolute-git-dir"])).replace(/\n$/, "");
       const [refs, kept, files, linked] = await Promise.all([
@@ -124,9 +125,8 @@ async function undoUnfinishedClones(folder: string, before: Set<string>, binary:
 }
 
 export async function runHistoryAction(
-  git: SimpleGit,
-  action: HistoryAction,
-  binary: string
+  git: GitClient,
+  action: HistoryAction
 ): Promise<RepositoryEffect> {
   switch (action.kind) {
     case "previewFileRestore": {
@@ -224,26 +224,28 @@ export async function runHistoryAction(
       }
       repoFile(selected.path);
       if (action.operation === "sync") {
-        await runGit(git, ["submodule", "sync", "--recursive", "--", selected.path], binary);
+        await runGit(git, ["submodule", "sync", "--recursive", "--", selected.path]);
         return;
       }
       const root = (await git.raw(["rev-parse", "--show-toplevel"])).replace(/\n$/, "");
       const folder = path.join(root, selected.path);
-      const children = (await loadWorkspace([folder], binary)).filter((entry) => entry.initialized);
+      const children = (await loadWorkspace([folder], git.gitPath)).filter(
+        (entry) => entry.initialized
+      );
       await Promise.all(
         children.map(async (entry) => {
-          const child = gitClientFactory(entry.path, binary).getInstance();
+          const child = createGit(entry.path, git.gitPath);
           await requireIdle(child);
           await requireNoWorkOnDetachedHead(child, entry);
         })
       );
-      await protectFromInitializing(git, root, selected.path, selected.recorded, binary);
+      await protectFromInitializing(git, root, selected.path, selected.recorded);
       const args = ["submodule", "update", "--init", "--recursive", "--checkout"];
       try {
-        await runGit(git, [...args, "--", selected.path], binary, gitEnvironment(), true);
+        await runGit(git, [...args, "--", selected.path]);
       } catch (error) {
         const before = new Set(children.map((entry) => entry.path));
-        await undoUnfinishedClones(folder, before, binary).catch(() => {});
+        await undoUnfinishedClones(git.gitPath, folder, before).catch(() => {});
         throw error;
       }
       return;
@@ -263,7 +265,7 @@ export async function runHistoryAction(
       try {
         // A private index lets Git apply file modes, symlinks and checkout filters
         // to a renamed destination without changing the user's staged content.
-        await runGit(git, ["read-tree", "--empty"], binary, env);
+        await runGit(git, ["read-tree", "--empty"], { env });
         await runGit(
           git,
           [
@@ -274,15 +276,9 @@ export async function runHistoryAction(
             file.blob,
             repoFile(plan.destination)
           ],
-          binary,
-          env
+          { env }
         );
-        await runGit(
-          git,
-          ["checkout-index", "--force", "--", repoFile(plan.destination)],
-          binary,
-          env
-        );
+        await runGit(git, ["checkout-index", "--force", "--", repoFile(plan.destination)], { env });
       } finally {
         await rm(directory, { recursive: true, force: true });
       }
@@ -326,13 +322,13 @@ export async function runHistoryAction(
           l10n.t("HEAD or the staged changes changed. Preview the fixup commit again.")
         );
       }
-      await runGit(git, ["commit", "--fixup=" + current.target], binary);
+      await runGit(git, ["commit", "--fixup=" + current.target]);
       return;
     }
     case "batch": {
       await requireIdle(git);
       await requireCurrentBranch(git, action.plan.branch, action.plan.head);
-      if (!(await git.status()).isClean()) {
+      if ((await readStatus(git)).files.length > 0) {
         throw new Error(l10n.t("Commit or stash your changes before applying commits."));
       }
       const current = await loadBatchPlan(
@@ -360,16 +356,12 @@ export async function runHistoryAction(
         ),
         action.operation === "revert" ? "revert" : "apply"
       );
-      await withRecoveryEditor(
-        git,
-        [
-          action.operation,
-          "--no-edit",
-          ...(merges.length > 0 ? ["--mainline", String(action.mainline)] : []),
-          ...current.entries.map((entry) => entry.hash)
-        ],
-        binary
-      );
+      await withRecoveryEditor(git, [
+        action.operation,
+        "--no-edit",
+        ...(merges.length > 0 ? ["--mainline", String(action.mainline)] : []),
+        ...current.entries.map((entry) => entry.hash)
+      ]);
       return;
     }
   }

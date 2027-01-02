@@ -1,10 +1,10 @@
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 import { afterEach, expect, it } from "vitest";
 
+import type { GitClient } from "@/backend/gitClient";
 import { requireBranchName, requireRemote } from "@/backend/utils/validation";
 
-const git = { getRemotes: async () => [] } as unknown as SimpleGit;
+const git = { raw: async () => "" } as unknown as GitClient;
 
 afterEach(() => {
   l10n.config({ contents: {} });

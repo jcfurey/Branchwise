@@ -4,6 +4,7 @@
   "Deleted by {0}": "Видалено в {0}",
   "Another Git operation is running in this repository. Wait for it to finish.": "У цьому репозиторії вже виконується інша операція Git. Дочекайтеся її завершення.",
   "The Git operation was cancelled.": "Операцію Git скасовано.",
+  "The folder {0} does not exist.": "Папка {0} не існує.",
   "Undo Restore": "Скасувати відновлення",
   "Restored {0}. Its previous contents are kept in Git until its next garbage collection.": "Файл {0} відновлено. Git зберігатиме його попередній вміст до наступного збирання сміття.",
   "Save or revert the unsaved changes to {0} in the editor first; saving them later would undo the restore.": "Спочатку збережіть або скасуйте незбережені зміни у файлі {0} в редакторі. Якщо зберегти їх пізніше, вони перезапишуть відновлений вміст.",

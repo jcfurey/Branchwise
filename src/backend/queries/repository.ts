@@ -3,8 +3,8 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
+import type { GitClient } from "@/backend/gitClient";
 import { loadAbsorbPlan } from "@/backend/queries/absorb";
 import { findEquivalentCommit, loadAppliedCommits } from "@/backend/queries/appliedCommits";
 import { loadBisect } from "@/backend/queries/bisect";
@@ -46,22 +46,24 @@ import type {
   WorkspaceOperation,
   WorktreeDetails
 } from "@/backend/types";
+import { readConfig } from "@/backend/utils/config";
 import { gitVersionAtLeast } from "@/backend/utils/gitVersion";
 import { headBranchName } from "@/backend/utils/refs";
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
 import { readGitCode } from "@/backend/utils/runGit";
+import { readStatus } from "@/backend/utils/status";
 import { listTags } from "@/backend/utils/tags";
 import { remoteBranchLease, resolveCommit } from "@/backend/utils/validation";
 import { autosquashPlan } from "@/shared/autosquash";
 
-const gitDirectories = new WeakMap<SimpleGit, Promise<string>>();
+const gitDirectories = new WeakMap<GitClient, Promise<string>>();
 
 /**
  * The Git directory of the client's worktree. A client is made for one request in one folder, so
  * it asks Git once and remembers the answer; a failure, as from a cancelled request, is not
  * remembered.
  */
-export function gitDirectory(git: SimpleGit): Promise<string> {
+export function gitDirectory(git: GitClient): Promise<string> {
   let answer = gitDirectories.get(git);
   if (answer === undefined) {
     answer = git
@@ -96,7 +98,7 @@ async function hasReftable(directory: string) {
 }
 
 /** The commit that `name`, such as `CHERRY_PICK_HEAD`, holds in the Git directory `cwd`, or null. */
-async function pseudoRef(git: SimpleGit, cwd: string, name: string) {
+async function pseudoRef(git: GitClient, cwd: string, name: string) {
   const { stdout, code } = await readGitCode(
     git,
     ["--git-dir=.", "show-ref", "--verify", "--hash", name],
@@ -111,7 +113,7 @@ async function pseudoRef(git: SimpleGit, cwd: string, name: string) {
  * What `name`, such as `MERGE_HEAD` or `CHERRY_PICK_HEAD`, holds in the Git directory
  * `directory`, or null. A reftable keeps the marks of a cherry-pick and a revert with the refs.
  */
-export async function readMarker(git: SimpleGit, directory: string, name: string) {
+export async function readMarker(git: GitClient, directory: string, name: string) {
   const contents = await readOptional(path.join(directory, name));
   return contents === null && (await hasReftable(directory))
     ? pseudoRef(git, directory, name)
@@ -139,7 +141,7 @@ function operationIn(contents: (string | null)[]): OperationKind | undefined {
  * The operation markers belong to one worktree, including in a shared repository. `directory` is
  * the Git directory of the worktree asked about.
  */
-export async function readOperationMarkers(git: SimpleGit, directory: string) {
+export async function readOperationMarkers(git: GitClient, directory: string) {
   const files = [
     "rebase-merge/head-name",
     "rebase-apply/head-name",
@@ -163,7 +165,7 @@ export async function readOperationMarkers(git: SimpleGit, directory: string) {
 
 /** `directory` is the repository's Git directory, when the caller has it already. */
 export async function loadOperation(
-  git: SimpleGit,
+  git: GitClient,
   directory?: string
 ): Promise<OperationState | null> {
   const markers = await readOperationMarkers(git, directory ?? (await gitDirectory(git)));
@@ -186,7 +188,7 @@ export async function loadOperation(
  * view since a bisect does not block other work the way a stopped merge does.
  */
 export async function loadOperationKind(
-  git: SimpleGit,
+  git: GitClient,
   directory?: string
 ): Promise<WorkspaceOperation | null> {
   directory ??= await gitDirectory(git);
@@ -203,7 +205,7 @@ export async function loadOperationKind(
  * names that directory instead of the folder. A Git directory that does not say where its work
  * tree is, as one made with `--separate-git-dir`, stays as listed unless the client works there.
  */
-async function mainWorktree(git: SimpleGit, listed: string) {
+async function mainWorktree(git: GitClient, listed: string) {
   const hasGitEntry = await stat(path.join(listed, ".git")).then(
     () => true,
     () => false
@@ -232,7 +234,7 @@ async function mainWorktree(git: SimpleGit, listed: string) {
  * that a folder may have any name. Older Git has only lines, which serve every folder but one
  * with a line break in its name; without them the repository's state could not be read at all.
  */
-export async function loadWorktrees(git: SimpleGit): Promise<WorktreeDetails[]> {
+export async function loadWorktrees(git: GitClient): Promise<WorktreeDetails[]> {
   const nul = await gitVersionAtLeast(git, 2, 36);
   const text = await git.raw(["worktree", "list", "--porcelain", ...(nul ? ["-z"] : [])]);
   const end = nul ? "\0" : "\n";
@@ -321,25 +323,6 @@ function parseBranches(text: string, merged: ReadonlySet<string>): BranchDetails
 }
 
 /**
- * Every `remote.*` setting, from all configuration files in the order Git reads them: each
- * key, with its section and variable in lower case, and its values in that order. One process
- * answers for every remote, where asking key by key took two for each.
- */
-async function remoteSettings(git: SimpleGit) {
-  // Git exits with 1 when nothing matches, as in a repository without remotes.
-  const output = await git.raw(["config", "--null", "--get-regexp", "^remote\\."]).catch(() => "");
-  const settings = new Map<string, string[]>();
-  for (const entry of output.split("\0")) {
-    // The key, then a line break and the value; a key set without a value has neither.
-    const [key = "", value = ""] = entry.split(/\n(.*)/s);
-    if (key !== "") {
-      settings.set(key, [...(settings.get(key) ?? []), value]);
-    }
-  }
-  return settings;
-}
-
-/**
  * The remotes in `git remote -v` output, each with the first address Git fetches from, or an
  * empty one. Git has applied the `url.<base>.insteadOf` settings to it, which let a remote be
  * written as `gh:owner/repo`.
@@ -356,7 +339,7 @@ function parseRemotes(text: string): Map<string, string> {
   return remotes;
 }
 
-export async function loadRepositoryState(git: SimpleGit): Promise<RepositoryState> {
+export async function loadRepositoryState(git: GitClient): Promise<RepositoryState> {
   const [
     remotes,
     settings,
@@ -370,7 +353,7 @@ export async function loadRepositoryState(git: SimpleGit): Promise<RepositorySta
     undo
   ] = await Promise.all([
     git.raw(["remote", "-v"]),
-    remoteSettings(git),
+    readConfig(git, "^remote\\."),
     git.raw([
       "for-each-ref",
       "--format=%(refname:lstrip=2)%00%(upstream)%00%(upstream:track)%00%(objectname)%00%(committerdate:unix)",
@@ -391,7 +374,7 @@ export async function loadRepositoryState(git: SimpleGit): Promise<RepositorySta
     // are none of them, and listing them all is what takes long in a large work tree. Nor are
     // changes inside a submodule, for which Git runs another status in each one, and how far the
     // branch is from its upstream, for which it walks the history between them.
-    git.status(["--untracked-files=no", "--ignore-submodules=dirty", "--no-ahead-behind"]),
+    readStatus(git, ["--untracked-files=no", "--ignore-submodules=dirty", "--no-ahead-behind"]),
     loadOperation(git),
     // The header's Undo entry is a convenience; an unreadable journal only hides it.
     loadSafetyUndo(git).catch(() => null)
@@ -419,16 +402,16 @@ export async function loadRepositoryState(git: SimpleGit): Promise<RepositorySta
     remoteBranches: parseRemoteBranches(remoteRefs),
     tags,
     worktrees,
-    head: status.detached ? "" : (status.current ?? ""),
+    head: status.branch,
     operation,
-    conflicts: status.conflicted,
+    conflicts: status.files.filter((file) => file.conflicted).map((file) => file.path),
     // The index column is blank for unstaged paths, `?` for untracked and `!` for ignored ones.
-    staged: status.files.filter((file) => !" ?!".includes(file.index)).length,
+    staged: status.files.filter((file) => !" ?".includes(file.index)).length,
     undo
   };
 }
 
-export async function loadStashes(git: SimpleGit): Promise<StashDetails[]> {
+export async function loadStashes(git: GitClient): Promise<StashDetails[]> {
   const fields = (await git.raw(["stash", "list", "-z", "--format=%gd%x00%H%x00%gs"])).split("\0");
   const stashes: StashDetails[] = [];
   for (let index = 0; index + 2 < fields.length; index += 3) {
@@ -437,7 +420,7 @@ export async function loadStashes(git: SimpleGit): Promise<StashDetails[]> {
   return stashes;
 }
 
-export async function loadRebasePlan(git: SimpleGit, baseRef: string): Promise<RebasePlan> {
+export async function loadRebasePlan(git: GitClient, baseRef: string): Promise<RebasePlan> {
   const base = await resolveCommit(git, baseRef);
   const head = await resolveCommit(git, "HEAD");
   const branch = await headBranchName(git);
@@ -511,22 +494,17 @@ export function squashRebasePlan(plan: RebasePlan, hashes: string[]): RebasePlan
 }
 
 export async function repositoryQuery(
-  git: SimpleGit,
+  git: GitClient,
   query: RepositoryQuery,
   workspace: {
     repos: string[];
-    binary: string;
-    signal?: AbortSignal;
     /** What the workspace listing remembers between reads; a fresh one when missing. */
     status?: WorkspaceStatus;
     /** The selected repository, which a listing that refreshes only it reads around. */
     selected?: string;
     /** The date the rows of a history show; the author's when missing. */
     dateType?: DateType;
-  } = {
-    repos: [],
-    binary: "git"
-  }
+  } = { repos: [] }
 ): Promise<RepositoryQueryData> {
   switch (query.kind) {
     case "workingTree":
@@ -571,13 +549,7 @@ export async function repositoryQuery(
     case "submodulePlan":
       return {
         kind: "submodulePlan",
-        ...(await submoduleComparison(
-          git,
-          query.path,
-          query.staged,
-          workspace.binary,
-          workspace.signal
-        ))
+        ...(await submoduleComparison(git, query.path, query.staged))
       };
     case "syncPlan":
       return {
@@ -593,9 +565,10 @@ export async function repositoryQuery(
     case "bulkSyncPlan":
       return { kind: "bulkSyncPlan", plan: await loadBulkSyncPlan(git, query.operation) };
     case "workspace": {
-      const { repos, binary, signal, status = createWorkspaceStatus() } = workspace;
+      const { repos, status = createWorkspaceStatus() } = workspace;
       const around = query.refresh === "selected" ? workspace.selected : undefined;
-      return { kind: "workspace", entries: await status.list(repos, binary, { signal, around }) };
+      const options = { signal: git.signal, around };
+      return { kind: "workspace", entries: await status.list(repos, git.gitPath, options) };
     }
     case "history":
     case "compare":

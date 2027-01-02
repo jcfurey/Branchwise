@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { gitClientFactory } from "@/backend/gitClient";
+import { createGit } from "@/backend/gitClient";
 import { commitDetails } from "@/backend/queries/commitDetails";
 import { historyQuery } from "@/backend/queries/history";
 import { loadBranches } from "@/backend/queries/loadBranches";
@@ -15,7 +15,7 @@ import type { GitRepoState } from "@/types";
 
 import { hostPage } from "@tests/extension/host-page";
 
-vi.mock("@/backend/gitClient", () => ({ gitClientFactory: vi.fn() }));
+vi.mock("@/backend/gitClient", () => ({ createGit: vi.fn() }));
 vi.mock("@/backend/queries/loadCommits", () => ({ loadCommits: vi.fn() }));
 vi.mock("@/backend/queries/loadBranches", () => ({ loadBranches: vi.fn() }));
 vi.mock("@/backend/queries/commitDetails", () => ({ commitDetails: vi.fn() }));
@@ -70,9 +70,7 @@ function signalOf(
 const watched = () => vi.mocked(selectWatchedRepo).mock.calls.map(([repo]) => repo);
 
 beforeEach(() => {
-  vi.mocked(gitClientFactory).mockImplementation(
-    (repo, _gitPath, signal) => ({ getInstance: () => ({ repo, signal }) }) as never
-  );
+  vi.mocked(createGit).mockImplementation((repo, _gitPath, signal) => ({ repo, signal }) as never);
   vi.mocked(loadCommits).mockResolvedValue(noCommits);
   vi.mocked(loadBranches).mockResolvedValue(main);
   vi.mocked(commitDetails).mockResolvedValue(noDetails);
@@ -154,7 +152,7 @@ describe("graph reads", () => {
       commitHash: HASH,
       dateType: "Commit Date"
     });
-    expect(gitClientFactory).toHaveBeenCalledWith("/r", "/opt/git", expect.any(AbortSignal));
+    expect(createGit).toHaveBeenCalledWith("/r", "/opt/git", expect.any(AbortSignal));
   });
 
   it("show the same date in a file's history as in the graph", async () => {
@@ -215,8 +213,8 @@ describe("graph reads", () => {
   });
 
   it("report a repository that cannot be opened, and recover on retry", async () => {
-    // simple-git rejects a directory that no longer exists when the client is created.
-    vi.mocked(gitClientFactory).mockImplementationOnce(() => {
+    // A client is not made for a directory that no longer exists.
+    vi.mocked(createGit).mockImplementationOnce(() => {
       throw new Error("Repository was removed");
     });
     const page = hostPage({ config });

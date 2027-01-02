@@ -48,6 +48,6 @@ it.each([
   const effect = { kind: "conflict", path: path.join(repo(), "f"), status };
   expect(await viewWorkingTreeFile(client, "f", "conflicts")).toEqual(effect);
   expect(
-    await runRepositoryAction(client, { kind: "conflict", path: "f", operation: "open" }, "git")
+    await runRepositoryAction(client, { kind: "conflict", path: "f", operation: "open" })
   ).toEqual(effect);
 });

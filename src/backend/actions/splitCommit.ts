@@ -3,10 +3,9 @@ import os from "node:os";
 import path from "node:path";
 
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
 import { requireIdle } from "@/backend/actions/rebase";
-import { gitEnvironment } from "@/backend/gitClient";
+import type { GitClient } from "@/backend/gitClient";
 import { parseBatch } from "@/backend/queries/signatures";
 import {
   analyzeSplit,
@@ -14,6 +13,7 @@ import {
   type SplitSourceHunk
 } from "@/backend/queries/splitCommit";
 import type { SplitAssignment, SplitPlan } from "@/backend/types";
+import { gitEnvironment } from "@/backend/utils/gitProcess";
 import { gitVersionAtLeast } from "@/backend/utils/gitVersion";
 import { readBytesWithInput, readGitCode, runGit, runGitWithInput } from "@/backend/utils/runGit";
 import { requireCurrentBranch } from "@/backend/utils/validation";
@@ -53,7 +53,7 @@ function intent(plan: SplitPlan) {
  * Read commit objects byte for byte, so that their messages and authors survive any encoding.
  * One process reads them all: a branch can have hundreds of commits after the one that is split.
  */
-async function readCommits(git: SimpleGit, hashes: string[]): Promise<CommitObject[]> {
+async function readCommits(git: GitClient, hashes: string[]): Promise<CommitObject[]> {
   const input = hashes.join("\n") + "\n";
   const objects = parseBatch(
     await readBytesWithInput(git, ["cat-file", "--batch", "--buffer"], input)
@@ -171,11 +171,10 @@ function wholeRecords({ entry }: SplitSource, zero: string) {
  * where the dialog found it, does the branch move; otherwise nothing changes.
  */
 export async function splitCommit(
-  git: SimpleGit,
+  git: GitClient,
   expected: SplitPlan,
   messages: string[],
-  assignment: SplitAssignment,
-  binary: string
+  assignment: SplitAssignment
 ) {
   await requireIdle(git);
   await requireCurrentBranch(git, expected.branch, expected.head);
@@ -277,7 +276,7 @@ export async function splitCommit(
   const directory = await mkdtemp(path.join(os.tmpdir(), "branchwise-split-"));
   const env = { ...gitEnvironment(), GIT_INDEX_FILE: path.join(directory, "index") };
   try {
-    await runGit(git, base === null ? ["read-tree", "--empty"] : ["read-tree", base], binary, env);
+    await runGit(git, base === null ? ["read-tree", "--empty"] : ["read-tree", base], { env });
     const zero = "0".repeat(plan.target.length);
     const applied = new Set<SplitSourceHunk>();
     let tip = base;
@@ -329,7 +328,7 @@ export async function splitCommit(
       }
       chosen.forEach((hunk) => applied.add(hunk));
       // eslint-disable-next-line no-await-in-loop
-      built = (await runGit(git, ["write-tree"], binary, env)).trim();
+      built = (await runGit(git, ["write-tree"], { env })).trim();
       // eslint-disable-next-line no-await-in-loop
       tip = await commit(built, tip, target!, cleaned[part]!, "UTF-8");
     }
@@ -345,18 +344,14 @@ export async function splitCommit(
     }
     await requireCurrentBranch(git, plan.branch, plan.head);
     // Only if the branch is still where the plan began, so a commit made meanwhile is never lost.
-    await runGit(
-      git,
-      [
-        "update-ref",
-        "-m",
-        `split: ${plan.target.slice(0, 12)} into ${messages.length} commits`,
-        `refs/heads/${plan.branch}`,
-        tip!,
-        plan.head
-      ],
-      binary
-    );
+    await runGit(git, [
+      "update-ref",
+      "-m",
+      `split: ${plan.target.slice(0, 12)} into ${messages.length} commits`,
+      `refs/heads/${plan.branch}`,
+      tip!,
+      plan.head
+    ]);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

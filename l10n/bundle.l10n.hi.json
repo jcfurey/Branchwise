@@ -4,6 +4,7 @@
   "Deleted by {0}": "{0} ने हटाया",
   "Another Git operation is running in this repository. Wait for it to finish.": "इस रिपॉज़िटरी में Git की एक और कार्रवाई चल रही है। उसके पूरा होने तक प्रतीक्षा करें।",
   "The Git operation was cancelled.": "Git की कार्रवाई रद्द कर दी गई।",
+  "The folder {0} does not exist.": "फ़ोल्डर {0} मौजूद नहीं है।",
   "Undo Restore": "बहाली पूर्ववत करें",
   "Restored {0}. Its previous contents are kept in Git until its next garbage collection.": "{0} को बहाल किया गया। पिछली सामग्री Git में अगली बार गार्बेज कलेक्शन होने तक रहेगी।",
   "Save or revert the unsaved changes to {0} in the editor first; saving them later would undo the restore.": "पहले एडिटर में {0} के बिना सहेजे बदलाव सहेजें या वापस लें। बाद में उन्हें सहेजने पर बहाली पूर्ववत हो जाएगी।",

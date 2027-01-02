@@ -4,12 +4,11 @@ import path from "node:path";
 
 import * as l10n from "@vscode/l10n";
 import { lock } from "proper-lockfile";
-import type { SimpleGit } from "simple-git";
 
 import { requireNothingInTheWay } from "@/backend/actions/commit";
 import { requireIdle } from "@/backend/actions/rebase";
 import { BranchBatchError } from "@/backend/actions/workflows";
-import { gitEnvironment, writeLocalConfig } from "@/backend/gitClient";
+import type { GitClient } from "@/backend/gitClient";
 import {
   gitDirectory,
   loadOperation,
@@ -36,6 +35,7 @@ import type {
   SafetyRecord,
   SafetyRefChange
 } from "@/backend/types";
+import { gitEnvironment } from "@/backend/utils/gitProcess";
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
 import { readGitBytes, readGitWithInput, runGit, runGitWithInput } from "@/backend/utils/runGit";
 import { protectUntrackedFiles } from "@/backend/utils/untracked";
@@ -69,19 +69,19 @@ type SafetyPlan = {
    * A reason to refuse the action that is checked before anything is recorded, so that a
    * refusal leaves no record of an action that never ran.
    */
-  guard?: (git: SimpleGit) => Promise<void>;
+  guard?: (git: GitClient) => Promise<void>;
 };
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** The checked-out branch as a full ref, or `null` for a detached or missing HEAD. */
-async function headRef(git: SimpleGit) {
+async function headRef(git: GitClient) {
   const ref = (await git.raw(["symbolic-ref", "--quiet", "HEAD"]).catch(() => "")).trim();
   return ref === "" ? null : ref;
 }
 
 /** The objects `refs` point to now, unpeeled, so a tag keeps its tag object. Missing refs are left out. */
-async function readRefs(git: SimpleGit, refs: string[]) {
+async function readRefs(git: GitClient, refs: string[]) {
   const values = new Map<string, string>();
   const named = refs.filter((ref) => ref !== "HEAD");
   if (named.length > 0) {
@@ -116,7 +116,7 @@ async function readRefs(git: SimpleGit, refs: string[]) {
 }
 
 /** Apply `update-ref --stdin` instructions all together, or none of them. */
-async function updateRefs(git: SimpleGit, lines: string[], message?: string) {
+async function updateRefs(git: GitClient, lines: string[], message?: string) {
   if (lines.length === 0) {
     return;
   }
@@ -139,7 +139,7 @@ async function updateRefs(git: SimpleGit, lines: string[], message?: string) {
 const configuredBranch = (key: string) => key.slice("branch.".length, key.lastIndexOf("."));
 
 /** Only local settings can be lost when a branch is deleted. */
-async function branchConfig(git: SimpleGit, names: ReadonlySet<string>) {
+async function branchConfig(git: GitClient, names: ReadonlySet<string>) {
   const output = await git
     .raw(["config", "--local", "--null", "--get-regexp", "^branch\\."])
     .catch(() => "");
@@ -159,12 +159,12 @@ async function branchConfig(git: SimpleGit, names: ReadonlySet<string>) {
  * Run a Git command that writes a commit object. Without a configured identity Git refuses, so
  * the backup is then signed with a placeholder rather than refusing the user's action.
  */
-async function writeCommit(git: SimpleGit, args: string[], env?: NodeJS.ProcessEnv) {
+async function writeCommit(git: GitClient, args: string[], env?: NodeJS.ProcessEnv) {
   try {
-    return (await runGit(git, args, undefined, env)).trim();
+    return (await runGit(git, args, { env })).trim();
   } catch {
     const identity = ["-c", "user.name=Branchwise", "-c", "user.email=branchwise@localhost"];
-    return (await runGit(git, [...identity, ...args], undefined, env)).trim();
+    return (await runGit(git, [...identity, ...args], { env })).trim();
   }
 }
 
@@ -172,7 +172,7 @@ async function writeCommit(git: SimpleGit, args: string[], env?: NodeJS.ProcessE
  * The paths a command prints with `-z`, one character for each byte, so that a name that is not
  * UTF-8 can be given back to Git.
  */
-async function readPaths(git: SimpleGit, args: string[]) {
+async function readPaths(git: GitClient, args: string[]) {
   return (await readGitBytes(git, args)).toString("latin1").split("\0");
 }
 
@@ -183,7 +183,7 @@ const pathText = (file: string) => Buffer.from(file, "latin1").toString();
  * The tracked files marked assume-unchanged, whose edits Git does not look for, as `readPaths`
  * gives them.
  */
-async function assumedUnchanged(git: SimpleGit) {
+async function assumedUnchanged(git: GitClient) {
   // `-v` gives such a file's letter in lower case.
   return (await readPaths(git, ["ls-files", "-v", "-z"]))
     .filter((entry) => /^[a-z] /.test(entry))
@@ -192,7 +192,7 @@ async function assumedUnchanged(git: SimpleGit) {
 
 /** Run `git update-index` with `options` for `files` from `readPaths`, in the index `env` names. */
 async function markFiles(
-  git: SimpleGit,
+  git: GitClient,
   options: string[],
   files: string[],
   env: NodeJS.ProcessEnv = gitEnvironment()
@@ -204,7 +204,7 @@ async function markFiles(
 }
 
 /** Mark the files `assumed` as assume-unchanged again, which `git stash apply` undoes for those it writes. */
-async function markAgain(git: SimpleGit, assumed: string[]) {
+async function markAgain(git: GitClient, assumed: string[]) {
   if (assumed.length === 0) {
     return;
   }
@@ -216,7 +216,7 @@ async function markAgain(git: SimpleGit, assumed: string[]) {
 
 /** Run `work` with a copy of the index in which the files `assumed` count like any others. */
 async function withIndexCopy<T>(
-  git: SimpleGit,
+  git: GitClient,
   assumed: string[],
   work: (env: NodeJS.ProcessEnv) => Promise<T>
 ) {
@@ -246,9 +246,9 @@ async function withIndexCopy<T>(
  * as staged, so that Undo brings them back as unstaged changes. `null` when the files are as HEAD
  * has them.
  */
-async function saveConflicted(git: SimpleGit, env: NodeJS.ProcessEnv) {
-  await runGit(git, ["add", "--update"], undefined, env);
-  const tree = (await runGit(git, ["write-tree"], undefined, env)).trim();
+async function saveConflicted(git: GitClient, env: NodeJS.ProcessEnv) {
+  await runGit(git, ["add", "--update"], { env });
+  const tree = (await runGit(git, ["write-tree"], { env })).trim();
   const head = (await git.raw(["rev-parse", "--verify", "HEAD^{tree}"])).trim();
   if (tree === head) {
     return null;
@@ -279,7 +279,7 @@ async function saveConflicted(git: SimpleGit, env: NodeJS.ProcessEnv) {
  * contents of files marked assume-unchanged, whose edits a stash passes over, so those are
  * looked for in a copy of the index without the marks.
  */
-async function saveWorktree(git: SimpleGit) {
+async function saveWorktree(git: GitClient) {
   const assumed = await assumedUnchanged(git);
   const create = async (env?: NodeJS.ProcessEnv) =>
     (await writeCommit(git, ["stash", "create"], env)) || null;
@@ -310,7 +310,7 @@ async function saveWorktree(git: SimpleGit) {
  * of the index's tree. `null` when there is nothing to keep, or a mixed reset finds conflicts in
  * the index, which cannot be written as a tree.
  */
-async function saveChanges(git: SimpleGit, what: "worktree" | "index") {
+async function saveChanges(git: GitClient, what: "worktree" | "index") {
   if (what === "worktree") {
     return saveWorktree(git);
   }
@@ -500,7 +500,7 @@ function newId(records: SafetyRecord[]) {
 }
 
 /** Serialize journal read-modify-write operations across linked worktrees and extension hosts. */
-async function withJournalLock<T>(git: SimpleGit, update: () => Promise<T>) {
+async function withJournalLock<T>(git: GitClient, update: () => Promise<T>) {
   const file = await safetyJournalFile(git);
   await mkdir(path.dirname(file), { recursive: true });
   const release = await lock(file, {
@@ -515,7 +515,7 @@ async function withJournalLock<T>(git: SimpleGit, update: () => Promise<T>) {
 }
 
 /** Replace the journal in one step, so a reader never sees half of it. */
-async function writeJournal(git: SimpleGit, records: SafetyRecord[]) {
+async function writeJournal(git: GitClient, records: SafetyRecord[]) {
   const file = await safetyJournalFile(git);
   const temporary = `${file}.${process.pid}.tmp`;
   await writeFile(temporary, JSON.stringify({ version: 1, records }, null, 1) + "\n");
@@ -526,7 +526,7 @@ async function writeJournal(git: SimpleGit, records: SafetyRecord[]) {
  * Keep the newest `SAFETY_NET_LIMIT` records of the last `SAFETY_NET_AGE` seconds and delete the
  * backups of the rest. A backup no record names, as after a lost journal, goes once it is as old.
  */
-async function pruned(git: SimpleGit, records: SafetyRecord[]) {
+async function pruned(git: GitClient, records: SafetyRecord[]) {
   const oldest = Date.now() / 1000 - SAFETY_NET_AGE;
   const kept = records.filter((record) => record.date >= oldest).slice(-SAFETY_NET_LIMIT);
   const keptIds = new Set(kept.map((record) => record.id));
@@ -549,7 +549,7 @@ async function pruned(git: SimpleGit, records: SafetyRecord[]) {
 }
 
 /** Delete one record and its backups. */
-async function dropRecord(git: SimpleGit, records: SafetyRecord[], id: string) {
+async function dropRecord(git: GitClient, records: SafetyRecord[], id: string) {
   const refs = await git.raw(["for-each-ref", "--format=%(refname)", `${BACKUP_NAMESPACE}${id}/`]);
   await updateRefs(
     git,
@@ -571,7 +571,7 @@ async function dropRecord(git: SimpleGit, records: SafetyRecord[], id: string) {
  * already stopped part way when the action began.
  */
 async function openRecord(
-  git: SimpleGit,
+  git: GitClient,
   plan: SafetyPlan
 ): Promise<{ record: SafetyRecord; busy: boolean }> {
   const head = await headRef(git);
@@ -638,7 +638,7 @@ async function openRecord(
  * so its backups remain available without offering to undo another client's work.
  */
 async function settleRecord(
-  git: SimpleGit,
+  git: GitClient,
   record: SafetyRecord,
   changes: SafetyRefChange[],
   operation: OperationKind | "unfinished" | null
@@ -677,7 +677,7 @@ async function settleRecord(
  * it: the operation found now is not this action's, and its own record still waits for it.
  */
 async function closeRecord(
-  git: SimpleGit,
+  git: GitClient,
   record: SafetyRecord,
   plan: SafetyPlan,
   succeeded: boolean,
@@ -774,7 +774,7 @@ async function closeRecord(
 }
 
 /** Whether the staged and unstaged changes a hard reset was to discard are all still in place. */
-async function stillThere(git: SimpleGit, saved: string | null) {
+async function stillThere(git: GitClient, saved: string | null) {
   const trees = async (commit: string | null) =>
     commit === null ? "" : git.raw(["rev-parse", `${commit}^{tree}`, `${commit}^2^{tree}`]);
   try {
@@ -785,7 +785,7 @@ async function stillThere(git: SimpleGit, saved: string | null) {
 }
 
 /** `changes` with each ref's value now as its new value. */
-async function currentValues(git: SimpleGit, changes: SafetyRefChange[]) {
+async function currentValues(git: GitClient, changes: SafetyRefChange[]) {
   const values = await readRefs(
     git,
     changes.map((change) => change.ref)
@@ -798,7 +798,7 @@ async function currentValues(git: SimpleGit, changes: SafetyRefChange[]) {
  * its original head, where a sequence of picks or reverts started, and HEAD for a merge or a
  * single pick, which move nothing until they end. `null` when Git's files do not say.
  */
-async function operationStart(git: SimpleGit, kind: OperationKind) {
+async function operationStart(git: GitClient, kind: OperationKind) {
   const directory = await gitDirectory(git);
   const files =
     kind === "rebase"
@@ -827,7 +827,7 @@ async function operationStart(git: SimpleGit, kind: OperationKind) {
  * ended outside Branchwise: it is left unfinished, since completing it with this operation's
  * result would offer an Undo that rewinds the branch past everything done in between.
  */
-async function settlePending(git: SimpleGit, kind: OperationKind, start: string | null) {
+async function settlePending(git: GitClient, kind: OperationKind, start: string | null) {
   if ((await loadOperation(git)) !== null) {
     return;
   }
@@ -866,7 +866,7 @@ async function settlePending(git: SimpleGit, kind: OperationKind, start: string 
  * `git` must not be cancellable, so that a cancelled action is still written down.
  */
 export async function recordedAction<T>(
-  git: SimpleGit,
+  git: GitClient,
   action: RepositoryAction,
   work: () => Promise<T>
 ): Promise<{ result: T; record: SafetyRecord | null }> {
@@ -923,7 +923,7 @@ export async function recordedAction<T>(
 const refLabel = (ref: string) => (ref === "HEAD" ? "HEAD" : shortRef(ref));
 
 /** Move the checked-out branch, or a detached HEAD, to `target` as `mode` says. */
-async function moveHead(git: SimpleGit, mode: SafetyRecord["mode"], target: string) {
+async function moveHead(git: GitClient, mode: SafetyRecord["mode"], target: string) {
   try {
     await runGit(git, ["reset", `--${mode}`, "--quiet", target, "--"]);
   } catch (error) {
@@ -942,7 +942,7 @@ async function moveHead(git: SimpleGit, mode: SafetyRecord["mode"], target: stri
  * A submodule counts when it is staged, but not for its files or the commit checked out in it: a
  * hard reset and its Undo leave those alone.
  */
-async function hasChanges(git: SimpleGit, staged: boolean) {
+async function hasChanges(git: GitClient, staged: boolean) {
   const output = await git.raw([
     "status",
     "--porcelain",
@@ -960,7 +960,7 @@ async function hasChanges(git: SimpleGit, staged: boolean) {
  * from the commit `base` they were made on. Status hides such edits, and Git refuses to write
  * over them only once the branch has moved back.
  */
-async function requireNoHiddenChanges(git: SimpleGit, base: string, saved: string) {
+async function requireNoHiddenChanges(git: GitClient, base: string, saved: string) {
   const assumed = await assumedUnchanged(git);
   if (assumed.length === 0) {
     return;
@@ -972,9 +972,7 @@ async function requireNoHiddenChanges(git: SimpleGit, base: string, saved: strin
     return;
   }
   const edited = new Set(
-    (
-      await withIndexCopy(git, files, (env) => runGit(git, ["diff", ...names], undefined, env))
-    ).split("\0")
+    (await withIndexCopy(git, files, (env) => runGit(git, ["diff", ...names], { env }))).split("\0")
   );
   const inTheWay = files.map(pathText).filter((file) => edited.has(file));
   if (inTheWay.length > 0) {
@@ -988,7 +986,7 @@ async function requireNoHiddenChanges(git: SimpleGit, base: string, saved: strin
 }
 
 /** Refuse when a branch to restore is checked out in another worktree, whose files would not follow. */
-async function requireNotCheckedOutElsewhere(git: SimpleGit, refs: string[]) {
+async function requireNotCheckedOutElsewhere(git: GitClient, refs: string[]) {
   // A bare repository has no work tree of its own.
   const top = (await git.raw(["rev-parse", "--show-toplevel"]).catch(() => "")).trim();
   const here = top === "" ? null : normalizeRepoPath(top);
@@ -1013,7 +1011,7 @@ async function requireNotCheckedOutElsewhere(git: SimpleGit, refs: string[]) {
  * Put every ref of `record` back: the checked-out branch with `git reset` in the record's mode,
  * the others in one compare-and-swap transaction. Nothing changes when any of them has moved.
  */
-async function restoreRefs(git: SimpleGit, record: SafetyRecord, title: string) {
+async function restoreRefs(git: GitClient, record: SafetyRecord, title: string) {
   const head = await headRef(git);
   const values = await readRefs(
     git,
@@ -1121,13 +1119,13 @@ async function restoreRefs(git: SimpleGit, record: SafetyRecord, title: string) 
   for (const [key, value] of record.config) {
     if (key.startsWith("branch.") && names.has(configuredBranch(key)) && !existing.has(key)) {
       // eslint-disable-next-line no-await-in-loop
-      await writeLocalConfig(git, "--add", key, value);
+      await git.raw(["config", "--local", "--add", key, value]);
     }
   }
 }
 
 /** Rename the branch back, which also moves its reflog, its settings and HEAD if it is checked out. */
-async function renameBack(git: SimpleGit, record: SafetyRecord, title: string) {
+async function renameBack(git: GitClient, record: SafetyRecord, title: string) {
   const from = record.changes.find((change) => change.old !== null && change.new === null);
   const to = record.changes.find((change) => change.old === null && change.new !== null);
   if (from === undefined || to === undefined) {
@@ -1150,11 +1148,11 @@ async function renameBack(git: SimpleGit, record: SafetyRecord, title: string) {
  * Put back what the recorded action `id` replaced. Whatever Undo replaces in turn is kept under
  * the record's backups too, so an Undo can itself be reversed from the reflog or the Safety Net.
  */
-export function undoSafetyRecord(git: SimpleGit, id: string) {
+export function undoSafetyRecord(git: GitClient, id: string) {
   return withJournalLock(git, () => undoRecordedChanges(git, id));
 }
 
-async function undoRecordedChanges(git: SimpleGit, id: string) {
+async function undoRecordedChanges(git: GitClient, id: string) {
   await requireIdle(git);
   const records = await readSafetyJournal(git);
   const record = records.find((item) => item.id === id);

@@ -2,9 +2,8 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
-import { gitEnvironment } from "@/backend/gitClient";
+import type { GitClient } from "@/backend/gitClient";
 import { loadBisect } from "@/backend/queries/bisect";
 import {
   gitDirectory,
@@ -14,7 +13,9 @@ import {
   readOptional
 } from "@/backend/queries/repository";
 import type { OperationKind, RebaseEntry, RebasePlan } from "@/backend/types";
+import { gitEnvironment } from "@/backend/utils/gitProcess";
 import { readGitWithInput, runGit } from "@/backend/utils/runGit";
+import { readStatus } from "@/backend/utils/status";
 import { protectFromChanges, protectUntrackedFiles } from "@/backend/utils/untracked";
 import { requireCurrentBranch, resolveCommit } from "@/backend/utils/validation";
 import { combinedMessage, squashGroups } from "@/shared/squashGroups";
@@ -27,7 +28,7 @@ import { combinedMessage, squashGroups } from "@/shared/squashGroups";
  */
 const ONLY_THIS_BRANCH = ["-c", "rebase.updateRefs=false"];
 
-export async function requireIdle(git: SimpleGit) {
+export async function requireIdle(git: GitClient) {
   if ((await loadOperation(git)) !== null) {
     throw new Error(l10n.t("Finish or abort the operation already in progress first."));
   }
@@ -104,7 +105,7 @@ if (mode === "sequence") {
 const AUTOMATIC_COMMENT_CHARACTERS = [..."#;@!$%^&|:"];
 
 /** The value of a Git setting, or nothing when it is not set. */
-async function setting(git: SimpleGit, key: string) {
+async function setting(git: GitClient, key: string) {
   return (await git.raw(["config", "--get", key]).catch(() => "")).replace(/\r?\n$/, "");
 }
 
@@ -114,7 +115,7 @@ async function setting(git: SimpleGit, key: string) {
  * with, which is the commit's old message and says nothing about the new one, so every
  * candidate counts.
  */
-async function commentPrefixes(git: SimpleGit) {
+async function commentPrefixes(git: GitClient) {
   const configured =
     (await setting(git, "core.commentString")) || (await setting(git, "core.commentChar"));
   return configured === "auto" ? AUTOMATIC_COMMENT_CHARACTERS : [configured || "#"];
@@ -126,7 +127,7 @@ function hasCommentLine(message: string, prefixes: string[]) {
 }
 
 /** Those of `hashes` that change nothing. Each has a parent, as every commit of a plan does. */
-async function emptyCommits(git: SimpleGit, hashes: string[]) {
+async function emptyCommits(git: GitClient, hashes: string[]) {
   if (hashes.length === 0) {
     return new Set<string>();
   }
@@ -146,7 +147,7 @@ async function emptyCommits(git: SimpleGit, hashes: string[]) {
  * Git also reads what an editor wrote in the encoding `i18n.commitEncoding` names, where
  * Branchwise writes UTF-8, and it refuses to reword a commit that changes nothing.
  */
-async function losesMessage(git: SimpleGit, entries: RebaseEntry[]) {
+async function losesMessage(git: GitClient, entries: RebaseEntry[]) {
   const prefixes = await commentPrefixes(git);
   const encoding = await setting(git, "i18n.commitEncoding");
   const ascii = encoding !== "" && !/^utf-?8$/i.test(encoding);
@@ -273,7 +274,7 @@ function todoList(
     .join("");
 }
 
-async function helperDirectory(git: SimpleGit) {
+async function helperDirectory(git: GitClient) {
   return path.join(await gitDirectory(git), HELPERS);
 }
 
@@ -287,21 +288,16 @@ function editorEnvironment(directory: string) {
   };
 }
 
-export async function finishRebaseHelpers(git: SimpleGit) {
+export async function finishRebaseHelpers(git: GitClient) {
   if ((await loadOperation(git))?.kind !== "rebase") {
     await rm(await helperDirectory(git), { recursive: true, force: true });
   }
 }
 
 /** Run Git with the helper's editors, and keep the helper's own exec lines out of what it says. */
-async function runWithHelpers(
-  git: SimpleGit,
-  args: string[],
-  binary: string,
-  env: NodeJS.ProcessEnv
-) {
+async function runWithHelpers(git: GitClient, args: string[], env: NodeJS.ProcessEnv) {
   try {
-    await runGit(git, args, binary, env);
+    await runGit(git, args, { env });
   } catch (error) {
     if (!(error instanceof Error) || !error.message.includes(HELPERS)) {
       throw error;
@@ -324,7 +320,7 @@ type SavedPlan = RebasePlan & {
  * The saved plan as JSON, if it is the one of the rebase in progress. One that another rebase left
  * behind may be damaged, as when the disk was full, and must not keep this one from going on.
  */
-async function currentPlan(git: SimpleGit) {
+async function currentPlan(git: GitClient) {
   const state = path.join(await gitDirectory(git), "rebase-merge");
   const directory = await helperDirectory(git);
   const [saved, original, mark] = await Promise.all([
@@ -346,14 +342,13 @@ async function currentPlan(git: SimpleGit) {
   }
 }
 
-export async function withRecoveryEditor(git: SimpleGit, args: string[], binary: string) {
+export async function withRecoveryEditor(git: GitClient, args: string[]) {
   const directory = await helperDirectory(git);
   const matches = (await currentPlan(git)) !== null;
   try {
     await runWithHelpers(
       git,
       args,
-      binary,
       matches ? editorEnvironment(directory) : { ...gitEnvironment(), GIT_EDITOR: "true" }
     );
   } finally {
@@ -365,7 +360,7 @@ export async function withRecoveryEditor(git: SimpleGit, args: string[], binary:
  * Refuse a rebase of HEAD onto `target` that would write over local files, in the target's tree
  * or in a commit it replays. Git leaves a linear branch that already contains the target alone.
  */
-async function protectFromRebase(git: SimpleGit, target: string) {
+async function protectFromRebase(git: GitClient, target: string) {
   const replayed = (await git.raw(["rev-list", "--parents", `${target}..HEAD`, "--"]))
     .split("\n")
     .filter(Boolean)
@@ -392,7 +387,7 @@ function untouchedPicks(plan: RebasePlan, original: RebasePlan) {
 }
 
 /** Refuse `plan`, whose first picks Git keeps, if replaying the rest would write over local files. */
-async function protectFromPlan(git: SimpleGit, { entries, base }: RebasePlan, untouched: number) {
+async function protectFromPlan(git: GitClient, { entries, base }: RebasePlan, untouched: number) {
   if (untouched === entries.length) {
     return;
   }
@@ -414,7 +409,7 @@ async function protectFromPlan(git: SimpleGit, { entries, base }: RebasePlan, un
  * Returns what puts the commit back in when Git then stays at the same stop, as it does while
  * there are changes that are not staged: the commit may still get something.
  */
-async function leaveOutStopped(git: SimpleGit, state: string, skipped: boolean) {
+async function leaveOutStopped(git: GitClient, state: string, skipped: boolean) {
   const file = path.join(await helperDirectory(git), "plan.json");
   const stop = async () => (await readOptional(path.join(state, "stopped-sha")))?.trim();
   const stopped = await stop();
@@ -497,7 +492,7 @@ const inBytes = (text: string) =>
  * Take what Git found out about the signature of a merged tag out of the message in `file`. It
  * stands in comment lines right below the message of the tag, whose own lines all stay.
  */
-async function cutSignatureNotes(git: SimpleGit, file: string) {
+async function cutSignatureNotes(git: GitClient, file: string) {
   // For a tag, `MERGE_HEAD` holds the ID of the tag itself and not of its commit.
   const tag = await git.raw(["cat-file", "tag", "MERGE_HEAD"]).catch(() => "");
   const signature = tag.lastIndexOf("\n-----BEGIN ");
@@ -529,7 +524,7 @@ const AS_IS = [
  * such a note. With `core.commentChar=auto`, Git writes the notes with one character and may
  * look for them with another.
  */
-async function withoutNotes(git: SimpleGit, written: string | null) {
+async function withoutNotes(git: GitClient, written: string | null) {
   const prefixes = await commentPrefixes(git);
   const prefix =
     written === null
@@ -550,15 +545,14 @@ async function withoutNotes(git: SimpleGit, written: string | null) {
  * comment, or add its own notes to the commit when `commit.cleanup` keeps such lines.
  */
 export async function recoverOperation(
-  git: SimpleGit,
+  git: GitClient,
   kind: OperationKind,
-  resolution: "continue" | "skip" | "abort",
-  binary: string
+  resolution: "continue" | "skip" | "abort"
 ) {
   let restore: (() => Promise<void>) | undefined;
   const go = async (settings: string[] = []) => {
     try {
-      await withRecoveryEditor(git, [...settings, kind, `--${resolution}`], binary);
+      await withRecoveryEditor(git, [...settings, kind, `--${resolution}`]);
     } catch (error) {
       await restore?.();
       throw error;
@@ -582,7 +576,7 @@ export async function recoverOperation(
     } else if (kind === "revert") {
       await cutMessage(message, (text) => text.replace(REVERT_REQUEST, ""));
     }
-    await runGit(git, ["commit", "--no-edit", "--no-verbose", "--cleanup=verbatim"], binary);
+    await runGit(git, ["commit", "--no-edit", "--no-verbose", "--cleanup=verbatim"]);
     return (await loadOperation(git)) === null ? undefined : go();
   }
   const state = path.join(directory, "rebase-merge");
@@ -620,21 +614,22 @@ export async function recoverOperation(
 }
 
 export async function rebaseBranch(
-  git: SimpleGit,
+  git: GitClient,
   branch: string,
   onto: string,
-  expectedHead: string,
-  binary: string
+  expectedHead: string
 ) {
   await requireIdle(git);
   await requireCurrentBranch(git, branch, expectedHead);
   const target = await resolveCommit(git, onto);
   await protectFromRebase(git, target);
-  await withRecoveryEditor(
-    git,
-    [...ONLY_THIS_BRANCH, "rebase", "--rebase-merges", "--no-autostash", target],
-    binary
-  );
+  await withRecoveryEditor(git, [
+    ...ONLY_THIS_BRANCH,
+    "rebase",
+    "--rebase-merges",
+    "--no-autostash",
+    target
+  ]);
 }
 
 /** `message` with only its whitespace cleaned up, as Git does for a message from an editor. */
@@ -656,12 +651,7 @@ function tidy(message: string) {
  * `commit.cleanup` says. No file changes, so when the message is refused there is nothing to
  * resolve: the rebase is aborted, and the branch is where it was.
  */
-export async function interactiveRebase(
-  git: SimpleGit,
-  plan: RebasePlan,
-  binary: string,
-  messageOnly = false
-) {
+export async function interactiveRebase(git: GitClient, plan: RebasePlan, messageOnly = false) {
   await requireIdle(git);
   await requireCurrentBranch(git, plan.branch, plan.head);
   const original = await loadRebasePlan(git, plan.base);
@@ -703,7 +693,7 @@ export async function interactiveRebase(
   ) {
     throw new Error(l10n.t("Each combined commit needs a nonempty message."));
   }
-  if (!(await git.status()).isClean()) {
+  if ((await readStatus(git)).files.length > 0) {
     throw new Error(l10n.t("Commit or stash your changes before rebasing."));
   }
   const untouched = untouchedPicks(plan, original);
@@ -768,7 +758,6 @@ export async function interactiveRebase(
         "--keep-empty",
         plan.base
       ],
-      binary,
       editorEnvironment(directory)
     );
   } catch (error) {
@@ -777,7 +766,7 @@ export async function interactiveRebase(
     }
     // What the hook or the signing program said, without Git's advice to continue the rebase.
     const refusal = await readOptional(path.join(directory, "refusal"));
-    await withRecoveryEditor(git, ["rebase", "--abort"], binary);
+    await withRecoveryEditor(git, ["rebase", "--abort"]);
     throw refusal ? new Error(refusal, { cause: error }) : error;
   } finally {
     await finishRebaseHelpers(git);

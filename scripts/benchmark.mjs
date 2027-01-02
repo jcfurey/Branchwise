@@ -44,7 +44,7 @@ export {loadRepositoryState} from "./src/backend/queries/repository";
 export {loadConflictForecast} from "./src/backend/queries/conflictForecast";
 export {signedCommits} from "./src/backend/queries/signatures";
 export {loadBranchFocus} from "./src/backend/queries/branchFocus";
-export {gitClientFactory} from "./src/backend/gitClient";
+export {createGit} from "./src/backend/gitClient";
 export {computeGraphLayout} from "./src/webview/graph/layout";`,
       resolveDir: process.cwd(),
       loader: "ts"
@@ -64,7 +64,7 @@ export {computeGraphLayout} from "./src/webview/graph/layout";`,
     loadConflictForecast,
     signedCommits,
     loadBranchFocus,
-    gitClientFactory,
+    createGit,
     computeGraphLayout
   } = createRequire(import.meta.url)(bundle);
   const topology = createBenchmarkRepository(fixture, total);
@@ -92,7 +92,7 @@ export {computeGraphLayout} from "./src/webview/graph/layout";`,
   // The history cases below run as in a fresh clone, where Git walks the whole history to sort it.
   // The cases named `…WithCommitGraph` at the end repeat them with the file recent Git writes.
   assert.ok(!hasCommitGraph(fixture), "Git wrote a commit-graph into the fixture by itself");
-  const client = gitClientFactory(fixture, "git").getInstance();
+  const client = createGit(fixture, "git");
   const filter = {
     text: "",
     author: "",
@@ -209,9 +209,11 @@ export {computeGraphLayout} from "./src/webview/graph/layout";`,
   });
   await measure("cancelHistoryQuery", async () => {
     const controller = new AbortController();
-    const task = gitClientFactory(fixture, "git", controller.signal)
-      .getInstance()
-      .raw(["log", "--all", "--format=%H%B"]);
+    const task = createGit(fixture, "git", controller.signal).raw([
+      "log",
+      "--all",
+      "--format=%H%B"
+    ]);
     const timer = setTimeout(() => controller.abort(), 5);
     try {
       await assert.rejects(task);

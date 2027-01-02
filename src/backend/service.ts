@@ -2,7 +2,7 @@ import * as l10n from "@vscode/l10n";
 
 import { runRepositoryAction, type RepositoryEffect } from "@/backend/actions/repository";
 import { recordedAction } from "@/backend/actions/safetyNet";
-import { gitClientFactory } from "@/backend/gitClient";
+import { createGit } from "@/backend/gitClient";
 import { commitDetails } from "@/backend/queries/commitDetails";
 import { loadBranches } from "@/backend/queries/loadBranches";
 import { loadCommits } from "@/backend/queries/loadCommits";
@@ -116,7 +116,7 @@ export function createGitService(host: ServiceHost) {
   const workspaceStatus = createWorkspaceStatus();
 
   function clientFor(repo: string, signal?: AbortSignal) {
-    return gitClientFactory(repo, config.gitPath(), signal).getInstance();
+    return createGit(repo, config.gitPath(), signal);
   }
 
   /* Hidden remotes */
@@ -180,8 +180,6 @@ export function createGitService(host: ServiceHost) {
     const git = clientFor(repo, signal);
     return repositoryQuery(git, query, {
       repos: query.kind === "workspace" ? await workspaceRepos(repo) : [],
-      binary: config.gitPath(),
-      signal,
       status: workspaceStatus,
       selected: repo,
       // The rows of a history show the same date as the graph's.
@@ -225,7 +223,7 @@ export function createGitService(host: ServiceHost) {
       // The Safety Net's own client cannot be cancelled, so that an action stopped from the page
       // is still written down as far as it got.
       const { result, record } = await recordedAction(clientFor(repo), action, () =>
-        runRepositoryAction(clientFor(repo, signal), action, config.gitPath())
+        runRepositoryAction(clientFor(repo, signal), action)
       );
       followRemoteChange(repo, action);
       await host.showEffect?.(repo, action, result);

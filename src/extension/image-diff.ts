@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 
-import type { SimpleGit } from "simple-git";
 import * as vscode from "vscode";
 
+import type { GitClient } from "@/backend/gitClient";
 import { readFileAt } from "@/backend/queries/tree";
 import type { GitFileChange } from "@/backend/types";
 import { lfsPointer, readLfsFile } from "@/backend/utils/lfs";
@@ -81,7 +81,7 @@ export function isImageChange(change: Pick<GitFileChange, "type" | "oldFilePath"
 
 /** `file` at `revision`, read up to `IMAGE_SIZE_LIMIT` bytes. */
 export async function loadImageSide(
-  git: SimpleGit,
+  git: GitClient,
   revision: string,
   file: string
 ): Promise<ImageSide> {
@@ -289,7 +289,7 @@ export function imageDiffHtml(options: {
  * Open a commit's change of an image as a comparison of its two versions: the old path at the
  * commit's first parent beside the new path at the commit, as the text diff would compare them.
  */
-export async function openImageDiff(git: SimpleGit, request: ImageDiffRequest): Promise<void> {
+export async function openImageDiff(git: GitClient, request: ImageDiffRequest): Promise<void> {
   const { commit, oldFilePath, newFilePath, type } = request;
   const missing: ImageSide = { state: "missing" };
   const [before, after] = await Promise.all([

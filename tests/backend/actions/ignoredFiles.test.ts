@@ -1,7 +1,6 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import type { SimpleGit } from "simple-git";
 import { describe, expect, it, vi } from "vitest";
 
 import { checkoutBranch } from "@/backend/actions/branch";
@@ -13,7 +12,7 @@ import {
 } from "@/backend/actions/commit";
 import { mergeBranch } from "@/backend/actions/merge";
 import { runRepositoryAction } from "@/backend/actions/repository";
-import { createGit } from "@/backend/gitClient";
+import { createGit, type GitClient } from "@/backend/gitClient";
 import { loadAmendPlan, loadRewordPlan } from "@/backend/queries/editCommit";
 import { loadBatchPlan } from "@/backend/queries/history";
 import { loadOperationKind, loadRebasePlan, loadStashes } from "@/backend/queries/repository";
@@ -47,11 +46,7 @@ describe("ignored files in the path of an incoming tracked file", () => {
       repo()
     );
     git(["branch", "-f", "topic", next], repo());
-    await mergeBranch(
-      createGit(repo(), "git"),
-      { branchName: "topic", createNewCommit: true },
-      "git"
-    );
+    await mergeBranch(createGit(repo(), "git"), { branchName: "topic", createNewCommit: true });
     expect(gitOutput(["rev-parse", "HEAD^2"], repo())).toBe(next);
     expect(gitOutput(["ls-files", "local.txt"], repo())).toBe("");
     expect(readFileSync(path.join(repo(), "local.txt"), "utf8")).toBe("private local changes");
@@ -83,21 +78,23 @@ describe("ignored files in the path of an incoming tracked file", () => {
           if (syncs.length !== 1) {
             throw new Error("Unexpected number of syncs");
           }
-          return runRepositoryAction(
-            client,
-            { kind: "sync", operation: "pull", plan: syncs[0]!, setUpstream: false, force: false },
-            "git"
-          );
+          return runRepositoryAction(client, {
+            kind: "sync",
+            operation: "pull",
+            plan: syncs[0]!,
+            setUpstream: false,
+            force: false
+          });
         }
         case "fast-forward": {
           const { branches } = await loadFastForwardPlan(client);
           if (branches.length !== 1) {
             throw new Error("Unexpected number of branches");
           }
-          return runRepositoryAction(client, { kind: "fastForward", branches }, "git");
+          return runRepositoryAction(client, { kind: "fastForward", branches });
         }
         case "merge":
-          return mergeBranch(client, { branchName: "topic", createNewCommit: true }, "git");
+          return mergeBranch(client, { branchName: "topic", createNewCommit: true });
       }
     };
     await expect.soft(change()).rejects.toThrow(/local.txt/);
@@ -125,7 +122,7 @@ describe("an ignored folder of very many files", () => {
     const files = Array.from({ length: 300_000 }, (_, at) => `modules/${at}\0`).join("");
     const raw = client.raw.bind(client) as (args: string[]) => Promise<string>;
     const list = async (args: string[]) => (args.includes("--others") ? files : raw(args));
-    vi.spyOn(client, "raw").mockImplementation(list as unknown as SimpleGit["raw"]);
+    vi.spyOn(client, "raw").mockImplementation(list);
     await expect(resetToCommit(client, { commitHash, resetMode: "hard" })).rejects.toThrow(
       "modules/0, modules/1, "
     );
@@ -147,7 +144,7 @@ describe("ignored files that a merge finds inside another repository", () => {
     git(["init", "-q"], path.join(dir, "lib"));
   });
   const merge = () =>
-    mergeBranch(createGit(clone(), "git"), { branchName: "topic", createNewCommit: true }, "git");
+    mergeBranch(createGit(clone(), "git"), { branchName: "topic", createNewCommit: true });
 
   it("refuses to merge over a file of an ignored clone, and names its folder", async () => {
     writeFileSync(path.join(clone(), "lib", "f"), "nested work");
@@ -192,30 +189,30 @@ describe("files in the folder of a submodule that is not initialized", () => {
   });
   const at = (revision: string) => gitOutput(["rev-parse", revision], project());
   const actions = {
-    "a hard reset": (client: SimpleGit, branch: string) =>
+    "a hard reset": (client: GitClient, branch: string) =>
       resetToCommit(client, { commitHash: at(branch), resetMode: "hard" }),
-    "a checkout of a commit": (client: SimpleGit, branch: string) =>
+    "a checkout of a commit": (client: GitClient, branch: string) =>
       checkoutCommit(client, { commitHash: at(branch) }),
-    "a checkout of a branch": (client: SimpleGit, branchName: string) =>
+    "a checkout of a branch": (client: GitClient, branchName: string) =>
       checkoutBranch(client, { branchName, remoteBranch: null }),
-    "a checkout of a remote branch": (client: SimpleGit, branch: string) =>
+    "a checkout of a remote branch": (client: GitClient, branch: string) =>
       checkoutBranch(client, { branchName: "copy", remoteBranch: `origin/${branch}` }),
-    "a fast-forward to a remote branch": (client: SimpleGit, branch: string) =>
+    "a fast-forward to a remote branch": (client: GitClient, branch: string) =>
       checkoutBranch(client, { branchName: "topic", remoteBranch: `origin/${branch}` }),
-    "a pull": async (client: SimpleGit, branch: string) => {
+    "a pull": async (client: GitClient, branch: string) => {
       git(["branch", "--quiet", `--set-upstream-to=origin/${branch}`, "topic"], project());
       const { syncs } = await loadBulkSyncPlan(client, "pull");
       const action = { kind: "sync", operation: "pull", setUpstream: false, force: false } as const;
-      await runRepositoryAction(client, { ...action, plan: syncs[0]! }, "git");
+      await runRepositoryAction(client, { ...action, plan: syncs[0]! });
     },
-    "a fast-forward": async (client: SimpleGit, branch: string) => {
+    "a fast-forward": async (client: GitClient, branch: string) => {
       git(["branch", "--quiet", `--set-upstream-to=origin/${branch}`, "topic"], project());
       const { branches } = await loadFastForwardPlan(client);
-      await runRepositoryAction(client, { kind: "fastForward", branches }, "git");
+      await runRepositoryAction(client, { kind: "fastForward", branches });
     },
-    "a merge": (client: SimpleGit, branchName: string) =>
-      mergeBranch(client, { branchName, createNewCommit: true }, "git"),
-    "a cherry-pick": (client: SimpleGit, branch: string) =>
+    "a merge": (client: GitClient, branchName: string) =>
+      mergeBranch(client, { branchName, createNewCommit: true }),
+    "a cherry-pick": (client: GitClient, branch: string) =>
       cherrypickCommit(client, { commitHash: at(branch), parentIndex: 0 })
   };
 
@@ -287,7 +284,7 @@ describe("an ignored file that commits an action replays or visits still track",
     writeFileSync(path.join(dir, "build", "output"), "built");
   });
   const client = () => createGit(project(), "git");
-  const run = (action: RepositoryAction) => runRepositoryAction(client(), action, "git");
+  const run = (action: RepositoryAction) => runRepositoryAction(client(), action);
   const batch = async (operation: "cherry-pick" | "revert", ...revisions: string[]) =>
     run({
       kind: "batch",
@@ -486,11 +483,12 @@ describe("an ignored file that commits an action replays or visits still track",
       );
       chmodSync(wrapper, 0o755);
       const [good, bad] = [at("HEAD~2"), at("HEAD")];
-      await runRepositoryAction(
-        createGit(project(), wrapper),
-        { kind: "bisectStart", good, bad, expectedHead: bad },
-        wrapper
-      );
+      await runRepositoryAction(createGit(project(), wrapper), {
+        kind: "bisectStart",
+        good,
+        bad,
+        expectedHead: bad
+      });
       expect(await loadOperationKind(client())).toBe("bisect");
       expect(readFileSync(read, "utf8")).toBe("");
     }

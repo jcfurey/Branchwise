@@ -1,5 +1,4 @@
-import type { SimpleGit } from "simple-git";
-
+import type { GitClient } from "@/backend/gitClient";
 import type { WorkingTreeFile } from "@/backend/types";
 
 /**
@@ -8,7 +7,7 @@ import type { WorkingTreeFile } from "@/backend/types";
  * either status column has one extra NUL-terminated field, the original name.
  */
 export async function countChangedEntries(
-  git: SimpleGit,
+  git: GitClient,
   visit?: (status: string, path: string, oldPath: string) => void
 ) {
   const output = await git.raw(["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
@@ -30,7 +29,7 @@ export async function countChangedEntries(
   return count;
 }
 
-export async function loadWorkingTree(git: SimpleGit): Promise<WorkingTreeFile[]> {
+export async function loadWorkingTree(git: GitClient): Promise<WorkingTreeFile[]> {
   const files: WorkingTreeFile[] = [];
   await countChangedEntries(git, (status, path, oldPath) => {
     if (["DD", "AU", "UD", "UA", "DU", "AA", "UU"].includes(status)) {

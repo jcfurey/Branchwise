@@ -58,10 +58,10 @@ describe("paths that Git quotes or escapes", () => {
     fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
-  it("address each file at the revision through the client's show", async () => {
+  it("address each file at the revision with `git show`", async () => {
     const client = createGit(repo, "git");
     const shown = await Promise.all(
-      PATHS.map((file) => client.show(["--end-of-options", `${ids.names}:${file}`]))
+      PATHS.map((file) => client.raw(["show", "--end-of-options", `${ids.names}:${file}`]))
     );
     expect(shown).toStrictEqual(PATHS.map(contentOf));
   });

@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { gitEnvironment } from "@/backend/gitClient";
+import { gitEnvironment } from "@/backend/utils/gitProcess";
 
 /** A full SHA-1 or SHA-256 object ID. */
 const OBJECT_ID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;

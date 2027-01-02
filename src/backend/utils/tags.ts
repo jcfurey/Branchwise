@@ -1,6 +1,4 @@
-import type { SimpleGit } from "simple-git";
-
-import { gitFolderOf } from "@/backend/gitClient";
+import type { GitClient } from "@/backend/gitClient";
 import type { RefDetails } from "@/backend/types";
 import { readGitWithInput } from "@/backend/utils/runGit";
 
@@ -11,7 +9,7 @@ import { readGitWithInput } from "@/backend/utils/runGit";
  * ask here about just those tags, which are rare, and no process starts when there are none.
  */
 export async function nestedTagCommits(
-  git: SimpleGit,
+  git: GitClient,
   refs: string[]
 ): Promise<Map<string, string>> {
   const commits = new Map<string, string>();
@@ -22,7 +20,7 @@ export async function nestedTagCommits(
     git,
     ["cat-file", "--batch-check=%(objectname)"],
     refs.map((ref) => `${ref}^{commit}\n`).join(""),
-    { cwd: gitFolderOf(git) }
+    { cwd: git.folder }
   );
   // One line for each ref, in order: the commit, or the name asked for and `missing`.
   const lines = output.split("\n");
@@ -39,7 +37,7 @@ export async function nestedTagCommits(
  * The tags `for-each-ref` lists with `options`, each with its commit: an annotated tag reports
  * the commit it leads to, and a lightweight one is the commit.
  */
-export async function listTags(git: SimpleGit, ...options: string[]): Promise<RefDetails[]> {
+export async function listTags(git: GitClient, ...options: string[]): Promise<RefDetails[]> {
   const output = await git.raw([
     "for-each-ref",
     ...options,

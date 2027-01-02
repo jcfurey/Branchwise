@@ -1,7 +1,6 @@
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
-import { gitProcessOf } from "@/backend/gitClient";
+import type { GitClient } from "@/backend/gitClient";
 import type { AppliedCommits, EquivalentCommit, SubjectedCommit } from "@/backend/types";
 import { lacksFileContents } from "@/backend/utils/partialClone";
 import { readBytesWithInput, readGitCode, readGitWithInput } from "@/backend/utils/runGit";
@@ -51,12 +50,12 @@ const PATCH_OPTIONS = [
 ];
 
 /** Stop here when the request has been cancelled, before the next step. */
-function throwIfCancelled(git: SimpleGit) {
-  gitProcessOf(git)?.abort?.throwIfAborted();
+function throwIfCancelled(git: GitClient) {
+  git.signal?.throwIfAborted();
 }
 
 /** HEAD's commit, or `""` when HEAD has none yet, and whether Git says the clone is not shallow. */
-async function headCommit(git: SimpleGit) {
+async function headCommit(git: GitClient) {
   const [shallow, head = ""] = (
     await git
       .raw(["rev-parse", "--is-shallow-repository", "--verify", "--quiet", "HEAD^{commit}"])
@@ -69,7 +68,7 @@ async function headCommit(git: SimpleGit) {
  * The stable patch ID of each of `hashes`, from `git patch-id --stable` over their patches. A
  * commit that changes nothing has no patch ID, and no entry.
  */
-async function patchIds(git: SimpleGit, hashes: string[]): Promise<Map<string, string>> {
+async function patchIds(git: GitClient, hashes: string[]): Promise<Map<string, string>> {
   const ids = new Map<string, string>();
   if (hashes.length === 0) {
     return ids;
@@ -113,7 +112,7 @@ function parseMarked(output: string) {
  * out, since a merge has no single patch. A branch with more than `APPLIED_COMMITS_LIMIT` commits
  * that HEAD lacks is not compared, and the answer says it was skipped. Nothing on disk changes.
  */
-export async function loadAppliedCommits(git: SimpleGit, branch: string): Promise<AppliedCommits> {
+export async function loadAppliedCommits(git: GitClient, branch: string): Promise<AppliedCommits> {
   // Exact ref lookup also rejects revision expressions such as main~1.
   const [tip, { head, complete }] = await Promise.all([
     git.raw(["show-ref", "--verify", "--hash", branchListRef(branch)]).then((out) => out.trim()),
@@ -211,7 +210,7 @@ export async function loadAppliedCommits(git: SimpleGit, branch: string): Promis
 }
 
 /** The paths a commit changes, without following renames, as `diff-tree` reports them. */
-async function changedPaths(git: SimpleGit, hash: string) {
+async function changedPaths(git: GitClient, hash: string) {
   const output = await git.raw([
     "diff-tree",
     "--no-commit-id",
@@ -233,7 +232,7 @@ async function changedPaths(git: SimpleGit, hash: string) {
  * the commit is in HEAD's history already. Nothing on disk changes.
  */
 export async function findEquivalentCommit(
-  git: SimpleGit,
+  git: GitClient,
   hash: string
 ): Promise<EquivalentCommit> {
   // A full ID only: anything else could be read as an option or name many commits.

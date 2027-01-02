@@ -4,6 +4,7 @@
   "Deleted by {0}": "Удалено в {0}",
   "Another Git operation is running in this repository. Wait for it to finish.": "В этом репозитории уже выполняется другая операция Git. Дождитесь её завершения.",
   "The Git operation was cancelled.": "Операция Git отменена.",
+  "The folder {0} does not exist.": "Папка {0} не существует.",
   "Undo Restore": "Отменить восстановление",
   "Restored {0}. Its previous contents are kept in Git until its next garbage collection.": "Файл {0} восстановлен. Git сохранит его прежнее содержимое до следующей сборки мусора.",
   "Save or revert the unsaved changes to {0} in the editor first; saving them later would undo the restore.": "Сначала сохраните или отмените несохранённые изменения в {0} в редакторе. Если сохранить их позже, они перезапишут восстановленное содержимое.",

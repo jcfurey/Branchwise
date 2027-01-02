@@ -1,6 +1,6 @@
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
+import type { GitClient } from "@/backend/gitClient";
 import { loadEditPlan } from "@/backend/queries/editCommit";
 import type { SplitFile, SplitHunk, SplitPlan } from "@/backend/types";
 import { loadFilePatches } from "@/backend/utils/filePatches";
@@ -55,7 +55,7 @@ function splitLines(bytes: Buffer): Buffer[] {
 }
 
 /** The files `target` changes from `base`, renames included, with their modes and blobs. */
-async function loadEntries(git: SimpleGit, base: string, target: string) {
+async function loadEntries(git: GitClient, base: string, target: string) {
   const fields = (
     await git.raw([
       "diff-tree",
@@ -136,7 +136,7 @@ function publicHunk({ oldStart, oldLines, newStart, newLines, lines, hidden }: S
  * the empty tree for the first commit, and the later commits are rebuilt on the last part
  * without a rebase, so an older first commit qualifies too. Reads only: nothing on disk changes.
  */
-export async function analyzeSplit(git: SimpleGit, target: string): Promise<SplitAnalysis> {
+export async function analyzeSplit(git: GitClient, target: string): Promise<SplitAnalysis> {
   const hash = await resolveCommit(git, target);
   const parents = (await git.raw(["rev-list", "--parents", "-n", "1", hash, "--"]))
     .trim()
@@ -185,6 +185,6 @@ export async function analyzeSplit(git: SimpleGit, target: string): Promise<Spli
 }
 
 /** The files and hunks of a commit to split, for the dialog. Reads only. */
-export async function loadSplitPlan(git: SimpleGit, target: string): Promise<SplitPlan> {
+export async function loadSplitPlan(git: GitClient, target: string): Promise<SplitPlan> {
   return (await analyzeSplit(git, target)).plan;
 }

@@ -4,6 +4,7 @@
   "Deleted by {0}": "Usunięto przez {0}",
   "Another Git operation is running in this repository. Wait for it to finish.": "W tym repozytorium trwa już inna operacja Git. Poczekaj na jej zakończenie.",
   "The Git operation was cancelled.": "Anulowano operację Git.",
+  "The folder {0} does not exist.": "Folder {0} nie istnieje.",
   "Undo Restore": "Cofnij przywracanie",
   "Restored {0}. Its previous contents are kept in Git until its next garbage collection.": "Przywrócono {0}. Git zachowa poprzednią zawartość do następnego czyszczenia obiektów.",
   "Save or revert the unsaved changes to {0} in the editor first; saving them later would undo the restore.": "Najpierw zapisz lub odrzuć niezapisane zmiany w pliku {0} w edytorze. Późniejsze zapisanie zmian cofnie przywracanie.",

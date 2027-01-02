@@ -1,6 +1,6 @@
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
+import type { GitClient } from "@/backend/gitClient";
 import { graftState, graphPage, type GraphPage } from "@/backend/queries/graphPages";
 import { signedCommits } from "@/backend/queries/signatures";
 import { countChangedEntries } from "@/backend/queries/workingTree";
@@ -123,7 +123,7 @@ function parseRefs(
  * repository, which has nothing to show; only then is Git asked which case it is, so the usual
  * load keeps to one process. Any other failure is passed on.
  */
-async function workingTreeChanges(git: SimpleGit) {
+async function workingTreeChanges(git: GitClient) {
   try {
     return await countChangedEntries(git);
   } catch (error) {
@@ -138,7 +138,7 @@ async function workingTreeChanges(git: SimpleGit) {
   }
 }
 
-export async function loadCommits(git: SimpleGit, input: LoadCommitsInput): Promise<CommitPage> {
+export async function loadCommits(git: GitClient, input: LoadCommitsInput): Promise<CommitPage> {
   const { branchName, showRemoteBranches } = input;
   // Callers send whole numbers from 1 up. Anything else rounds down, to one commit at least.
   const pageSize = Math.max(1, Math.floor(input.maxCommits) || 1);

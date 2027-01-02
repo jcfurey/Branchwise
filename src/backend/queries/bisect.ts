@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 
-import type { SimpleGit } from "simple-git";
-
+import type { GitClient } from "@/backend/gitClient";
 import { gitDirectory, readOptional } from "@/backend/queries/repository";
 import type { BisectState } from "@/backend/types";
 import { resolveCommit } from "@/backend/utils/validation";
@@ -19,7 +18,7 @@ export function bisectResult(log: string | null | undefined, badTerm: string) {
   return line?.match(/\[([a-f0-9]{40,64})\]/)?.[1] ?? null;
 }
 
-export async function loadBisect(git: SimpleGit): Promise<BisectState | null> {
+export async function loadBisect(git: GitClient): Promise<BisectState | null> {
   const directory = await gitDirectory(git);
   const [original, log, termsFile] = await Promise.all(
     ["BISECT_START", "BISECT_LOG", "BISECT_TERMS"].map((file) =>

@@ -20,7 +20,7 @@ const repo = freshRepo((dir) => {
 const read = (args: string[]) => gitOutput(args, repo());
 
 const merge = (commitHash: string, createNewCommit: boolean) =>
-  mergeCommit(createGit(repo(), "git"), { commitHash, createNewCommit }, "git");
+  mergeCommit(createGit(repo(), "git"), { commitHash, createNewCommit });
 
 describe("mergeCommit", () => {
   it("fast-forwards when no merge commit is asked for", async () => {

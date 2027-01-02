@@ -1,13 +1,13 @@
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
+import type { GitClient } from "@/backend/gitClient";
 import type { ActionPayload } from "@/backend/types";
 import { runGit } from "@/backend/utils/runGit";
 import { protectUntrackedFiles } from "@/backend/utils/untracked";
 import { resolveCommit } from "@/backend/utils/validation";
 
 /** Whether `MERGE_HEAD` exists. A check that fails, for example once cancelled, counts as no. */
-async function mergeInProgress(git: SimpleGit) {
+async function mergeInProgress(git: GitClient) {
   const head = await git.raw(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).catch(() => "");
   return head.trim() !== "";
 }
@@ -17,7 +17,7 @@ async function mergeInProgress(git: SimpleGit) {
  * this call left stopped is recognised by `MERGE_HEAD` alone. When one was already in progress,
  * Git refuses to start, and its own message is the better explanation.
  */
-async function merge(git: SimpleGit, revision: string, createNewCommit: boolean, binary: string) {
+async function merge(git: GitClient, revision: string, createNewCommit: boolean) {
   const alreadyMerging = await mergeInProgress(git);
   // Git honours --no-overwrite-ignore for fast-forwards. A real merge can
   // still replace an ignored path, so check the incoming tree as well.
@@ -30,7 +30,7 @@ async function merge(git: SimpleGit, revision: string, createNewCommit: boolean,
     "--end-of-options"
   ];
   try {
-    await runGit(git, [...args, revision], binary);
+    await runGit(git, [...args, revision]);
   } catch (error) {
     if (!alreadyMerging && (await mergeInProgress(git))) {
       throw new Error(
@@ -48,11 +48,7 @@ async function merge(git: SimpleGit, revision: string, createNewCommit: boolean,
  * Merge a local branch. Its short name gives the nicer message "Merge branch 'feature'", but only
  * when Git resolves that name to the branch rather than, say, a tag of the same name.
  */
-export async function mergeBranch(
-  git: SimpleGit,
-  input: ActionPayload<"mergeBranch">,
-  binary: string
-) {
+export async function mergeBranch(git: GitClient, input: ActionPayload<"mergeBranch">) {
   const fullRef = `refs/heads/${input.branchName}`;
   const resolved = await git
     .raw([
@@ -65,13 +61,9 @@ export async function mergeBranch(
     ])
     .catch(() => "");
   const revision = resolved.trim() === fullRef ? input.branchName : fullRef;
-  await merge(git, revision, input.createNewCommit, binary);
+  await merge(git, revision, input.createNewCommit);
 }
 
-export async function mergeCommit(
-  git: SimpleGit,
-  input: ActionPayload<"mergeCommit">,
-  binary: string
-) {
-  await merge(git, input.commitHash, input.createNewCommit, binary);
+export async function mergeCommit(git: GitClient, input: ActionPayload<"mergeCommit">) {
+  await merge(git, input.commitHash, input.createNewCommit);
 }

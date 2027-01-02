@@ -293,7 +293,7 @@ describe("a dirty detached HEAD beside a remote-tracking ref", () => {
     "puts the changes on HEAD's commit with remotes $showRemoteBranches",
     async ({ showRemoteBranches, remoteOnly }) => {
       const client = createGit(repo(), "git");
-      const detached = (await client.revparse(["HEAD"])).trim();
+      const detached = (await client.raw(["rev-parse", "HEAD"])).trim();
       const request = { ...BASE, showRemoteBranches, showUncommittedChanges: true };
 
       const all = await loadCommits(client, request);

@@ -1,5 +1,4 @@
-import type { SimpleGit } from "simple-git";
-
+import type { GitClient } from "@/backend/gitClient";
 import type { BranchesRequest, BranchList } from "@/backend/types";
 import { remoteVisibility } from "@/backend/utils/remoteVisibility";
 
@@ -9,7 +8,7 @@ import { remoteVisibility } from "@/backend/utils/remoteVisibility";
  * in Git's ref-name order whatever `branch.sort` says. Symbolic refs are left out. A HEAD that is
  * detached or unborn gives a null `head`; a failed read rejects.
  */
-export async function loadBranches(git: SimpleGit, input: BranchesRequest): Promise<BranchList> {
+export async function loadBranches(git: GitClient, input: BranchesRequest): Promise<BranchList> {
   const [listed, { excluded }] = await Promise.all([
     // The graph asks for its commits once this list is there, so one process answers it all.
     git.raw([

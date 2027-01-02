@@ -1,7 +1,6 @@
-import type { SimpleGit } from "simple-git";
 import { describe, expect, it, vi } from "vitest";
 
-import { createGit } from "@/backend/gitClient";
+import { createGit, type GitClient } from "@/backend/gitClient";
 import { loadBranches } from "@/backend/queries/loadBranches";
 
 import { freshRepo, git } from "@tests/backend/helpers";
@@ -11,7 +10,7 @@ const repo = freshRepo();
 type Request = Parameters<typeof loadBranches>[1];
 
 /** The branch list of the current repository, with remote branches off unless `request` says. */
-function branchList(request: Partial<Request> = {}, client: SimpleGit = createGit(repo(), "git")) {
+function branchList(request: Partial<Request> = {}, client: GitClient = createGit(repo(), "git")) {
   return loadBranches(client, { showRemoteBranches: false, ...request });
 }
 
@@ -32,7 +31,7 @@ function watchedClient(fail?: string) {
     const command = Array.isArray(args[0]) ? (args[0] as string[]) : [];
     commands.push(command);
     if (command[0] === fail) {
-      return Promise.reject(new Error("Git read denied")) as ReturnType<SimpleGit["raw"]>;
+      return Promise.reject(new Error("Git read denied"));
     }
     const pending = passThrough(...args);
     running.push(pending);

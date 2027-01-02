@@ -4,6 +4,7 @@
   "Deleted by {0}": "Silen: {0}",
   "Another Git operation is running in this repository. Wait for it to finish.": "Bu depoda başka bir Git işlemi çalışıyor. Tamamlanmasını bekleyin.",
   "The Git operation was cancelled.": "Git işlemi iptal edildi.",
+  "The folder {0} does not exist.": "{0} klasörü yok.",
   "Undo Restore": "Geri yüklemeyi geri al",
   "Restored {0}. Its previous contents are kept in Git until its next garbage collection.": "{0} geri yüklendi. Git, önceki içeriği bir sonraki çöp toplama işlemine kadar saklayacak.",
   "Save or revert the unsaved changes to {0} in the editor first; saving them later would undo the restore.": "Önce düzenleyicide {0} dosyasındaki kaydedilmemiş değişiklikleri kaydedin veya geri alın. Daha sonra kaydetmek geri yüklemeyi geçersiz kılar.",

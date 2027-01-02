@@ -3,9 +3,9 @@ import os from "node:os";
 import path from "node:path";
 
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
-import { createGit, gitEnvironment, gitProcessOf } from "@/backend/gitClient";
+import { createGit, type GitClient } from "@/backend/gitClient";
+import { gitEnvironment } from "@/backend/utils/gitProcess";
 import { runGit } from "@/backend/utils/runGit";
 import {
   CHUNK,
@@ -51,18 +51,17 @@ async function submoduleNames(run: (args: string[]) => Promise<string>, source: 
  * untracked files, but not ignored ones, and `git submodule` has no option for that.
  */
 export async function protectFromInitializing(
-  git: SimpleGit,
+  git: GitClient,
   root: string,
   link: string,
-  commit: string,
-  binary: string
+  commit: string
 ) {
-  const signal = gitProcessOf(git)?.abort;
+  const signal = git.signal;
   // A submodule's address comes from others. `git submodule` says so to what it starts, and Git
   // then fetches only over the protocols that are always allowed.
   const variables = { GIT_OPTIONAL_LOCKS: "0", GIT_PROTOCOL_FROM_USER: "0" };
   const run = (args: string[], env = {}, input = "") =>
-    runGit(git, args, binary, { ...gitEnvironment(), ...variables, ...env }, false, input);
+    runGit(git, args, { env: { ...gitEnvironment(), ...variables, ...env }, input });
 
   // Like Git, fetch in one submodule after the other. A server may turn away many connections at
   // once, and each may ask for a password.
@@ -131,7 +130,9 @@ export async function protectFromInitializing(
       const head = (await inside(["rev-parse", "HEAD"]).catch(() => "")).replace(/\n$/, "");
       // Git leaves a submodule that is at the commit already as it is.
       if (head !== "" && head !== target) {
-        replaced = await untrackedInChanges(createGit(folder, binary, signal), [[target!, head]]);
+        replaced = await untrackedInChanges(createGit(folder, git.gitPath, signal), [
+          [target!, head]
+        ]);
       }
     }
     // Without the commit, the submodules of the current one stand in for its own.

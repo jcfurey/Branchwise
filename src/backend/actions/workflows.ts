@@ -1,21 +1,21 @@
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
 import { writeUpstream } from "@/backend/actions/branch";
 import { requireIdle } from "@/backend/actions/rebase";
 import { fetchRemote } from "@/backend/actions/remote";
-import { gitEnvironment, writeLocalConfig } from "@/backend/gitClient";
+import type { GitClient } from "@/backend/gitClient";
 import { loadBisect } from "@/backend/queries/bisect";
 import { loadOperation } from "@/backend/queries/repository";
 import {
-  hasTrackedChanges,
   loadCleanupPlan,
   loadFastForwardPlan,
   loadSubmodulePlan,
   loadSyncTips
 } from "@/backend/queries/workflows";
 import type { WorkflowAction } from "@/backend/types";
+import { gitEnvironment } from "@/backend/utils/gitProcess";
 import { readGitCode, runGit } from "@/backend/utils/runGit";
+import { hasTrackedChanges, readStatus } from "@/backend/utils/status";
 import {
   protectFromChanges,
   protectSubmodules,
@@ -52,25 +52,21 @@ function matchesPlan<T extends { name: string }>(
 }
 
 /** Refuse while there are uncommitted changes, to `tracked` files alone or to `all` files. */
-async function requireClean(git: SimpleGit, files: "all" | "tracked" = "all") {
-  const status = await git.status();
-  if (files === "tracked" ? hasTrackedChanges(status) : !status.isClean()) {
+async function requireClean(git: GitClient, files: "all" | "tracked" = "all") {
+  const status = await readStatus(git);
+  if (files === "tracked" ? hasTrackedChanges(status) : status.files.length > 0) {
     throw new Error(l10n.t("Commit or stash your changes before changing revisions."));
   }
 }
 
-export async function runWorkflowAction(
-  git: SimpleGit,
-  action: WorkflowAction,
-  binary: string
-): Promise<void> {
+export async function runWorkflowAction(git: GitClient, action: WorkflowAction): Promise<void> {
   switch (action.kind) {
     case "fetch":
       await fetchRemote(git, { remote: action.remote, prune: false });
       return;
     case "submodulePointer": {
       await requireIdle(git);
-      const current = await loadSubmodulePlan(git, action.plan.path, binary);
+      const current = await loadSubmodulePlan(git, action.plan.path);
       if (JSON.stringify(current) !== JSON.stringify(action.plan)) {
         throw new Error(
           l10n.t("The submodule or parent revision changed. Review its pointer again.")
@@ -174,7 +170,9 @@ export async function runWorkflowAction(
           deleted++;
           // Match git branch -d's cleanup of the deleted branch's configuration.
           // eslint-disable-next-line no-await-in-loop
-          await writeLocalConfig(git, "--remove-section", `branch.${branch.name}`).catch(() => {});
+          await git
+            .raw(["config", "--local", "--remove-section", `branch.${branch.name}`])
+            .catch(() => {});
         }
       } catch (error) {
         throw new BranchBatchError(
@@ -276,9 +274,8 @@ export async function runWorkflowAction(
           .map((commit) => [commit]),
         "visit"
       );
-      await runGit(git, ["bisect", "start", bad, good, "--"], binary, {
-        ...gitEnvironment(),
-        LC_ALL: "C"
+      await runGit(git, ["bisect", "start", bad, good, "--"], {
+        env: { ...gitEnvironment(), LC_ALL: "C" }
       });
       return;
     }
@@ -299,7 +296,7 @@ export async function runWorkflowAction(
       const mark =
         action.mark === "good" || action.mark === "bad" ? current.terms[action.mark] : action.mark;
       try {
-        await runGit(git, ["bisect", mark], binary, { ...gitEnvironment(), LC_ALL: "C" });
+        await runGit(git, ["bisect", mark], { env: { ...gitEnvironment(), LC_ALL: "C" } });
       } catch (error) {
         if (!(await loadBisect(git))?.ambiguous) {
           throw error;

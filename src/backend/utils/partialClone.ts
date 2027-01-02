@@ -1,4 +1,4 @@
-import type { SimpleGit } from "simple-git";
+import type { GitClient } from "@/backend/gitClient";
 
 /**
  * Whether the repository is a partial clone that left file contents out, such as one made with
@@ -10,7 +10,7 @@ import type { SimpleGit } from "simple-git";
  * A clone that only left out files over a size (`blob:limit=…`) has nearly all of them and
  * counts as whole. A remote marked as a promisor without a filter may lack anything.
  */
-export async function lacksFileContents(git: SimpleGit): Promise<boolean> {
+export async function lacksFileContents(git: GitClient): Promise<boolean> {
   // Git exits with 1 when nothing matches, as in every ordinary clone.
   const output = await git
     .raw(["config", "--null", "--get-regexp", "^remote\\..*\\.(promisor|partialclonefilter)$"])

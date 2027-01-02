@@ -38,7 +38,7 @@ vi.mock("vscode", () => ({
   }
 }));
 vi.mock("@/backend/gitClient", () => ({
-  gitClientFactory: (repo: string) => ({ getInstance: () => ({ client: repo }) })
+  createGit: (repo: string) => ({ client: repo })
 }));
 vi.mock("@/backend/actions/repository", () => ({ runRepositoryAction: vi.fn() }));
 vi.mock("@/extension/conflicts", () => ({ openConflict: vi.fn() }));

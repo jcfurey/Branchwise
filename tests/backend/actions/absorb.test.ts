@@ -5,10 +5,11 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { runRepositoryAction } from "@/backend/actions/repository";
-import { createGit, PARSED_OUTPUT_ARGS } from "@/backend/gitClient";
+import { createGit } from "@/backend/gitClient";
 import { loadAbsorbPlan } from "@/backend/queries/absorb";
 import { loadOperation, repositoryQuery } from "@/backend/queries/repository";
 import type { AbsorbPlan, RebasePlan, RepositoryAction } from "@/backend/types";
+import { PARSED_OUTPUT_ARGS } from "@/backend/utils/gitProcess";
 
 import { makeRepo } from "@tests/backend/helpers";
 

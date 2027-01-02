@@ -1,12 +1,11 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
 
-import type { SimpleGit } from "simple-git";
-
-import { gitClientFactory } from "@/backend/gitClient";
+import { createGit, type GitClient } from "@/backend/gitClient";
 import { loadOperationKind } from "@/backend/queries/repository";
 import type { WorkspaceEntry } from "@/backend/types";
 import { isRepoWithinPath, normalizeRepoPath } from "@/backend/utils/repoPath";
+import { readStatus } from "@/backend/utils/status";
 
 /**
  * Repositories read at once. A read mostly waits for its Git processes to start and finish, so
@@ -22,7 +21,7 @@ const PATHS_PER_PROCESS = 100;
  * The submodules the index records, each with the commit recorded there and the one HEAD has, or
  * `null` when HEAD has none.
  */
-export async function submoduleLinks(git: SimpleGit) {
+export async function submoduleLinks(git: GitClient) {
   // An index can hold many thousands of files and only a few submodules, so it is searched for
   // their mode rather than taken apart file by file.
   const index = "\0" + (await git.raw(["ls-files", "--stage", "-z"]));
@@ -55,51 +54,6 @@ export async function submoduleLinks(git: SimpleGit) {
   }));
 }
 
-/**
- * The checked-out commit and branch, how far the branch is from its upstream, and how many files
- * are changed or conflicted, all from one `git status`. A listing starts Git several times for
- * every repository, and on Windows starting a process holds up the extension host, so each one
- * saved counts.
- */
-async function readStatus(git: SimpleGit) {
-  const text = await git.raw(["status", "--porcelain=v2", "--branch", "-z"]);
-  const status = {
-    head: null as string | null,
-    branch: "",
-    detached: false,
-    ahead: 0,
-    behind: 0,
-    dirty: 0,
-    conflicts: 0
-  };
-  const records = text.split("\0");
-  for (let index = 0; index < records.length; index++) {
-    const record = records[index]!;
-    if (record.startsWith("# branch.oid ")) {
-      const oid = record.slice("# branch.oid ".length);
-      status.head = oid === "(initial)" ? null : oid;
-    } else if (record.startsWith("# branch.head ")) {
-      const name = record.slice("# branch.head ".length);
-      status.detached = name === "(detached)";
-      status.branch = status.detached ? "" : name;
-    } else if (record.startsWith("# branch.ab ")) {
-      const match = /^\+(\d+) -(\d+)$/.exec(record.slice("# branch.ab ".length));
-      status.ahead = Number(match?.[1] ?? 0);
-      status.behind = Number(match?.[2] ?? 0);
-    } else if (record.startsWith("u ")) {
-      status.dirty++;
-      status.conflicts++;
-    } else if (record.startsWith("1 ") || record.startsWith("? ")) {
-      status.dirty++;
-    } else if (record.startsWith("2 ")) {
-      // A rename or copy: the path it came from is the next record.
-      status.dirty++;
-      index++;
-    }
-  }
-  return status;
-}
-
 /** Whether the work tree at `top` can have submodules: Git keeps them in `.gitmodules`. */
 function mayHaveSubmodules(top: string) {
   return stat(path.join(top, ".gitmodules")).then(
@@ -122,7 +76,7 @@ function fetchedIn(folder: string) {
  * last fetched. One ref listing answers the branch questions; the stash count needs a second Git
  * process only when there is a stash.
  */
-async function attention(git: SimpleGit, directory: string, common: string) {
+async function attention(git: GitClient, directory: string, common: string) {
   const [refs, remotes, fetched] = await Promise.all([
     git.raw([
       "for-each-ref",
@@ -184,7 +138,7 @@ export type WorkspaceStatus = {
    */
   list(
     repos: string[],
-    binary: string,
+    gitPath: string,
     options?: { signal?: AbortSignal | undefined; around?: string | undefined }
   ): Promise<WorkspaceEntry[]>;
 };
@@ -202,7 +156,7 @@ export function createWorkspaceStatus(): WorkspaceStatus {
   const reads = new Map<string, Read>();
   let started = 0;
   return {
-    async list(repos, binary, { signal, around } = {}) {
+    async list(repos, gitPath, { signal, around } = {}) {
       const listed = [...new Set(repos.map(normalizeRepoPath))];
       const centre = around === undefined ? undefined : normalizeRepoPath(around);
       const wanted = (repo: string) =>
@@ -213,7 +167,7 @@ export function createWorkspaceStatus(): WorkspaceStatus {
       await drain(queue, async (repo, pump) => {
         signal?.throwIfAborted();
         const start = ++started;
-        const { entry, children } = await readEntry(repo, binary, signal, (links) => {
+        const { entry, children } = await readEntry(repo, gitPath, signal, (links) => {
           for (const child of links) {
             const childPath = normalizeRepoPath(path.join(repo, child.path));
             if (wanted(childPath) && !queued.has(childPath)) {
@@ -247,10 +201,10 @@ export function createWorkspaceStatus(): WorkspaceStatus {
 /** Read and list `repos` and their submodules, as `WorkspaceStatus.list` does, from scratch. */
 export function loadWorkspace(
   repos: string[],
-  binary: string,
+  gitPath: string,
   signal?: AbortSignal
 ): Promise<WorkspaceEntry[]> {
-  return createWorkspaceStatus().list(repos, binary, { signal });
+  return createWorkspaceStatus().list(repos, gitPath, { signal });
 }
 
 /**
@@ -344,7 +298,7 @@ function drain(
 /** The status of the repository at `repo`, and the submodules its index records. */
 async function readEntry(
   repo: string,
-  binary: string,
+  gitPath: string,
   signal: AbortSignal | undefined,
   found: (links: SubmoduleLink[]) => void
 ) {
@@ -371,7 +325,7 @@ async function readEntry(
     fetched: null
   };
   try {
-    const git = gitClientFactory(repo, binary, signal).getInstance();
+    const git = createGit(repo, gitPath, signal);
     const [top = "", directory = "", common = ""] = (
       await git.raw(["rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-common-dir"])
     ).split("\n");
@@ -394,7 +348,12 @@ async function readEntry(
       loadOperationKind(git, directory),
       attention(git, directory, shared)
     ]);
-    Object.assign(entry, extra, status, { operation });
+    const { files, ...checkedOut } = status;
+    Object.assign(entry, extra, checkedOut, {
+      operation,
+      dirty: files.length,
+      conflicts: files.filter((file) => file.conflicted).length
+    });
     return { entry, children };
   } catch (error) {
     signal?.throwIfAborted();

@@ -3,8 +3,8 @@ import { lstat, readdir, readFile, readlink } from "node:fs/promises";
 import path from "node:path";
 
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
+import type { GitClient } from "@/backend/gitClient";
 import type { DateType, HistoryEntry, HistoryPage } from "@/backend/types";
 
 export const HISTORY_PAGE_SIZE = 100;
@@ -83,7 +83,7 @@ export const literalPath = (value: string) => ":(literal)" + repoFile(value);
  * status cannot see local changes inside another repository. Git may create missing parent
  * directories.
  */
-export async function checkedWorktreePath(git: SimpleGit, file: string) {
+export async function checkedWorktreePath(git: GitClient, file: string) {
   const root = (await git.raw(["rev-parse", "--show-toplevel"])).replace(/\n$/, "");
   const relative = repoFile(file);
   const parents = relative
@@ -133,7 +133,7 @@ function nestedRepositoryError() {
 }
 
 /** A digest of a file as it is on disk and, unless `staged` is false, of its index entry. */
-export async function fileSnapshot(git: SimpleGit, file: string, staged = true) {
+export async function fileSnapshot(git: GitClient, file: string, staged = true) {
   const absolute = await checkedWorktreePath(git, file);
   const digest = createHash("sha256");
   try {
@@ -160,7 +160,7 @@ export async function fileSnapshot(git: SimpleGit, file: string, staged = true) 
  * `git status` does not report skip-worktree or assume-unchanged files, and a case-insensitive
  * or Unicode-normalizing filesystem can resolve the requested name to a different file.
  */
-export async function differsFromIndex(git: SimpleGit, file: string) {
+export async function differsFromIndex(git: GitClient, file: string) {
   const absolute = await checkedWorktreePath(git, file);
   const stat = await lstat(absolute).catch(() => null);
   if (stat === null) {

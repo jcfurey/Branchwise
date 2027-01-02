@@ -3,10 +3,10 @@ import os from "node:os";
 import path from "node:path";
 
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
 import { runHistoryAction } from "@/backend/actions/history";
 import { interactiveRebase, requireIdle } from "@/backend/actions/rebase";
+import type { GitClient } from "@/backend/gitClient";
 import { loadAmendPlan, loadRewordPlan } from "@/backend/queries/editCommit";
 import { loadOperation, loadRebasePlan } from "@/backend/queries/repository";
 import type { AmendPlan, EditPlan, RebasePlan } from "@/backend/types";
@@ -15,7 +15,7 @@ import { requireCurrentBranch, resolveCommit } from "@/backend/utils/validation"
 import { autosquashPlan } from "@/shared/autosquash";
 
 /** The rebase plan from the target's parent to HEAD, every commit picked. */
-async function rebaseFromParent(git: SimpleGit, target: string) {
+async function rebaseFromParent(git: GitClient, target: string) {
   return loadRebasePlan(git, `${target}^`);
 }
 
@@ -25,12 +25,7 @@ async function rebaseFromParent(git: SimpleGit, target: string) {
  * else. Either way the message is kept as typed apart from surrounding whitespace, the trees of
  * every commit stay the same, and nothing changes when a commit hook refuses the message.
  */
-export async function rewordCommit(
-  git: SimpleGit,
-  expected: EditPlan,
-  message: string,
-  binary: string
-) {
+export async function rewordCommit(git: GitClient, expected: EditPlan, message: string) {
   await requireIdle(git);
   await requireCurrentBranch(git, expected.branch, expected.head);
   if (!message.trim() || message.includes("\0")) {
@@ -42,7 +37,7 @@ export async function rewordCommit(
     const entry = rebase.entries.find((item) => item.hash === plan.target)!;
     entry.action = "reword";
     entry.message = message;
-    await interactiveRebase(git, rebase, binary, true);
+    await interactiveRebase(git, rebase, true);
     return;
   }
   // A file keeps the message out of the command line, whose length Windows limits.
@@ -53,22 +48,18 @@ export async function rewordCommit(
     // `--allow-empty` lets a commit that changes nothing keep doing so. The file is in UTF-8, so
     // the commit is too, where Git would take it for the encoding `i18n.commitEncoding` names.
     // With `commit.verbose`, Git would cut it at a line like the one it writes above a diff.
-    await runGit(
-      git,
-      [
-        "-c",
-        "i18n.commitEncoding=UTF-8",
-        "commit",
-        "--amend",
-        "--only",
-        "--allow-empty",
-        "--no-verbose",
-        "--cleanup=whitespace",
-        "--file",
-        file
-      ],
-      binary
-    );
+    await runGit(git, [
+      "-c",
+      "i18n.commitEncoding=UTF-8",
+      "commit",
+      "--amend",
+      "--only",
+      "--allow-empty",
+      "--no-verbose",
+      "--cleanup=whitespace",
+      "--file",
+      file
+    ]);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -107,7 +98,7 @@ function foldInto(plan: RebasePlan, fixup: string, target: string): RebasePlan {
  * conflict stays in progress for the status strip to continue or abort; one refused before it
  * began gives the staged changes back as they were.
  */
-export async function amendCommit(git: SimpleGit, expected: AmendPlan, binary: string) {
+export async function amendCommit(git: GitClient, expected: AmendPlan) {
   await requireIdle(git);
   await requireCurrentBranch(git, expected.branch, expected.head);
   const plan = await loadAmendPlan(git, expected.target);
@@ -115,10 +106,10 @@ export async function amendCommit(git: SimpleGit, expected: AmendPlan, binary: s
     throw new Error(l10n.t("The staged changes changed. Review them again."));
   }
   if (plan.target === plan.head) {
-    await runGit(git, ["commit", "--amend", "--no-edit"], binary);
+    await runGit(git, ["commit", "--amend", "--no-edit"]);
     return;
   }
-  await runHistoryAction(git, { kind: "fixup", plan: plan.staged }, binary);
+  await runHistoryAction(git, { kind: "fixup", plan: plan.staged });
   const fixup = await resolveCommit(git, "HEAD");
   try {
     const rebase = foldInto(
@@ -126,7 +117,7 @@ export async function amendCommit(git: SimpleGit, expected: AmendPlan, binary: s
       fixup,
       plan.target
     );
-    await interactiveRebase(git, rebase, binary);
+    await interactiveRebase(git, rebase);
   } catch (error) {
     if ((await loadOperation(git)) === null && (await resolveCommit(git, "HEAD")) === fixup) {
       await git.raw(["reset", "--soft", `${fixup}^`, "--"]);

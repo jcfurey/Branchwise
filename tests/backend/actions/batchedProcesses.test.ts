@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { deleteBranch } from "@/backend/actions/branch";
 import { manageRemote } from "@/backend/actions/remotes";
 import { recordedAction } from "@/backend/actions/safetyNet";
-import * as gitClient from "@/backend/gitClient";
+import { createGit } from "@/backend/gitClient";
 import { loadBatchPlan } from "@/backend/queries/history";
 import { gitDirectory, loadRebasePlan } from "@/backend/queries/repository";
 import type { RepositoryAction } from "@/backend/types";
@@ -47,22 +47,11 @@ function emptyCommits(messages: string[]): string[] {
   return gitOutput(["rev-list", "--reverse", `${base}..HEAD`], repo).split("\n");
 }
 
-/** A client that counts the Git processes simple-git starts. */
+/** A client that counts the Git processes `raw` starts. */
 function countingClient() {
-  const client = gitClient.createGit(repo, "git");
-  // Config writes use a separate client with permission for that one setting.
-  const writes = vi.spyOn(gitClient, "writeLocalConfig");
+  const client = createGit(repo, "git");
   const raw = vi.spyOn(client, "raw");
-  const getConfig = vi.spyOn(client, "getConfig");
-  const getRemotes = vi.spyOn(client, "getRemotes");
-  return {
-    client,
-    processes: () =>
-      raw.mock.calls.length +
-      getConfig.mock.calls.length +
-      getRemotes.mock.calls.length +
-      writes.mock.calls.length
-  };
+  return { client, processes: () => raw.mock.calls.length };
 }
 
 it("renames a remote with 1,000 branches in a few Git processes", async () => {
@@ -127,7 +116,7 @@ it("reads a batch plan in the order given, in one log", async () => {
 it("asks once per action where the repository and its Git directory are", async () => {
   repo = makeRepo();
   git(["branch", "gone"], repo);
-  const client = gitClient.createGit(repo, "git");
+  const client = createGit(repo, "git");
   const raw = vi.spyOn(client, "raw");
   const action = {
     kind: "deleteBranch",
@@ -143,7 +132,7 @@ it("asks once per action where the repository and its Git directory are", async 
 
 it("asks again for a Git directory it could not learn", async () => {
   repo = makeRepo();
-  const client = gitClient.createGit(repo, "git");
+  const client = createGit(repo, "git");
   vi.spyOn(client, "raw").mockRejectedValueOnce(new Error("no answer"));
   await expect(gitDirectory(client)).rejects.toThrow("no answer");
   expect(fs.realpathSync(await gitDirectory(client))).toBe(fs.realpathSync(repo + "/.git"));
@@ -165,7 +154,7 @@ it("looks for files in the way of 500 commits in as few Git processes as for one
   const processes = async (commits: string[]) => {
     fs.writeFileSync(trace, "");
     await protectFromChanges(
-      gitClient.createGit(repo, "git"),
+      createGit(repo, "git"),
       commits.map((commit) => [commit])
     );
     return fs.readFileSync(trace, "utf8").split("built-in: git").length - 1;

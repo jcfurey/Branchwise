@@ -4,6 +4,7 @@
   "Deleted by {0}": "Verwijderd door {0}",
   "Another Git operation is running in this repository. Wait for it to finish.": "Er loopt al een Git-bewerking in deze repository. Wacht tot die is voltooid.",
   "The Git operation was cancelled.": "De Git-bewerking is geannuleerd.",
+  "The folder {0} does not exist.": "De map {0} bestaat niet.",
   "Undo Restore": "Herstel ongedaan maken",
   "Restored {0}. Its previous contents are kept in Git until its next garbage collection.": "{0} is hersteld. Git bewaart de vorige inhoud tot de volgende opschoonbeurt.",
   "Save or revert the unsaved changes to {0} in the editor first; saving them later would undo the restore.": "Sla de niet-opgeslagen wijzigingen in {0} eerst op in de editor of draai ze terug. Als je ze later opslaat, maak je het herstel ongedaan.",

@@ -1,8 +1,7 @@
-import type { SimpleGit } from "simple-git";
-
+import type { GitClient } from "@/backend/gitClient";
 import { parseTreeRecord } from "@/backend/queries/tree";
 import { literalPath } from "@/backend/utils/history";
-import { readBytesWithInput, readGitRecords } from "@/backend/utils/runGit";
+import { readBytesWithInput, readGitBytes, readGitRecords } from "@/backend/utils/runGit";
 
 /**
  * What to read: the file or folder `path` of the commit `id` names, or the object with that ID
@@ -14,7 +13,7 @@ export type Revision = { id: string; path: string | null };
 const nameOf = ({ id, path }: Revision) => (path === null ? id : `${id}:${path}`);
 
 /** The size in bytes of the file `revision` names, or null when there is no such file. */
-export async function revisionSize(git: SimpleGit, revision: Revision): Promise<number | null> {
+export async function revisionSize(git: GitClient, revision: Revision): Promise<number | null> {
   // Git fails for what does not exist, and for a submodule.
   const output = await git.raw(["cat-file", "-s", nameOf(revision)]).catch(() => "");
   return /^\d+$/.test(output.trim()) ? Number(output) : null;
@@ -65,7 +64,7 @@ function pathspecs(path: string) {
 }
 
 /** The commits of the submodules among `paths` of the commit `id` names, by their paths. */
-async function submodulesAt(git: SimpleGit, cwd: string, id: string, paths: string[]) {
+async function submodulesAt(git: GitClient, cwd: string, id: string, paths: string[]) {
   const specs = paths.flatMap(pathspecs);
   // Without a path, Git would list the whole folder.
   if (specs.length === 0) {
@@ -85,17 +84,14 @@ async function submodulesAt(git: SimpleGit, cwd: string, id: string, paths: stri
 const COMMIT_LINE = ["--no-patch", "--no-color", "--no-show-signature", "--format=commit %H"];
 
 /** What `git show` prints for `revision`. A path that leads to a commit is a submodule. */
-async function showRevision(git: SimpleGit, revision: Revision): Promise<Answer> {
+async function showRevision(git: GitClient, revision: Revision): Promise<Answer> {
   try {
     // `--end-of-options` keeps even a path that looks like an option inside the revision. The
     // final `--` stops Git from taking a revision it cannot resolve as a path to a file that
     // exists, and showing HEAD instead; on Windows `<id>:dir/../f` names the file `f`.
-    return await git.showBuffer([
-      ...(revision.path === null ? [] : COMMIT_LINE),
-      "--end-of-options",
-      nameOf(revision),
-      "--"
-    ]);
+    const kind = revision.path === null ? [] : COMMIT_LINE;
+    const args = ["show", ...kind, "--end-of-options", nameOf(revision), "--"];
+    return await readGitBytes(git, args, git.folder);
   } catch {
     return "missing";
   }
@@ -113,7 +109,7 @@ const showsCommit = (answer: Answer) =>
  * its own, as many at once as `git` allows: in a partial clone, where each is a download.
  */
 export async function readRevisions(
-  git: SimpleGit,
+  git: GitClient,
   cwd: string,
   wanted: Revision[],
   oneByOne = false

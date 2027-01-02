@@ -1,5 +1,4 @@
-import type { SimpleGit } from "simple-git";
-
+import type { GitClient } from "@/backend/gitClient";
 import type {
   DateType,
   GitCommitDetails,
@@ -172,7 +171,7 @@ function parseFileChanges(output: string): GitFileChange[] {
 }
 
 export async function commitDetails(
-  git: SimpleGit,
+  git: GitClient,
   input: { commitHash: string; dateType: DateType }
 ): Promise<CommitDetailsResult> {
   try {

@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { runRepositoryAction } from "@/backend/actions/repository";
-import { createGit, gitClientFactory } from "@/backend/gitClient";
+import { createGit } from "@/backend/gitClient";
 import { bisectResult, loadBisect } from "@/backend/queries/bisect";
 import { repositoryQuery } from "@/backend/queries/repository";
 import {
@@ -76,14 +76,13 @@ describe("submodule pointer review", () => {
     const latest = commit("child change", module);
     fs.writeFileSync(path.join(repo, "other"), "unrelated staged change");
     read(["add", "other"]);
-    const { plan, comparison } = await submoduleComparison(git(), "module", false, "git");
+    const { plan, comparison } = await submoduleComparison(git(), "module", false);
     expect(comparison?.rightOnly.entries.map((entry) => entry.hash)).toEqual([latest]);
     await run({ kind: "submodulePointer", operation: "stage", plan });
-    const staged = await loadSubmodulePlan(git(), "module", "git");
+    const staged = await loadSubmodulePlan(git(), "module");
     expect(staged.recorded).toBe(latest);
     expect(
-      (await submoduleComparison(git(), "module", true, "git")).comparison?.rightOnly.entries[0]
-        ?.hash
+      (await submoduleComparison(git(), "module", true)).comparison?.rightOnly.entries[0]?.hash
     ).toBe(latest);
     const entries = await loadWorkspace([repo], "git");
     expect(entries.find((entry) => entry.submodulePath === "module")?.committed).not.toBe(latest);
@@ -94,7 +93,7 @@ describe("submodule pointer review", () => {
   it("rejects a moved child and permits unstaging a newly added pointer", async () => {
     const child = anotherRepo();
     read(["-c", "protocol.file.allow=always", "submodule", "add", child, "module"]);
-    const plan = await loadSubmodulePlan(git(), "module", "git");
+    const plan = await loadSubmodulePlan(git(), "module");
     const module = path.join(repo, "module");
     read(["config", "user.name", "Test"], module);
     read(["config", "user.email", "t@t"], module);
@@ -105,7 +104,7 @@ describe("submodule pointer review", () => {
     await run({
       kind: "submodulePointer",
       operation: "unstage",
-      plan: await loadSubmodulePlan(git(), "module", "git")
+      plan: await loadSubmodulePlan(git(), "module")
     });
     expect(read(["ls-files", "module"])).toBe("");
     expect(read(["diff", "--cached", "--name-only"])).toBe(".gitmodules");
@@ -509,7 +508,7 @@ it("cancels repository queries without affecting an independent Git client", asy
   const controller = new AbortController();
   controller.abort();
   await expect(
-    repositoryQuery(gitClientFactory(repo, "git", controller.signal).getInstance(), {
+    repositoryQuery(createGit(repo, "git", controller.signal), {
       kind: "cleanupPlan"
     })
   ).rejects.toThrow();

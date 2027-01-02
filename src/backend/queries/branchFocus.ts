@@ -1,6 +1,4 @@
-import type { SimpleGit } from "simple-git";
-
-import { gitFolderOf, gitProcessOf } from "@/backend/gitClient";
+import type { GitClient } from "@/backend/gitClient";
 import { readGitWithInput } from "@/backend/utils/runGit";
 import { branchListRef } from "@/shared/refs";
 
@@ -26,8 +24,8 @@ const lines = (output: string) => output.split("\n").filter(Boolean);
  * counts: an ancestor can be missed only behind several commits that are dated before it and are
  * not rows themselves.
  */
-async function rowsInside(git: SimpleGit, tip: string, rows: string[]) {
-  const folder = gitFolderOf(git);
+async function rowsInside(git: GitClient, tip: string, rows: string[]) {
+  const folder = git.folder;
   const list = async (args: string[], input: string[]) =>
     lines(
       await readGitWithInput(
@@ -55,7 +53,7 @@ async function rowsInside(git: SimpleGit, tip: string, rows: string[]) {
 }
 
 /** The first-parent line of `tip`, down to a commit that all of `lowest` descend from. */
-async function firstParentLine(git: SimpleGit, tip: string, lowest: string[]) {
+async function firstParentLine(git: GitClient, tip: string, lowest: string[]) {
   const base =
     lowest.length <= LOWEST_LIMIT
       ? (await git.raw(["merge-base", "--octopus", ...lowest]).catch(() => "")).trim()
@@ -69,7 +67,7 @@ async function firstParentLine(git: SimpleGit, tip: string, lowest: string[]) {
  * With `tag`, `branch` is a tag's name, and the history is that of the commit the tag names.
  */
 export async function loadBranchFocus(
-  git: SimpleGit,
+  git: GitClient,
   branch: string,
   hashes: string[],
   tag = false
@@ -92,7 +90,7 @@ export async function loadBranchFocus(
     const rows = [...new Set(hashes)].filter((hash) => OBJECT_ID.test(hash));
     const { inside, lowest } =
       rows.length > 0 ? await rowsInside(git, tip, rows) : { inside: [], lowest: [] };
-    gitProcessOf(git)?.abort?.throwIfAborted();
+    git.signal?.throwIfAborted();
     ancestors = inside;
     line = lowest.length > 0 ? await firstParentLine(git, tip, lowest) : [];
   }

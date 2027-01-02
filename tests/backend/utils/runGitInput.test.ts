@@ -2,10 +2,9 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import type { SimpleGit } from "simple-git";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createGit } from "@/backend/gitClient";
+import { createGit, type GitClient } from "@/backend/gitClient";
 import {
   readBytesWithInput,
   readGitBytes,
@@ -68,7 +67,7 @@ describe.skipIf(onWindows)("cancelling the client's signal", () => {
     };
   }
 
-  const readers: [string, (git: SimpleGit) => Promise<unknown>][] = [
+  const readers: [string, (git: GitClient) => Promise<unknown>][] = [
     ["a command with text on standard input", (git) => readGitWithInput(git, ["slow"], "text")],
     ["a command with bytes to read", (git) => readBytesWithInput(git, ["slow"], "text")],
     ["a command that answers with its status", (git) => readGitCode(git, ["slow"], [0, 1])],

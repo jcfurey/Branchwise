@@ -4,6 +4,7 @@
   "Deleted by {0}": "{0}에서 삭제됨",
   "Another Git operation is running in this repository. Wait for it to finish.": "이 리포지토리에서 다른 Git 작업을 실행 중입니다. 끝날 때까지 기다리세요.",
   "The Git operation was cancelled.": "Git 작업이 취소되었습니다.",
+  "The folder {0} does not exist.": "폴더 {0}이(가) 없습니다.",
   "Undo Restore": "복원 실행 취소",
   "Restored {0}. Its previous contents are kept in Git until its next garbage collection.": "{0} 복원을 완료했습니다. 이전 내용은 다음 가비지 수집까지 Git에 보관됩니다.",
   "Save or revert the unsaved changes to {0} in the editor first; saving them later would undo the restore.": "먼저 편집기에서 {0}의 저장하지 않은 변경 내용을 저장하거나 되돌리세요. 나중에 저장하면 복원한 내용을 덮어씁니다.",

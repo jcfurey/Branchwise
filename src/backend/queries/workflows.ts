@@ -1,9 +1,8 @@
 import path from "node:path";
 
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit, StatusResult } from "simple-git";
 
-import { gitClientFactory } from "@/backend/gitClient";
+import { createGit, type GitClient } from "@/backend/gitClient";
 import { compareCommits, loadComparison, loadHistory } from "@/backend/queries/history";
 import { loadOperationKind, loadWorktrees } from "@/backend/queries/repository";
 import { submoduleLinks } from "@/backend/queries/workspace";
@@ -17,16 +16,13 @@ import type {
   SyncPlan,
   SyncTips
 } from "@/backend/types";
+import { remoteNames } from "@/backend/utils/config";
 import { headBranchName } from "@/backend/utils/refs";
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
+import { hasTrackedChanges, readStatus } from "@/backend/utils/status";
 import { requireBranchName, requireRemote, resolveCommit } from "@/backend/utils/validation";
 
-export async function loadSubmodulePlan(
-  git: SimpleGit,
-  file: string,
-  binary: string,
-  signal?: AbortSignal
-): Promise<SubmodulePlan> {
+export async function loadSubmodulePlan(git: GitClient, file: string): Promise<SubmodulePlan> {
   const link = (await submoduleLinks(git)).find((entry) => entry.path === file);
   if (!link) {
     throw new Error(
@@ -35,7 +31,7 @@ export async function loadSubmodulePlan(
   }
   const root = (await git.raw(["rev-parse", "--show-toplevel"])).replace(/\n$/, "");
   const child = normalizeRepoPath(path.join(root, link.path));
-  const childGit = gitClientFactory(child, binary, signal).getInstance();
+  const childGit = createGit(child, git.gitPath, git.signal);
   if (
     normalizeRepoPath((await childGit.raw(["rev-parse", "--show-toplevel"])).replace(/\n$/, "")) !==
     child
@@ -52,25 +48,14 @@ export async function loadSubmodulePlan(
   };
 }
 
-export async function submoduleComparison(
-  git: SimpleGit,
-  file: string,
-  staged: boolean,
-  binary: string,
-  signal?: AbortSignal
-) {
-  const plan = await loadSubmodulePlan(git, file, binary, signal);
+export async function submoduleComparison(git: GitClient, file: string, staged: boolean) {
+  const plan = await loadSubmodulePlan(git, file);
   const left = staged ? plan.committed : plan.recorded;
   const right = staged ? plan.recorded : plan.head;
   const comparison =
     left === null
       ? null
-      : await loadComparison(
-          gitClientFactory(plan.child, binary, signal).getInstance(),
-          left,
-          right,
-          false
-        );
+      : await loadComparison(createGit(plan.child, git.gitPath, git.signal), left, right, false);
   return { plan, comparison };
 }
 
@@ -102,7 +87,7 @@ function syncBranch(line: string) {
 
 /** Read the tips independently of the preview. Never trust counts or identities from the page. */
 export async function loadSyncTips(
-  git: SimpleGit,
+  git: GitClient,
   branch: string,
   target?: Pick<SyncTips, "remote" | "remoteBranch">
 ): Promise<SyncTips> {
@@ -132,7 +117,7 @@ export async function loadSyncTips(
 }
 
 /** Only an individual review needs a page of commits from each side. */
-async function withSyncHistory(git: SimpleGit, tips: SyncTips): Promise<SyncPlan> {
+async function withSyncHistory(git: GitClient, tips: SyncTips): Promise<SyncPlan> {
   const { local, remoteHead } = tips;
   const [incoming, outgoing, counts] =
     remoteHead === null
@@ -170,7 +155,7 @@ async function withSyncHistory(git: SimpleGit, tips: SyncTips): Promise<SyncPlan
 }
 
 export async function loadSyncPlan(
-  git: SimpleGit,
+  git: GitClient,
   branch: string,
   remote: string,
   remoteBranch: string
@@ -178,19 +163,9 @@ export async function loadSyncPlan(
   return withSyncHistory(git, await loadSyncTips(git, branch, { remote, remoteBranch }));
 }
 
-export async function loadUpstreamPlan(git: SimpleGit) {
+export async function loadUpstreamPlan(git: GitClient) {
   const branch = await headBranchName(git);
   return withSyncHistory(git, await loadSyncTips(git, branch));
-}
-
-/**
- * Whether anything but untracked files has uncommitted changes, which stops a fast-forward. Git
- * itself keeps one from replacing an untracked file, and the others have nothing to do with it.
- * The untracked files are left out here rather than by `git status --untracked-files=no`, since
- * that also hides those inside a submodule, which a file taking its place would delete.
- */
-export function hasTrackedChanges(status: StatusResult) {
-  return status.files.some((file) => file.index !== "?");
 }
 
 /**
@@ -201,7 +176,7 @@ export function hasTrackedChanges(status: StatusResult) {
  * another name. A merge, rebase, pick or bisect stopped partway skips the whole repository.
  */
 export async function loadBulkSyncPlan(
-  git: SimpleGit,
+  git: GitClient,
   operation: "pull" | "push"
 ): Promise<BulkSyncPlan> {
   // The bulk review shows counts and branch names only. Read the upstream and both
@@ -209,7 +184,7 @@ export async function loadBulkSyncPlan(
   const [status, stopped, refs] = await Promise.all([
     // A push uses committed tips only. Even a status without untracked files can
     // visit every submodule, so get the checked-out branch from the ref listing.
-    operation === "pull" ? git.status() : null,
+    operation === "pull" ? readStatus(git) : null,
     loadOperationKind(git),
     git.raw([
       "for-each-ref",
@@ -316,7 +291,7 @@ export async function loadBulkSyncPlan(
   return plan;
 }
 
-export async function loadCleanupPlan(git: SimpleGit): Promise<CleanupPlan> {
+export async function loadCleanupPlan(git: GitClient): Promise<CleanupPlan> {
   const base = await resolveCommit(git, "HEAD");
   const [worktrees, held, refs, defaults] = await Promise.all([
     loadWorktrees(git),
@@ -336,10 +311,10 @@ export async function loadCleanupPlan(git: SimpleGit): Promise<CleanupPlan> {
     ...held.here,
     ...held.elsewhere
   ]);
-  const remotes = await git.getRemotes();
+  const remotes = await remoteNames(git);
   for (const ref of defaults.trim().split("\n")) {
     const remote = remotes
-      .map((item) => `refs/remotes/${item.name}/`)
+      .map((name) => `refs/remotes/${name}/`)
       .filter((prefix) => ref.startsWith(prefix))
       .toSorted((a, b) => b.length - a.length)[0];
     if (remote) {
@@ -367,7 +342,7 @@ export async function loadCleanupPlan(git: SimpleGit): Promise<CleanupPlan> {
  * bisect, would change under that worktree, and the branch checked out here moves only without
  * uncommitted changes to tracked files.
  */
-export async function loadFastForwardPlan(git: SimpleGit): Promise<FastForwardPlan> {
+export async function loadFastForwardPlan(git: GitClient): Promise<FastForwardPlan> {
   const [branches, refs, worktrees, held, status] = await Promise.all([
     git.raw([
       "for-each-ref",
@@ -382,7 +357,7 @@ export async function loadFastForwardPlan(git: SimpleGit): Promise<FastForwardPl
     ]),
     loadWorktrees(git),
     loadHeldBranches(git),
-    git.status()
+    readStatus(git)
   ]);
   const hashOf = new Map(
     refs
@@ -390,7 +365,7 @@ export async function loadFastForwardPlan(git: SimpleGit): Promise<FastForwardPl
       .filter(Boolean)
       .map((line) => line.split("\0") as [string, string])
   );
-  const here = status.detached ? "" : (status.current ?? "");
+  const here = status.branch;
   const elsewhere = new Set(
     [...worktrees.map((worktree) => worktree.branch), ...held.elsewhere].filter(
       (branch) => branch !== "" && branch !== here

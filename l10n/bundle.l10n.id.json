@@ -4,6 +4,7 @@
   "Deleted by {0}": "Dihapus oleh {0}",
   "Another Git operation is running in this repository. Wait for it to finish.": "Operasi Git lain sedang berjalan di repositori ini. Tunggu hingga selesai.",
   "The Git operation was cancelled.": "Operasi Git dibatalkan.",
+  "The folder {0} does not exist.": "Folder {0} tidak ada.",
   "Undo Restore": "Urungkan Pemulihan",
   "Restored {0}. Its previous contents are kept in Git until its next garbage collection.": "{0} dipulihkan. Git menyimpan isi sebelumnya hingga pembersihan objek berikutnya.",
   "Save or revert the unsaved changes to {0} in the editor first; saving them later would undo the restore.": "Simpan atau batalkan dahulu perubahan yang belum disimpan pada {0} di editor. Menyimpannya nanti akan menimpa hasil pemulihan.",

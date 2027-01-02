@@ -4,6 +4,7 @@
   "Deleted by {0}": "Người xóa: {0}",
   "Another Git operation is running in this repository. Wait for it to finish.": "Một thao tác Git khác đang chạy trong kho này. Hãy chờ thao tác đó hoàn tất.",
   "The Git operation was cancelled.": "Đã hủy thao tác Git.",
+  "The folder {0} does not exist.": "Thư mục {0} không tồn tại.",
   "Undo Restore": "Hoàn tác khôi phục",
   "Restored {0}. Its previous contents are kept in Git until its next garbage collection.": "Đã khôi phục {0}. Git giữ nội dung trước đó cho đến lần thu gom rác tiếp theo.",
   "Save or revert the unsaved changes to {0} in the editor first; saving them later would undo the restore.": "Trước tiên, hãy lưu hoặc hoàn nguyên các thay đổi chưa lưu của {0} trong trình soạn thảo. Nếu lưu sau, bạn sẽ làm mất kết quả khôi phục.",

@@ -1,6 +1,4 @@
-import type { SimpleGit } from "simple-git";
-
-import { gitFolderOf } from "@/backend/gitClient";
+import type { GitClient } from "@/backend/gitClient";
 import { readGitWithInput } from "@/backend/utils/runGit";
 
 /** Commits listed of each kind at most, newest first. */
@@ -13,7 +11,7 @@ export const PUSH_STATUS_LIMIT = 1000;
  * remote-tracking branches reports neither, as nothing in it was ever pushed or fetched.
  */
 export async function loadPushStatus(
-  git: SimpleGit
+  git: GitClient
 ): Promise<{ unpushed: string[]; unpulled: string[] }> {
   const refs = lines(
     await git.raw([
@@ -43,7 +41,7 @@ export async function loadPushStatus(
           git,
           ["rev-list", limit, "--stdin", "--not", "--branches"],
           tracked.join("\n") + "\n",
-          { cwd: gitFolderOf(git) }
+          { cwd: git.folder }
         )
   ]);
   return { unpushed: lines(unpushed), unpulled: lines(unpulled) };

@@ -1,13 +1,11 @@
-import type { SimpleGit } from "simple-git";
-
-import { gitProcessOf } from "@/backend/gitClient";
+import type { GitClient } from "@/backend/gitClient";
 
 /** Each Git executable's version as `[major, minor]`, asked once per executable. */
 const versions = new Map<string, Promise<[number, number]>>();
 
-async function gitVersion(git: SimpleGit): Promise<[number, number]> {
-  const binary = gitProcessOf(git)?.gitPath ?? "git";
-  const pending = versions.get(binary);
+async function gitVersion(git: GitClient): Promise<[number, number]> {
+  const { gitPath } = git;
+  const pending = versions.get(gitPath);
   if (pending !== undefined) {
     try {
       return await pending;
@@ -19,18 +17,18 @@ async function gitVersion(git: SimpleGit): Promise<[number, number]> {
     const [major = 0, minor = 0] = (output.match(/(\d+)\.(\d+)/)?.slice(1) ?? []).map(Number);
     return [major, minor];
   });
-  versions.set(binary, version);
+  versions.set(gitPath, version);
   // A check that failed is tried again next time.
   version.catch(() => {
-    if (versions.get(binary) === version) {
-      versions.delete(binary);
+    if (versions.get(gitPath) === version) {
+      versions.delete(gitPath);
     }
   });
   return version;
 }
 
 /** Whether the client's Git is at least `major.minor`, for features newer Gits brought. */
-export async function gitVersionAtLeast(git: SimpleGit, major: number, minor: number) {
+export async function gitVersionAtLeast(git: GitClient, major: number, minor: number) {
   const [actualMajor, actualMinor] = await gitVersion(git);
   return actualMajor > major || (actualMajor === major && actualMinor >= minor);
 }

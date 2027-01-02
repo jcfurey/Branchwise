@@ -1,5 +1,4 @@
-import type { SimpleGit } from "simple-git";
-
+import type { GitClient } from "@/backend/gitClient";
 import type { TreeEntry } from "@/backend/types";
 import { literalPath } from "@/backend/utils/history";
 import { readBlob, readGitRecords } from "@/backend/utils/runGit";
@@ -53,7 +52,7 @@ export function parseTreeRecord(
  * are relative to the repository's root wherever Git runs, thanks to `--full-tree`. Their sizes
  * are not read: a partial clone would fetch every file it left out, one at a time, to tell them.
  */
-export async function loadTree(git: SimpleGit, revision: string, limit = TREE_LIMIT) {
+export async function loadTree(git: GitClient, revision: string, limit = TREE_LIMIT) {
   const hash = await resolveCommit(git, revision);
   const { records, more } = await readGitRecords(
     git,
@@ -70,7 +69,7 @@ export async function loadTree(git: SimpleGit, revision: string, limit = TREE_LI
  * path is a symbolic link or a submodule, which hold no contents of their own.
  */
 export async function readFileAt(
-  git: SimpleGit,
+  git: GitClient,
   revision: string,
   file: string,
   cap: number

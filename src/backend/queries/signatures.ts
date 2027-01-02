@@ -1,13 +1,11 @@
-import type { SimpleGit } from "simple-git";
-
-import { gitFolderOf } from "@/backend/gitClient";
+import type { GitClient } from "@/backend/gitClient";
 import type {
   SignatureCheck,
   SignatureFormat,
   SignatureState,
   UncheckedReason
 } from "@/backend/types";
-import { readBytesWithInput, readDirectory, readGitWithTimeout } from "@/backend/utils/runGit";
+import { readBytesWithInput, readGitWithTimeout } from "@/backend/utils/runGit";
 import { resolveCommit } from "@/backend/utils/validation";
 
 /** A full SHA-1 or SHA-256 object ID. */
@@ -97,13 +95,8 @@ export function parseBatch(output: Buffer) {
   return objects;
 }
 
-/** A folder of the repository to run in, without starting Git to find one when possible. */
-async function folderOf(git: SimpleGit) {
-  return gitFolderOf(git) ?? (await readDirectory(git));
-}
-
 async function readCommits(
-  git: SimpleGit,
+  git: GitClient,
   folder: string,
   hashes: string[],
   options: string[] = []
@@ -121,7 +114,7 @@ async function readCommits(
  * such as `--no-replace-objects`.
  */
 export async function signedCommits(
-  git: SimpleGit,
+  git: GitClient,
   hashes: string[],
   options: string[] = []
 ): Promise<Set<string>> {
@@ -129,7 +122,7 @@ export async function signedCommits(
   if (hashes.length === 0) {
     return signed;
   }
-  const objects = await readCommits(git, await folderOf(git), hashes, options);
+  const objects = await readCommits(git, git.folder, hashes, options);
   for (const [id, { type, content }] of objects) {
     if (type === "commit" && signatureFormat(commitHeader(content)) !== null) {
       signed.add(id);
@@ -221,7 +214,7 @@ const UNSIGNED: SignatureCheck = {
  * signature it got no verdict on, as when the signing program is missing or no file names the
  * allowed signers. Newer versions print `undefined` there, and this one is asked again without.
  */
-async function askForVerdict(git: SimpleGit, hash: string, folder: string, timeout: number) {
+async function askForVerdict(git: GitClient, hash: string, folder: string, timeout: number) {
   const ask = (trust: string) =>
     readGitWithTimeout(
       git,
@@ -251,15 +244,12 @@ async function askForVerdict(git: SimpleGit, hash: string, folder: string, timeo
  * after `timeout` milliseconds is stopped and reported as unchecked; nothing on disk changes.
  */
 export async function verifySignature(
-  git: SimpleGit,
+  git: GitClient,
   revision: string,
   timeout = SIGNATURE_TIMEOUT
 ): Promise<{ hash: string; check: SignatureCheck }> {
-  const [folder, named] = await Promise.all([
-    folderOf(git),
-    OBJECT_ID.test(revision) ? revision : resolveCommit(git, revision)
-  ]);
-  let hash = named;
+  const { folder } = git;
+  let hash = OBJECT_ID.test(revision) ? revision : await resolveCommit(git, revision);
   const known = verdicts.get(`${folder}\0${hash}`);
   if (known !== undefined) {
     return { hash, check: known };

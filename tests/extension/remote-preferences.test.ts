@@ -3,7 +3,7 @@ import { rmSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as repositoryActions from "@/backend/actions/repository";
-import { gitClientFactory } from "@/backend/gitClient";
+import { createGit } from "@/backend/gitClient";
 import * as repositoryQueries from "@/backend/queries/repository";
 import { createRepoManager } from "@/backend/repoManager";
 import type { RepositoryQueryData } from "@/backend/types";
@@ -106,9 +106,7 @@ it("keeps preferences when a repository state refresh fails", async () => {
 
 it("does not prune preferences changed while an older state query was running", async () => {
   const { state, saved, manager, hidden } = setup(["missing"]);
-  const snapshot = await repositoryQueries.loadRepositoryState(
-    gitClientFactory(repo, "git").getInstance()
-  );
+  const snapshot = await repositoryQueries.loadRepositoryState(createGit(repo, "git"));
   const pending = Promise.withResolvers<RepositoryQueryData>();
   vi.spyOn(repositoryQueries, "repositoryQuery").mockReturnValueOnce(pending.promise);
   const loading = state();
@@ -123,9 +121,7 @@ it("does not prune preferences changed while an older state query was running", 
 
 it("does not prune preferences for a state query that was cancelled", async () => {
   const { page, state, hidden } = setup(["missing"]);
-  const snapshot = await repositoryQueries.loadRepositoryState(
-    gitClientFactory(repo, "git").getInstance()
-  );
+  const snapshot = await repositoryQueries.loadRepositoryState(createGit(repo, "git"));
   const pending = Promise.withResolvers<RepositoryQueryData>();
   vi.spyOn(repositoryQueries, "repositoryQuery").mockReturnValueOnce(pending.promise);
   const loading = state("cancelled");

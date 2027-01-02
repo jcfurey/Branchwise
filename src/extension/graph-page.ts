@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 
-import { gitClientFactory } from "@/backend/gitClient";
+import { createGit } from "@/backend/gitClient";
 import { createRepoManager, type RepoManager } from "@/backend/repoManager";
 import { serveRpc } from "@/backend/rpcServer";
 import { createGitService } from "@/backend/service";
@@ -29,7 +29,7 @@ import { invalidateWorkspaceScan, listRepos } from "@/extension/workspace-scan";
  * asks for the diffs it restores with a window while it may still be looking for Git itself.
  */
 function clientFor(repo: string) {
-  const make = () => gitClientFactory(repo, extConfig.gitPath()).getInstance();
+  const make = () => createGit(repo, extConfig.gitPath());
   return gitPathSettled()?.then(make) ?? make();
 }
 

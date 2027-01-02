@@ -1,5 +1,4 @@
-import type { SimpleGit } from "simple-git";
-
+import type { GitClient } from "@/backend/gitClient";
 import { cleanPatterns, matchesRemoteBranch, patternMatcher } from "@/shared/branchPatterns";
 import { remoteForRef } from "@/shared/remotes";
 
@@ -52,7 +51,7 @@ function remoteLogArgs(
  * `branchArgs` in place of `--branches`, and `logArgs` after it in place of `--remotes`; a shown
  * branch that a pattern matches is named in `logArgs` on its own.
  */
-export async function remoteVisibility(git: SimpleGit, options: RemoteVisibility) {
+export async function remoteVisibility(git: GitClient, options: RemoteVisibility) {
   const excluded = new Set<string>();
   const hiddenBranches = new Set<string>();
   const showRemotes = options.showRemoteBranches !== false;

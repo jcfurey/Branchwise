@@ -2,9 +2,9 @@ import { lstat, readlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
 import type { RepositoryEffect } from "@/backend/actions/repository";
+import type { GitClient } from "@/backend/gitClient";
 import { loadWorkingTree } from "@/backend/queries/workingTree";
 import type { WorkingTreeGroup } from "@/backend/types";
 import { checkedWorktreePath, literalPath } from "@/backend/utils/history";
@@ -13,12 +13,12 @@ import { checkedWorktreePath, literalPath } from "@/backend/utils/history";
  * Resolve index and HEAD contents to immutable blobs so reopened diffs cannot be stale. The
  * index is named by stage: `:<path>` would read a file named `0:foo` as stage 0 of `foo`.
  */
-async function objectAt(git: SimpleGit, revision: string, file: string) {
+async function objectAt(git: GitClient, revision: string, file: string) {
   return (await git.raw(["rev-parse", "--verify", `${revision || ":0"}:${file}`])).trim();
 }
 
 export async function viewWorkingTreeFile(
-  git: SimpleGit,
+  git: GitClient,
   path: string,
   group: WorkingTreeGroup
 ): Promise<RepositoryEffect> {
@@ -91,7 +91,7 @@ export async function viewWorkingTreeFile(
  * The work tree's own copy of `path`, to open as it is now. A path that is gone, or is a folder
  * there now, is refused, as is one reached through a symbolic link or a nested repository.
  */
-export async function viewCurrentFile(git: SimpleGit, path: string): Promise<RepositoryEffect> {
+export async function viewCurrentFile(git: GitClient, path: string): Promise<RepositoryEffect> {
   const destination = await checkedWorktreePath(git, path);
   const stat = await lstat(destination).catch(() => null);
   if (stat === null || stat.isDirectory()) {

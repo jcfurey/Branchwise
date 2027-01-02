@@ -2,7 +2,6 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { simpleGit } from "simple-git";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createGit } from "@/backend/gitClient";
@@ -44,9 +43,15 @@ beforeEach(() => {
 const load = (repo: string, input: Partial<GraphInput> = {}, gitPath = "git") =>
   loadCommits(createGit(repo, gitPath), { ...history, ...input });
 
-/** The same graph read from Git: nothing is remembered for a client made elsewhere. */
-const fresh = (repo: string, input: Partial<GraphInput> = {}) =>
-  loadCommits(simpleGit(repo), { ...history, ...input });
+/** The same graph read from Git: nothing is remembered while this is set, even to its default. */
+async function fresh(repo: string, input: Partial<GraphInput> = {}) {
+  vi.stubEnv("GIT_REPLACE_REF_BASE", "refs/replace/");
+  try {
+    return await load(repo, input);
+  } finally {
+    vi.stubEnv("GIT_REPLACE_REF_BASE", undefined);
+  }
+}
 
 /**
  * Load the graph, which must read the history again, and check it against a fresh read. Returns

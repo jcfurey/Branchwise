@@ -3,9 +3,7 @@ import { mkdtemp, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import type { SimpleGit } from "simple-git";
-
-import { gitFolderOf, gitProcessOf } from "@/backend/gitClient";
+import type { GitClient } from "@/backend/gitClient";
 import type { ConflictForecastEntry, ConflictForecastScope } from "@/backend/types";
 import { gitVersionAtLeast } from "@/backend/utils/gitVersion";
 import { MERGE_TREE, parseMergeTree, scratchObjectsEnv } from "@/backend/utils/mergeTree";
@@ -54,7 +52,7 @@ const SETS_REMEMBERED = 8;
  * including attribute files yet to be created. Give all comparisons to one Git process without
  * scanning the working tree. For a very wide change the answer is `null`.
  */
-async function mergeAttributes(git: SimpleGit, folder: string, head: string, tips: string[]) {
+async function mergeAttributes(git: GitClient, folder: string, head: string, tips: string[]) {
   const input = tips
     .toSorted()
     .map((tip) => `${head} ${tip}\n`)
@@ -105,8 +103,8 @@ async function mergeAttributes(git: SimpleGit, folder: string, head: string, tip
  * shallow clone, and repository attributes can change how a file is merged. Check
  * those inputs once for the whole forecast, without reading configuration contents.
  */
-async function forecastScope(git: SimpleGit, files: string[], head: string, tips: string[]) {
-  const folder = gitFolderOf(git) ?? (await readDirectory(git));
+async function forecastScope(git: GitClient, files: string[], head: string, tips: string[]) {
+  const folder = git.folder;
   try {
     const folders = await mergeAttributes(git, folder, head, tips);
     if (folders === null) {
@@ -132,7 +130,7 @@ async function forecastScope(git: SimpleGit, files: string[], head: string, tips
       .digest("hex");
   } catch {
     // If the merge settings cannot be checked, do the merges again.
-    gitProcessOf(git)?.abort?.throwIfAborted();
+    git.signal?.throwIfAborted();
     return null;
   }
 }
@@ -144,7 +142,7 @@ async function forecastScope(git: SimpleGit, files: string[], head: string, tips
  * up, a few for every branch after every refresh, and a repository that cannot be written to
  * would have no forecast at all.
  */
-function scratchObjects(git: SimpleGit, objects: string) {
+function scratchObjects(git: GitClient, objects: string) {
   let made: Promise<{ directory: string; cwd: string; env: NodeJS.ProcessEnv }> | undefined;
   const make = async () => {
     const cwd = await readDirectory(git);
@@ -173,7 +171,7 @@ function scratchObjects(git: SimpleGit, objects: string) {
  * cached.
  */
 async function conflictedFiles(
-  git: SimpleGit,
+  git: GitClient,
   head: string,
   tip: string,
   scratch: ReturnType<typeof scratchObjects>,
@@ -204,7 +202,7 @@ async function conflictedFiles(
     return files;
   } catch (error) {
     // A merge stopped because its request was cancelled says nothing about the commits.
-    if (gitProcessOf(git)?.abort?.aborted === true) {
+    if (git.signal?.aborted === true) {
       throw error;
     }
     return null;
@@ -276,7 +274,7 @@ function candidate(row: ListedRef, remote: boolean): Candidate {
  * `<remote>/HEAD` and the branches the graph hides.
  */
 async function remoteCandidates(
-  git: SimpleGit,
+  git: GitClient,
   head: string,
   listed: ListedRef[],
   visibility: RemoteVisibility
@@ -335,7 +333,7 @@ async function remoteCandidates(
  * yet, or when Git is older than 2.38.
  */
 export async function loadConflictForecast(
-  git: SimpleGit,
+  git: GitClient,
   options: RemoteVisibility & { scope: ConflictForecastScope } = { scope: "local" }
 ): Promise<ConflictForecastEntry[]> {
   // `merge-tree --write-tree` came in Git 2.38.
@@ -403,7 +401,7 @@ export async function loadConflictForecast(
   try {
     for (let start = 0; start < tips.length; start += PARALLEL) {
       // A newer request may be running its own merges already.
-      gitProcessOf(git)?.abort?.throwIfAborted();
+      git.signal?.throwIfAborted();
       // A few merges at a time, so that a repository with many branches stays responsive.
       // eslint-disable-next-line no-await-in-loop
       await Promise.all(

@@ -1,6 +1,6 @@
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
+import type { GitClient } from "@/backend/gitClient";
 import {
   LINE_HISTORY_LIMIT,
   lineLogOption,
@@ -56,7 +56,7 @@ type RefTip = { ref: string; name: string; tag: boolean; commit: string };
  * Every visible branch, remote branch and tag that points to a commit, directly or through
  * annotated tags. Branches follow the graph's remote visibility and hidden-branch patterns.
  */
-async function refTips(git: SimpleGit, visibility: RemoteVisibility): Promise<RefTip[]> {
+async function refTips(git: GitClient, visibility: RemoteVisibility): Promise<RefTip[]> {
   const [output, { excluded, hiddenBranches }] = await Promise.all([
     git.raw([
       "for-each-ref",
@@ -117,7 +117,7 @@ function nameMatcher(pattern: string, regex: boolean): (name: string) => boolean
  * when it differs there from every parent. Asked to show named commits without walking on, not
  * every version of Git leaves out the ones that did not change the path.
  */
-async function changingPath(git: SimpleGit, commits: string[], path: string) {
+async function changingPath(git: GitClient, commits: string[], path: string) {
   // Git names a commit once for each parent it differs from there, and a commit without
   // parents once if it has the path.
   const output = await readGitWithInput(
@@ -145,7 +145,7 @@ async function changingPath(git: SimpleGit, commits: string[], path: string) {
 }
 
 export async function loadHistory(
-  git: SimpleGit,
+  git: GitClient,
   filter: HistoryFilter,
   offset: number,
   visibility: RemoteVisibility = {},
@@ -274,7 +274,6 @@ export async function loadHistory(
   if (filter.path && !lines) {
     args.push(literalPath(filter.path));
   }
-  // Read without simple-git, which would refuse text or a file's name that holds an option's.
   const output = commits
     ? await readGitWithInput(git, args, commits.join("\n") + "\n")
     : await readGit(git, args);
@@ -283,7 +282,7 @@ export async function loadHistory(
 }
 
 export async function compareCommits(
-  git: SimpleGit,
+  git: GitClient,
   left: string,
   right: string,
   side: "left" | "right",
@@ -298,7 +297,7 @@ export async function compareCommits(
 }
 
 export async function loadComparison(
-  git: SimpleGit,
+  git: GitClient,
   left: string,
   right: string,
   mergeBase: boolean
@@ -348,7 +347,7 @@ export function reflogAction(message: string): { action: string; detail: string 
 }
 
 /** HEAD and the local branches: the refs whose reflog can be shown on its own. */
-async function reflogRefs(git: SimpleGit) {
+async function reflogRefs(git: GitClient) {
   const branches = await git.raw(["for-each-ref", "--format=%(refname)", "refs/heads/"]);
   return ["HEAD", ...branches.split("\n").filter(Boolean)];
 }
@@ -357,7 +356,7 @@ async function reflogRefs(git: SimpleGit) {
  * Revision arguments that leave out every commit a branch, tag, remote branch or HEAD reaches.
  * Other namespaces, such as the Safety Net's backups, do not count as reaching a commit.
  */
-export async function notReachedArgs(git: SimpleGit) {
+export async function notReachedArgs(git: GitClient) {
   const head = (await git.raw(["rev-parse", "--verify", "--quiet", "HEAD"]).catch(() => "")).trim();
   return ["--not", "--branches", "--tags", "--remotes", ...(head ? [head] : [])];
 }
@@ -366,7 +365,7 @@ export async function notReachedArgs(git: SimpleGit) {
  * The commits among `hashes` that no branch, tag, remote branch or HEAD reaches: work that only
  * the reflog still remembers.
  */
-async function unreachableCommits(git: SimpleGit, hashes: string[]) {
+async function unreachableCommits(git: GitClient, hashes: string[]) {
   if (hashes.length === 0) {
     return new Set<string>();
   }
@@ -384,7 +383,7 @@ async function unreachableCommits(git: SimpleGit, hashes: string[]) {
  * `lostOnly` to commits that only the reflog still reaches. Each entry says whether it is one.
  */
 export async function loadReflog(
-  git: SimpleGit,
+  git: GitClient,
   query: { offset: number; ref?: string; action?: string; text?: string; lostOnly?: boolean }
 ): Promise<{ entries: ReflogEntry[]; more: boolean; refs: string[]; actions: string[] }> {
   const offset = pageOffset(query.offset);
@@ -468,7 +467,7 @@ export async function loadReflog(
   };
 }
 
-export async function sourceFile(git: SimpleGit, source: string, file: string) {
+export async function sourceFile(git: GitClient, source: string, file: string) {
   const hash = await resolveCommit(git, source);
   const line = await git.raw(["ls-tree", "-z", hash, "--", literalPath(file)]);
   const match = /^(100644|100755|120000) blob ([a-f0-9]{40,64})\t/.exec(line);
@@ -479,7 +478,7 @@ export async function sourceFile(git: SimpleGit, source: string, file: string) {
 }
 
 export async function loadRestorePlan(
-  git: SimpleGit,
+  git: GitClient,
   source: string,
   sourcePath: string,
   destination: string
@@ -508,7 +507,7 @@ export async function loadRestorePlan(
   };
 }
 
-export async function loadStagedPlan(git: SimpleGit, target: string): Promise<StagedPlan> {
+export async function loadStagedPlan(git: GitClient, target: string): Promise<StagedPlan> {
   const [head, hash] = await Promise.all([resolveCommit(git, "HEAD"), resolveCommit(git, target)]);
   if ((await git.raw(["merge-base", head, hash])).trim() !== hash) {
     throw new Error(l10n.t("Choose a commit on the current branch to fix up."));
@@ -525,7 +524,7 @@ export async function loadStagedPlan(git: SimpleGit, target: string): Promise<St
   return { head, target: hash, tree: (await git.raw(["write-tree"])).trim(), files };
 }
 
-export async function loadBatchPlan(git: SimpleGit, hashes: string[]): Promise<BatchPlan> {
+export async function loadBatchPlan(git: GitClient, hashes: string[]): Promise<BatchPlan> {
   if (hashes.length === 0 || hashes.length > 100 || new Set(hashes).size !== hashes.length) {
     throw new Error(l10n.t("Select between 1 and 100 distinct commits."));
   }
@@ -553,7 +552,7 @@ export async function loadBatchPlan(git: SimpleGit, hashes: string[]): Promise<B
 
 /** `dateType` is the date that the rows of a history show. */
 export async function historyQuery(
-  git: SimpleGit,
+  git: GitClient,
   query: Exclude<HistoryQuery, { kind: "workspace" }>,
   dateType?: DateType
 ): Promise<HistoryQueryData> {

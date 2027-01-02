@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
+import type { GitClient } from "@/backend/gitClient";
 import type { AbsorbHunk, AbsorbPlan, AbsorbReason } from "@/backend/types";
 import { loadFilePatches } from "@/backend/utils/filePatches";
 import { headBranchName } from "@/backend/utils/refs";
 import { readBlob } from "@/backend/utils/runGit";
+import { readStatus } from "@/backend/utils/status";
 import { resolveCommit } from "@/backend/utils/validation";
 import { subjectOf } from "@/shared/autosquash";
 
@@ -54,7 +55,7 @@ const REGULAR_FILE = new Set(["100644", "100755"]);
  * or the repository's main local branch already has are left out. The walk stops before a merge,
  * which the rebase folding the fixups in would flatten, and after `ABSORB_LIMIT` commits.
  */
-async function loadCandidates(git: SimpleGit, branch: string, head: string) {
+async function loadCandidates(git: GitClient, branch: string, head: string) {
   // `--verify --quiet` prints nothing when there is no upstream, or it is gone.
   const upstream = (
     await git
@@ -105,7 +106,7 @@ async function loadCandidates(git: SimpleGit, branch: string, head: string) {
 }
 
 /** The staged files, renames included, with their modes and blobs. */
-async function loadEntries(git: SimpleGit): Promise<{ raw: string; entries: StagedEntry[] }> {
+async function loadEntries(git: GitClient): Promise<{ raw: string; entries: StagedEntry[] }> {
   const raw = await git.raw([
     "diff",
     "--cached",
@@ -209,7 +210,7 @@ function blamedLines(hunk: AbsorbHunk, lineCount: number) {
  * older lines name it or another commit outside the branch's own, which is all they need to say.
  */
 async function blame(
-  git: SimpleGit,
+  git: GitClient,
   path: string,
   lines: number[],
   head: string,
@@ -268,7 +269,7 @@ function classify(owners: string[], candidates: Map<string, Candidate>) {
  * Split the staged changes into hunks and find, for each, the one commit of the branch's own
  * that last changed its lines, as `git blame` tells. Reads only: nothing on disk changes.
  */
-export async function analyzeAbsorb(git: SimpleGit): Promise<AbsorbAnalysis> {
+export async function analyzeAbsorb(git: GitClient): Promise<AbsorbAnalysis> {
   // `symbolic-ref --quiet` prints nothing for a detached HEAD.
   const branch = await headBranchName(git).catch(() => "");
   if (branch === "") {
@@ -281,7 +282,7 @@ export async function analyzeAbsorb(git: SimpleGit): Promise<AbsorbAnalysis> {
   const [{ raw, entries }, commits, status] = await Promise.all([
     loadEntries(git),
     loadCandidates(git, branch, head),
-    git.status()
+    readStatus(git)
   ]);
   if (entries.length === 0) {
     throw new Error(l10n.t("Stage the changes to absorb first."));
@@ -354,7 +355,7 @@ export async function analyzeAbsorb(git: SimpleGit): Promise<AbsorbAnalysis> {
       left,
       base: oldest?.parent ?? null,
       // Anything in the work tree column, an untracked file included, would stop the rebase.
-      clean: left.length === 0 && status.files.every((file) => file.working_dir === " ")
+      clean: left.length === 0 && status.files.every((file) => file.workTree === " ")
     },
     files,
     whole,
@@ -383,6 +384,6 @@ function publicHunk({ path, oldStart, oldLines, newStart, newLines }: AbsorbHunk
 }
 
 /** Which staged hunks would go into which commit, and which would stay staged. Reads only. */
-export async function loadAbsorbPlan(git: SimpleGit): Promise<AbsorbPlan> {
+export async function loadAbsorbPlan(git: GitClient): Promise<AbsorbPlan> {
   return (await analyzeAbsorb(git)).plan;
 }

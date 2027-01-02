@@ -22,7 +22,7 @@ const fake = vi.hoisted(() => ({
   disposed: [] as string[],
   registrations: [] as { scheme: string; provider: unknown }[],
   fileRegistrations: [] as { scheme: string; provider: unknown; options: unknown }[],
-  gitClientFactory: vi.fn()
+  createGit: vi.fn()
 }));
 
 const tracked = (name: string) => ({ dispose: () => fake.disposed.push(name) });
@@ -53,9 +53,14 @@ vi.mock("vscode", () => ({
 }));
 
 vi.mock("@/extension/watchers/git-repo.watcher");
+vi.mock(import("@/backend/utils/runGit"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  readBytesWithInput: () => Promise.reject(new Error("no batch")),
+  readGitBytes: async () => Buffer.from("content")
+}));
 vi.mock("@/backend/gitClient", () => ({
-  gitClientFactory: fake.gitClientFactory.mockImplementation(() => ({
-    getInstance: () => ({ showBuffer: async () => Buffer.from("content") })
+  createGit: fake.createGit.mockImplementation(() => ({
+    showBuffer: async () => Buffer.from("content")
   }))
 }));
 
@@ -165,7 +170,7 @@ describe("creating the graph pages", () => {
     expect(fake.registrations[0]!.scheme).toBe("branchwise");
     expect(fake.registrations[0]!.provider).toBeInstanceOf(DiffDocProvider);
     expect(ctx.subscriptions).toHaveLength(1);
-    expect(fake.gitClientFactory).not.toHaveBeenCalled();
+    expect(fake.createGit).not.toHaveBeenCalled();
   });
 
   test("registers one provider for the files of previews, which cannot be written", () => {
@@ -196,15 +201,15 @@ describe("creating the graph pages", () => {
     const provider = fake.registrations[0]!.provider as DiffDocProvider;
 
     expect(await provider.provideTextDocumentContent(documentUri("/repo/a", "1"))).toBe("content");
-    expect(fake.gitClientFactory).toHaveBeenCalledExactlyOnceWith("/repo/a", extConfig.gitPath());
+    expect(fake.createGit).toHaveBeenCalledExactlyOnceWith("/repo/a", extConfig.gitPath());
 
     // Unsaved and not opened this session: no Git at all.
     expect(await provider.provideTextDocumentContent(documentUri("/repo/b", "2"))).toBe("");
-    expect(fake.gitClientFactory).toHaveBeenCalledOnce();
+    expect(fake.createGit).toHaveBeenCalledOnce();
 
     fake.gitPath = "/opt/other/git";
     await provider.provideTextDocumentContent(documentUri("/repo/a", "3"));
-    expect(fake.gitClientFactory).toHaveBeenLastCalledWith("/repo/a", "/opt/other/git");
+    expect(fake.createGit).toHaveBeenLastCalledWith("/repo/a", "/opt/other/git");
   });
 });
 
@@ -226,7 +231,7 @@ describe("a diff restored with the window", () => {
     try {
       expect(await text).toBe("content");
       expect(Buffer.from(await bytes).toString()).toBe("content");
-      expect(fake.gitClientFactory.mock.calls).toEqual([
+      expect(fake.createGit.mock.calls).toEqual([
         ["/repo/a", "/program files/git"],
         ["/repo/a", "/program files/git"]
       ]);
@@ -254,7 +259,7 @@ describe("attaching a panel", () => {
 
     fake.gitPath = "/opt/other/git";
     void second.request("git.remotes", { repo: "/repo/a", branchName: null });
-    expect(fake.gitClientFactory).toHaveBeenCalledExactlyOnceWith(
+    expect(fake.createGit).toHaveBeenCalledExactlyOnceWith(
       "/repo/a",
       "/opt/other/git",
       expect.any(AbortSignal)
@@ -353,9 +358,9 @@ describe("attaching a panel", () => {
     const attached = pages.attach(view.panel, () => {});
     // A read that goes on until something stops it.
     const getRemotes = () => new Promise(() => {});
-    fake.gitClientFactory.mockReturnValueOnce({ getInstance: () => ({ getRemotes }) });
+    fake.createGit.mockReturnValueOnce({ getRemotes });
     void view.request("git.remotes", { repo: "/repo/a", branchName: null });
-    const signal = fake.gitClientFactory.mock.lastCall![2] as AbortSignal;
+    const signal = fake.createGit.mock.lastCall![2] as AbortSignal;
     expect(signal.aborted).toBe(false);
     fake.disposed.length = 0;
 

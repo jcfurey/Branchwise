@@ -3,9 +3,8 @@ import os from "node:os";
 import path from "node:path";
 
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
-import { gitProcessOf } from "@/backend/gitClient";
+import type { GitClient } from "@/backend/gitClient";
 import type { ReplayForecast, ReplayForecastQuery } from "@/backend/types";
 import { gitVersionAtLeast } from "@/backend/utils/gitVersion";
 import { MERGE_TREE, parseMergeTree, scratchObjectsEnv } from "@/backend/utils/mergeTree";
@@ -59,7 +58,7 @@ const THROWAWAY_IDENTITY = {
  * the repository. Nothing is written to the repository at all, not even unreachable objects.
  */
 async function withScratchObjects<T>(
-  git: SimpleGit,
+  git: GitClient,
   replay: (replayer: Replayer) => Promise<T>
 ): Promise<T> {
   const objects = (
@@ -70,7 +69,7 @@ async function withScratchObjects<T>(
   const env = { ...scratchObjectsEnv(scratch, objects), ...THROWAWAY_IDENTITY };
   const read = async (args: string[], codes = [0]) => {
     // Each command is short, so a cancelled request stops before its next one.
-    gitProcessOf(git)?.abort?.throwIfAborted();
+    git.signal?.throwIfAborted();
     return readGitCode(git, args, codes, { env, cwd });
   };
   const commit = async (tree: string, parents: string[]) => {
@@ -287,7 +286,7 @@ function parseCommits(output: string): Commit[] {
 }
 
 /** The commits `git rebase onto` would consider, oldest first, or `null` when too many. */
-async function branchCommits(git: SimpleGit, onto: string, head: string) {
+async function branchCommits(git: GitClient, onto: string, head: string) {
   const count = Number(
     (
       await git.raw([
@@ -319,7 +318,7 @@ async function branchCommits(git: SimpleGit, onto: string, head: string) {
 }
 
 /** `hashes` in the order given, each with its parents and subject. */
-async function listedCommits(git: SimpleGit, hashes: string[]) {
+async function listedCommits(git: GitClient, hashes: string[]) {
   const commits = parseCommits(
     await git.raw([
       "log",
@@ -360,7 +359,7 @@ async function remembered(key: string, complete: boolean, work: () => Promise<Re
  * how the user resolves the first. Needs `merge-tree --merge-base`, which came in Git 2.40.
  */
 export async function loadReplayForecast(
-  git: SimpleGit,
+  git: GitClient,
   query: ReplayForecastQuery
 ): Promise<ReplayForecast> {
   if (!(await gitVersionAtLeast(git, 2, 40))) {

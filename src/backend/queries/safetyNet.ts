@@ -2,8 +2,8 @@ import { readdir } from "node:fs/promises";
 import path from "node:path";
 
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
+import type { GitClient } from "@/backend/gitClient";
 import { notReachedArgs } from "@/backend/queries/history";
 import {
   gitDirectory,
@@ -42,7 +42,7 @@ export async function commonDirectory(directory: string) {
 }
 
 /** Stable across a move of the repository or its linked worktree. */
-export async function safetyWorktree(git: SimpleGit) {
+export async function safetyWorktree(git: GitClient) {
   const directory = await gitDirectory(git);
   const common = await commonDirectory(directory);
   return path.relative(common, directory).split(path.sep).join("/") || ".";
@@ -53,7 +53,7 @@ export async function safetyWorktree(git: SimpleGit) {
  * with the repository rather than with one VS Code profile, every worktree shares it, and
  * deleting the repository deletes it.
  */
-export async function safetyJournalFile(git: SimpleGit) {
+export async function safetyJournalFile(git: GitClient) {
   return path.join(await commonDirectory(await gitDirectory(git)), "branchwise", "safety-net.json");
 }
 
@@ -61,7 +61,7 @@ export async function safetyJournalFile(git: SimpleGit) {
  * The recorded actions, oldest first. A journal that is missing or cannot be read counts as
  * empty; the backup refs stay until they are pruned by age.
  */
-export async function readSafetyJournal(git: SimpleGit): Promise<SafetyRecord[]> {
+export async function readSafetyJournal(git: GitClient): Promise<SafetyRecord[]> {
   const text = await readOptional(await safetyJournalFile(git));
   if (text === null) {
     return [];
@@ -134,7 +134,7 @@ export function safetyTitle(record: Pick<SafetyRecord, "kind" | "subject" | "det
 }
 
 /** Only a pending record whose own worktree still has the operation can be continued. */
-async function pendingOperations(git: SimpleGit, records: SafetyRecord[]) {
+async function pendingOperations(git: GitClient, records: SafetyRecord[]) {
   const owners = new Set(
     records.filter((record) => record.state === "pending").map((record) => record.worktree)
   );
@@ -179,7 +179,7 @@ async function pendingOperations(git: SimpleGit, records: SafetyRecord[]) {
  * The newest `limit` commits that only backups below `namespace` still reach, by the record that
  * keeps them. `reached` are the arguments that leave out what other refs reach.
  */
-async function readLost(git: SimpleGit, namespace: string, limit: number, reached: string[]) {
+async function readLost(git: GitClient, namespace: string, limit: number, reached: string[]) {
   const byRecord = new Map<string, LostCommit[]>();
   const output = await git
     .raw([
@@ -217,7 +217,7 @@ async function readLost(git: SimpleGit, namespace: string, limit: number, reache
  * The commits that only the Safety Net's backups still reach, by the record that keeps them. A
  * commit two records keep is listed under one of them, or under both when they are read apart.
  */
-async function lostCommits(git: SimpleGit, records: SafetyRecord[]) {
+async function lostCommits(git: GitClient, records: SafetyRecord[]) {
   const reached = await notReachedArgs(git);
   const byRecord = await readLost(git, BACKUP_NAMESPACE, LOST_LIMIT, reached);
   const read = [...byRecord.values()].reduce((sum, commits) => sum + commits.length, 0);
@@ -246,7 +246,7 @@ async function lostCommits(git: SimpleGit, records: SafetyRecord[]) {
  * commit is not enough to identify it. Older journals without an owner are unambiguous
  * only when this is the sole worktree. Resolve the owner once per list, and only if needed.
  */
-export async function foreignDetachedRecords(git: SimpleGit, records: SafetyRecord[]) {
+export async function foreignDetachedRecords(git: GitClient, records: SafetyRecord[]) {
   const detached = records.filter((record) =>
     record.changes.some((change) => change.ref === "HEAD")
   );
@@ -267,7 +267,7 @@ export async function foreignDetachedRecords(git: SimpleGit, records: SafetyReco
 }
 
 /** The recorded actions, newest first, with the commits each one left unreachable. */
-export async function loadSafetyNet(git: SimpleGit): Promise<SafetyNetEntry[]> {
+export async function loadSafetyNet(git: GitClient): Promise<SafetyNetEntry[]> {
   const records = await readSafetyJournal(git);
   const lost = await lostCommits(git, records);
   const [operations, foreign] = await Promise.all([
@@ -295,7 +295,7 @@ export async function loadSafetyNet(git: SimpleGit): Promise<SafetyNetEntry[]> {
  * The newest action Undo can put back. Undone and record-only actions are passed over; an
  * unfinished one stops the search, since what came before it may since have changed.
  */
-export async function loadSafetyUndo(git: SimpleGit): Promise<SafetyUndo | null> {
+export async function loadSafetyUndo(git: GitClient): Promise<SafetyUndo | null> {
   const records = await readSafetyJournal(git);
   const record = records.findLast(
     (item) => item.state !== "undone" && !(item.state === "done" && !item.undoable)

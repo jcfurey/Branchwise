@@ -24,7 +24,7 @@ vi.mock("vscode", () => ({
   window: { showInformationMessage: host.info, showErrorMessage: host.error }
 }));
 vi.mock("@/backend/gitClient", () => ({
-  gitClientFactory: () => ({ getInstance: () => ({}) })
+  createGit: () => ({})
 }));
 vi.mock("@/backend/actions/repository", () => ({ runRepositoryAction: vi.fn() }));
 vi.mock("@/extension/watchers/git-repo.watcher");

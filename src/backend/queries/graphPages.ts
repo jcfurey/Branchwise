@@ -2,9 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
-import type { SimpleGit } from "simple-git";
-
-import { gitFolderOf, gitProcessOf } from "@/backend/gitClient";
+import type { GitClient } from "@/backend/gitClient";
 import type { GitLogEntry } from "@/backend/types";
 
 /**
@@ -52,7 +50,7 @@ async function dotGitOf(folder: string) {
  * where they are, and again when `.git` has changed, as when a submodule's moves into its
  * superproject.
  */
-async function findGraftFiles(git: SimpleGit, folder: string) {
+async function findGraftFiles(git: GitClient, folder: string) {
   const dotGit = await dotGitOf(folder);
   const known = graftFiles.get(folder);
   if (dotGit !== null && known?.dotGit === dotGit) {
@@ -89,10 +87,10 @@ async function readVersion(file: string) {
  * they cannot be read or the environment has Git look elsewhere, for shallow history or for the
  * refs that replace commits. The same text twice means that nobody wrote to them in between.
  */
-export async function graftState(git: SimpleGit): Promise<string | null> {
-  const folder = gitFolderOf(git);
+export async function graftState(git: GitClient): Promise<string | null> {
+  const folder = git.folder;
   const { GIT_SHALLOW_FILE: shallow, GIT_REPLACE_REF_BASE: replace } = process.env;
-  if (folder === undefined || shallow !== undefined || replace !== undefined) {
+  if (shallow !== undefined || replace !== undefined) {
     return null;
   }
   try {
@@ -113,17 +111,17 @@ export async function graftState(git: SimpleGit): Promise<string | null> {
  * have ruled out. With `grafts` null, the page is read and not remembered.
  */
 export async function graphPage(
-  git: SimpleGit,
+  git: GitClient,
   request: string[],
   grafts: string | null,
   read: () => Promise<GitLogEntry[]>
 ): Promise<GraphPage> {
-  const folder = gitFolderOf(git);
-  if (folder === undefined || grafts === null) {
+  const folder = git.folder;
+  if (grafts === null) {
     return { entries: await read() };
   }
   const key = createHash("sha256")
-    .update(JSON.stringify([gitProcessOf(git)?.gitPath, request, grafts]))
+    .update(JSON.stringify([git.gitPath, request, grafts]))
     .digest("hex");
   const known = pages.get(folder);
   if (known?.key === key) {

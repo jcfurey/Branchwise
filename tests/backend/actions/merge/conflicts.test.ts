@@ -69,22 +69,20 @@ async function rejectionOf(promise: Promise<unknown>) {
 
 /** Both merge actions report a stopped merge by Git's state, whatever `executable` prints. */
 async function expectConflictsRecognised(executable: string) {
-  const branchMerge = mergeBranch(
-    createGit(repo, executable),
-    { branchName: "topic", createNewCommit: true },
-    executable
-  );
+  const branchMerge = mergeBranch(createGit(repo, executable), {
+    branchName: "topic",
+    createNewCommit: true
+  });
   expect((await rejectionOf(branchMerge)).message).toBe(STOPPED_ON_CONFLICTS);
   expect(mergeInProgress()).toBe(true);
 
   git(["merge", "--abort"], repo);
   expect(mergeInProgress()).toBe(false);
 
-  const commitMerge = mergeCommit(
-    createGit(repo, executable),
-    { commitHash: gitOutput(["rev-parse", "refs/heads/topic"], repo), createNewCommit: false },
-    executable
-  );
+  const commitMerge = mergeCommit(createGit(repo, executable), {
+    commitHash: gitOutput(["rev-parse", "refs/heads/topic"], repo),
+    createNewCommit: false
+  });
   expect((await rejectionOf(commitMerge)).message).toBe(STOPPED_ON_CONFLICTS);
   expect(mergeInProgress()).toBe(true);
 }
@@ -109,7 +107,7 @@ describe("a merge that fails for another reason", () => {
     fs.writeFileSync(path.join(repo, "f"), "uncommitted");
 
     const error = await rejectionOf(
-      mergeBranch(createGit(repo, "git"), { branchName: "topic", createNewCommit: true }, "git")
+      mergeBranch(createGit(repo, "git"), { branchName: "topic", createNewCommit: true })
     );
 
     expect(error.message).not.toContain("The merge stopped on conflicts");

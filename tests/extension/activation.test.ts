@@ -4,17 +4,17 @@ import path from "node:path";
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { runProcess } from "@/backend/utils/gitProcess";
 import { DiffDocProvider } from "@/extension/diff-doc-provider";
 import { DiffFileProvider } from "@/extension/diff-file-provider";
 
 const mocks = vi.hoisted(() => ({
   disposable: () => ({ dispose: () => {} }),
   registerCommand: vi.fn(),
-  simpleGit: vi.fn(),
   folders: undefined as { uri: { scheme: string; fsPath: string } }[] | undefined
 }));
 
-vi.mock("simple-git", () => ({ simpleGit: mocks.simpleGit }));
+vi.mock(import("@/backend/utils/gitProcess"), { spy: true });
 vi.mock("vscode", () => {
   const { disposable } = mocks;
   return {
@@ -99,7 +99,7 @@ async function activate(saved: Record<string, unknown> = {}) {
 it("registers every contributed command in a window without a folder", async () => {
   mocks.folders = undefined;
   expect(await activate()).toEqual(COMMANDS.toSorted());
-  expect(mocks.simpleGit).not.toHaveBeenCalled();
+  expect(runProcess).not.toHaveBeenCalled();
 });
 
 it("activates without running Git when the saved last repository was deleted", async () => {
@@ -110,7 +110,7 @@ it("activates without running Git when the saved last repository was deleted", a
     repoStates: { [deleted]: { columnWidths: null } }
   });
   expect(commands).toEqual(COMMANDS.toSorted());
-  expect(mocks.simpleGit).not.toHaveBeenCalled();
+  expect(runProcess).not.toHaveBeenCalled();
 });
 
 it("removes the avatar cache that earlier versions kept", async () => {

@@ -20,17 +20,16 @@ vi.mock("@/backend/gitClient", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/backend/gitClient")>();
   return {
     ...actual,
-    gitClientFactory: (...args: Parameters<typeof actual.gitClientFactory>) => {
+    createGit: (...args: Parameters<typeof actual.createGit>) => {
       reads.repos.push(args[0]);
-      const factory = actual.gitClientFactory(...args);
-      const client = factory.getInstance();
+      const client = actual.createGit(...args);
       const raw = client.raw.bind(client);
       client.raw = (async (command: string[]) => {
         const output = await raw(command);
         await reads.after?.(args[0], command);
         return output;
       }) as typeof client.raw;
-      return { ...factory, getInstance: () => client };
+      return client;
     }
   };
 });

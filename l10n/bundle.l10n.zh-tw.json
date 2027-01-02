@@ -4,6 +4,7 @@
   "Deleted by {0}": "由 {0} 刪除",
   "Another Git operation is running in this repository. Wait for it to finish.": "此儲存庫中已有另一個 Git 操作正在執行，請等待其完成。",
   "The Git operation was cancelled.": "Git 操作已取消。",
+  "The folder {0} does not exist.": "資料夾 {0} 不存在。",
   "Undo Restore": "撤銷這次還原",
   "Restored {0}. Its previous contents are kept in Git until its next garbage collection.": "已還原 {0}。Git 會保留原本的內容，直到下次清理未使用的物件。",
   "Save or revert the unsaved changes to {0} in the editor first; saving them later would undo the restore.": "請先在編輯器中儲存或捨棄對 {0} 尚未儲存的變更。若稍後才儲存，會覆寫還原的內容。",

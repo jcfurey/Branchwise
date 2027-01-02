@@ -1,6 +1,4 @@
-import type { SimpleGit } from "simple-git";
-
-import { gitFolderOf } from "@/backend/gitClient";
+import type { GitClient } from "@/backend/gitClient";
 import type { GitRef, RefTarget } from "@/backend/types";
 import { readGitWithInput } from "@/backend/utils/runGit";
 import { nestedTagCommits } from "@/backend/utils/tags";
@@ -19,7 +17,7 @@ const NAMESPACES: ReadonlyArray<readonly [prefix: string, type: GitRef["type"]]>
 const mayBeEncoded = (subject: string) => subject.includes("\uFFFD") || subject.includes("\u001B");
 
 /** The subject of each of `commits` in UTF-8, whatever encoding its message is stored in. */
-async function subjectsOf(git: SimpleGit, commits: ReadonlySet<string>) {
+async function subjectsOf(git: GitClient, commits: ReadonlySet<string>) {
   const subjects = new Map<string, string>();
   if (commits.size === 0) {
     return subjects;
@@ -28,7 +26,7 @@ async function subjectsOf(git: SimpleGit, commits: ReadonlySet<string>) {
     git,
     ["log", "--no-walk=unsorted", "--stdin", "--format=%H%x00%s"],
     [...commits].join("\n") + "\n",
-    { cwd: gitFolderOf(git) }
+    { cwd: git.folder }
   );
   for (const line of output.split("\n")) {
     const [hash = "", subject = ""] = line.split("\0");
@@ -42,7 +40,7 @@ async function subjectsOf(git: SimpleGit, commits: ReadonlySet<string>) {
  * for Go to. Each group comes in that order, the most recently made first. Symbolic refs such as
  * `origin/HEAD` are left out, and so are tags of anything but a commit, which have no row.
  */
-export async function loadRefTargets(git: SimpleGit): Promise<RefTarget[]> {
+export async function loadRefTargets(git: GitClient): Promise<RefTarget[]> {
   // An annotated tag names the tag object; the `*` fields describe the object it points to.
   const text = await git.raw([
     "for-each-ref",

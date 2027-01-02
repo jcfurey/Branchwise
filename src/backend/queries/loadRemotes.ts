@@ -1,32 +1,31 @@
-import type { SimpleGit } from "simple-git";
-
+import type { GitClient } from "@/backend/gitClient";
 import type { RemoteSettings } from "@/backend/types";
+import { readConfig, remoteNames } from "@/backend/utils/config";
 
+/** The remotes, and where `branchName`, when one is given, pulls from and pushes to. */
 export async function loadRemotes(
-  git: SimpleGit,
+  git: GitClient,
   branchName: string | null
 ): Promise<RemoteSettings> {
-  const remotes = (await git.getRemotes()).map((remote) => remote.name).toSorted();
-  if (branchName === null) {
-    return {
-      remotes,
-      upstream: null,
-      pushRemote: (await git.getConfig("remote.pushDefault")).value
-    };
-  }
-  const [remote, merge, branchPushRemote, pushDefault] = await Promise.all([
-    git.getConfig(`branch.${branchName}.remote`),
-    git.getConfig(`branch.${branchName}.merge`),
-    git.getConfig(`branch.${branchName}.pushRemote`),
-    git.getConfig("remote.pushDefault")
+  const [names, settings] = await Promise.all([
+    remoteNames(git),
+    readConfig(git, "^(remote\\.pushdefault|branch\\..*\\.(remote|merge|pushremote))$")
   ]);
+  const remotes = names.toSorted();
+  const last = (key: string) => settings.get(key)?.at(-1) ?? null;
+  const pushDefault = last("remote.pushdefault");
+  if (branchName === null) {
+    return { remotes, upstream: null, pushRemote: pushDefault };
+  }
+  const remote = last(`branch.${branchName}.remote`);
+  const merge = last(`branch.${branchName}.merge`);
   const upstream =
-    remote.value !== null && merge.value?.startsWith("refs/heads/")
-      ? { remote: remote.value, branchName: merge.value.slice("refs/heads/".length) }
+    remote !== null && merge?.startsWith("refs/heads/")
+      ? { remote, branchName: merge.slice("refs/heads/".length) }
       : null;
   return {
     remotes,
     upstream,
-    pushRemote: branchPushRemote.value ?? pushDefault.value ?? upstream?.remote ?? null
+    pushRemote: last(`branch.${branchName}.pushremote`) ?? pushDefault ?? upstream?.remote ?? null
   };
 }

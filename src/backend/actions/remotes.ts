@@ -1,7 +1,6 @@
 import * as l10n from "@vscode/l10n";
-import type { SimpleGit } from "simple-git";
 
-import { writeLocalConfig } from "@/backend/gitClient";
+import type { GitClient } from "@/backend/gitClient";
 import type { RepositoryAction } from "@/backend/types";
 import { runGit } from "@/backend/utils/runGit";
 import {
@@ -26,7 +25,7 @@ type RemoteAction = Extract<
   }
 >;
 
-async function requireRemoteName(git: SimpleGit, name: string) {
+async function requireRemoteName(git: GitClient, name: string) {
   await requireRefName(
     git,
     "refs/remotes/",
@@ -41,24 +40,24 @@ function requireUrl(url: string) {
   }
 }
 
-async function replaceConfig(git: SimpleGit, key: string, values: string[]) {
-  const existing = await git.getConfig(key, "local");
+async function replaceConfig(git: GitClient, key: string, values: string[]) {
+  const existing = await git.raw(["config", "--local", "--null", "--get-all", key]);
   if (values.length === 0) {
-    if (existing.values.length > 0) {
-      await writeLocalConfig(git, "--unset-all", key);
+    if (existing !== "") {
+      await git.raw(["config", "--local", "--unset-all", key]);
     }
     return;
   }
-  await writeLocalConfig(git, "--replace-all", key, values[0]!);
+  await git.raw(["config", "--local", "--replace-all", key, values[0]!]);
   for (const value of values.slice(1)) {
     // Git config writes share config.lock and must preserve URL order.
     // eslint-disable-next-line no-await-in-loop
-    await writeLocalConfig(git, "--add", key, value);
+    await git.raw(["config", "--local", "--add", key, value]);
   }
 }
 
 /** Point the repository's push defaults that name `oldName` at `newName`, or remove them. */
-async function updatePushDefaults(git: SimpleGit, oldName: string, newName: string | null) {
+async function updatePushDefaults(git: GitClient, oldName: string, newName: string | null) {
   // One read for every branch; Git prints each key and value, then NUL.
   const settings = await git
     .raw([
@@ -86,7 +85,7 @@ async function updatePushDefaults(git: SimpleGit, oldName: string, newName: stri
   }
 }
 
-export async function manageRemote(git: SimpleGit, action: RemoteAction) {
+export async function manageRemote(git: GitClient, action: RemoteAction) {
   switch (action.kind) {
     case "addRemote":
       await requireRemoteName(git, action.name);

@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 
 import type { RepositoryEffect } from "@/backend/actions/repository";
-import { gitClientFactory } from "@/backend/gitClient";
+import { createGit } from "@/backend/gitClient";
 import { encodeDiffBlobUri, encodeDiffDocUri } from "@/extension/diff-doc-provider";
 import { asFileUri } from "@/extension/diff-file-provider";
 import { previewKind } from "@/extension/file-preview";
@@ -130,7 +130,7 @@ export async function openCommitDiff(request: DiffRequest, gitPath: string) {
   const right = { ...sideAt(repo, newFilePath, commitHash), exists: type !== "D" };
   try {
     if (isImageChange(request)) {
-      await openImageDiff(gitClientFactory(repo, gitPath).getInstance(), {
+      await openImageDiff(createGit(repo, gitPath), {
         commit: commitHash,
         oldFilePath,
         newFilePath,
