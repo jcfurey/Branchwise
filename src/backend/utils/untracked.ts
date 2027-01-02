@@ -4,6 +4,7 @@ import path from "node:path";
 import * as l10n from "@vscode/l10n";
 
 import type { GitClient } from "@/backend/gitClient";
+import { parseRawDiff } from "@/backend/utils/filePatches";
 import { readGitWithInput } from "@/backend/utils/runGit";
 
 /** How many paths one Git process is asked about, which keeps its command line short. */
@@ -163,15 +164,11 @@ export async function untrackedInTheWay(
       ...(operation === "hard" ? ["-t", "--stage"] : [])
     ])
   ]);
-  const fields = diff.split("\0");
-  let written: string[] = [];
-  const submodules = new Set<string>();
-  for (let index = 0; index + 1 < fields.length; index += 2) {
-    written.push(fields[index + 1]!);
-    if (fields[index]!.startsWith(":160000 ")) {
-      submodules.add(fields[index + 1]!);
-    }
-  }
+  const changed = parseRawDiff(diff);
+  let written = changed.map((file) => file.path);
+  const submodules = new Set(
+    changed.filter((file) => file.srcMode === "160000").map((file) => file.path)
+  );
   if (operation === "merge" && written.length > 0) {
     // If our branch removed a file and the other side never changed it, the merge
     // respects the deletion. A private copy there is safe. Without a unique merge
@@ -474,16 +471,14 @@ export async function untrackedInChanges(
     ],
     changes.map((change) => change.join(" ")).join("\n") + "\n"
   );
-  const fields = output.split("\0");
   const written = new Set<string>();
   const replaced = new Set<string>();
   const submodules = new Set<string>();
-  for (let index = 0; index + 1 < fields.length; index += 2) {
-    const file = fields[index + 1]!;
-    const modes = fields[index]!.slice(1).split(" ", 2);
+  for (const { path: file, srcMode, dstMode } of parseRawDiff(output)) {
+    const modes = how === "visit" ? [srcMode, dstMode] : [dstMode];
     // A submodule is a folder Git leaves alone, whatever it holds, unless a file replaces it.
-    if ((how === "visit" ? modes : modes.slice(1)).some((mode) => !/^(?:00|16)0000$/.test(mode))) {
-      (modes.includes("160000") ? replaced : written).add(file);
+    if (modes.some((mode) => !/^(?:00|16)0000$/.test(mode))) {
+      (srcMode === "160000" || dstMode === "160000" ? replaced : written).add(file);
     } else {
       submodules.add(file);
     }

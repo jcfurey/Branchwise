@@ -4,58 +4,19 @@ import path from "node:path";
 
 import * as l10n from "@vscode/l10n";
 
+import { createPrivateIndex, signingOptions } from "@/backend/actions/privateIndex";
 import { requireIdle } from "@/backend/actions/rebase";
 import type { GitClient } from "@/backend/gitClient";
-import { analyzeAbsorb, type StagedFile, type StagedHunk } from "@/backend/queries/absorb";
+import { analyzeAbsorb, type StagedHunk } from "@/backend/queries/absorb";
 import type { AbsorbPlan } from "@/backend/types";
 import { gitEnvironment } from "@/backend/utils/gitProcess";
-import { readGitCode, runGit, runGitWithInput } from "@/backend/utils/runGit";
+import { runGit, runGitWithInput } from "@/backend/utils/runGit";
 import { requireCurrentBranch } from "@/backend/utils/validation";
-
-const NEWLINE = Buffer.from("\n");
 
 /** The parts of a plan that say what the absorb does, without what may change around it. */
 function intent(plan: AbsorbPlan) {
   const { branch, head, staged, targets, left, base } = plan;
   return JSON.stringify([branch, head, staged, targets, left, base]);
-}
-
-/**
- * A patch of `file`'s hunks in `chosen`, against its version that already has those in
- * `applied`. Each hunk keeps its lines; only its line numbers move, by what the hunks before it
- * in that version add or remove.
- */
-function patchOf(file: StagedFile, chosen: Set<StagedHunk>, applied: Set<StagedHunk>) {
-  const lines = file.header.filter((line) => !line.toString("latin1").startsWith("index "));
-  let shiftOld = 0;
-  let shiftNew = 0;
-  for (const hunk of file.hunks) {
-    const delta = hunk.newLines - hunk.oldLines;
-    if (chosen.has(hunk)) {
-      // A side without lines names the line before the change, as in any unified diff.
-      const before = hunk.oldLines > 0 ? hunk.oldStart - 1 : hunk.oldStart;
-      const oldStart = before + shiftOld + (hunk.oldLines > 0 ? 1 : 0);
-      const newStart = before + shiftNew + (hunk.newLines > 0 ? 1 : 0);
-      lines.push(
-        Buffer.from(`@@ -${oldStart},${hunk.oldLines} +${newStart},${hunk.newLines} @@`),
-        ...hunk.body
-      );
-      shiftNew += delta;
-    } else if (applied.has(hunk)) {
-      shiftOld += delta;
-      shiftNew += delta;
-    }
-  }
-  return lines.flatMap((line) => [line, NEWLINE]);
-}
-
-/** One patch of the chosen hunks of every file that has any. */
-function patchAll(files: StagedFile[], chosen: Set<StagedHunk>, applied: Set<StagedHunk>) {
-  return Buffer.concat(
-    files
-      .filter((file) => file.hunks.some((hunk) => chosen.has(hunk)))
-      .flatMap((file) => patchOf(file, chosen, applied))
-  );
 }
 
 /**
@@ -82,11 +43,8 @@ export async function absorbStaged(git: GitClient, expected: AbsorbPlan) {
     top,
     (await git.raw(["rev-parse", "--git-path", "index"])).replace(/\n$/, "")
   );
-  const sign = (
-    await readGitCode(git, ["config", "--type=bool", "--get", "commit.gpgSign"], [0, 1])
-  ).stdout.trim();
+  const signing = await signingOptions(git);
   const directory = await mkdtemp(path.join(os.tmpdir(), "branchwise-absorb-"));
-  const env = { ...gitEnvironment(), GIT_INDEX_FILE: path.join(directory, "index") };
   /** The tree the real index holds, read from a copy so that not even its cache changes. */
   const stagedTree = async () => {
     const copy = path.join(directory, "staged");
@@ -97,22 +55,16 @@ export async function absorbStaged(git: GitClient, expected: AbsorbPlan) {
   };
   try {
     const staged = await stagedTree();
-    await runGit(git, ["read-tree", plan.head], { env });
-    const apply = (patch: Buffer) =>
-      runGitWithInput(
-        git,
-        ["apply", "--cached", "--unidiff-zero", "--whitespace=nowarn", "-"],
-        patch,
-        env
-      );
-    const applied = new Set<StagedHunk>();
-    /** Commit the target's hunks on top of `parent`, in the private index. */
+    const index = await createPrivateIndex<StagedHunk>(git, directory, plan.head);
+    /** The staged hunks that go into `target`, or stay when it is null. */
+    const hunksFor = (target: string | null) =>
+      files.map((file) => ({
+        file,
+        hunks: new Set(file.hunks.filter((hunk) => hunk.target === target))
+      }));
+    /** Commit the target's hunks on top of `parent`. */
     const fixup = async (target: AbsorbPlan["targets"][number], parent: string) => {
-      const chosen = new Set(
-        files.flatMap((file) => file.hunks.filter((hunk) => hunk.target === target.hash))
-      );
-      await apply(patchAll(files, chosen, applied));
-      const tree = (await runGit(git, ["write-tree"], { env })).trim();
+      const tree = await index.add(hunksFor(target.hash));
       const message = Buffer.from(`fixup! ${names.get(target.hash) ?? target.subject}\n`);
       const commit = await runGitWithInput(
         git,
@@ -121,8 +73,7 @@ export async function absorbStaged(git: GitClient, expected: AbsorbPlan) {
           "-c",
           "i18n.commitEncoding=UTF-8",
           "commit-tree",
-          // Plumbing does not sign by itself; signing follows the setting a commit would.
-          ...(sign === "true" ? ["-S"] : []),
+          ...signing,
           tree,
           "-p",
           parent
@@ -130,9 +81,6 @@ export async function absorbStaged(git: GitClient, expected: AbsorbPlan) {
         message,
         gitEnvironment()
       );
-      for (const hunk of chosen) {
-        applied.add(hunk);
-      }
       return commit.trim();
     };
     let parent = plan.head;
@@ -143,34 +91,10 @@ export async function absorbStaged(git: GitClient, expected: AbsorbPlan) {
     }
 
     // The left-over hunks and whole files on top of the last fixup must give the staged tree.
-    const rest = new Set(
-      files.flatMap((file) => file.hunks.filter((hunk) => hunk.target === null))
-    );
-    if (rest.size > 0) {
-      await apply(patchAll(files, rest, applied));
-    }
-    if (whole.length > 0) {
-      // Mode 0 removes a path; the ID beside it only has to be well formed.
-      const zero = "0".repeat(plan.head.length);
-      const records: string[] = [];
-      for (const entry of whole) {
-        if (entry.status === "R") {
-          records.push(`0 ${zero}\t${entry.from}\0`);
-        }
-        records.push(
-          entry.dstMode === "000000"
-            ? `0 ${zero}\t${entry.path}\0`
-            : `${entry.dstMode} ${entry.dstBlob}\t${entry.path}\0`
-        );
-      }
-      await runGitWithInput(
-        git,
-        ["update-index", "-z", "--index-info"],
-        Buffer.from(records.join("")),
-        env
-      );
-    }
-    const rebuilt = (await runGit(git, ["write-tree"], { env })).trim();
+    const rebuilt = await index.add([
+      ...whole.map((entry) => ({ whole: entry })),
+      ...hunksFor(null)
+    ]);
     if (rebuilt !== staged) {
       throw new Error(
         l10n.t(

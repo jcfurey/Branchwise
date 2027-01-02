@@ -4,7 +4,15 @@ import * as l10n from "@vscode/l10n";
 
 import type { GitClient } from "@/backend/gitClient";
 import type { AbsorbHunk, AbsorbPlan, AbsorbReason } from "@/backend/types";
-import { loadFilePatches } from "@/backend/utils/filePatches";
+import {
+  changedInPlace,
+  type ChangedFile,
+  type FilePatch,
+  loadFilePatches,
+  parseFilePatch,
+  parseRawDiff,
+  type PatchHunk
+} from "@/backend/utils/filePatches";
 import { headBranchName } from "@/backend/utils/refs";
 import { readBlob } from "@/backend/utils/runGit";
 import { readStatus } from "@/backend/utils/status";
@@ -14,26 +22,15 @@ import { subjectOf } from "@/shared/autosquash";
 /** The most commits of the branch that staged changes are absorbed into. */
 export const ABSORB_LIMIT = 100;
 
-/** A staged file as `git diff --cached --raw` lists it. */
-export type StagedEntry = {
-  status: string;
-  srcMode: string;
-  dstMode: string;
-  dstBlob: string;
-  srcBlob: string;
-  /** The path before a rename or copy; the same as `path` otherwise. */
-  from: string;
-  path: string;
-};
-/** A hunk with its own lines, each without its newline, and the commit it goes into. */
-export type StagedHunk = AbsorbHunk & { body: Buffer[]; target: string | null };
-/** A changed file whose hunks can each be absorbed: its patch header and hunks, in order. */
-export type StagedFile = { path: string; header: Buffer[]; hunks: StagedHunk[] };
+/** A hunk with its own lines and the commit it goes into. */
+export type StagedHunk = AbsorbHunk & PatchHunk & { target: string | null };
+/** A changed file whose hunks can each be absorbed. */
+export type StagedFile = FilePatch<StagedHunk> & { path: string };
 export type AbsorbAnalysis = {
   plan: AbsorbPlan;
   files: StagedFile[];
   /** Files that stay staged whole, such as added or binary ones. */
-  whole: StagedEntry[];
+  whole: ChangedFile[];
   /**
    * What a fixup names each target by, from its commit ID: the subject, or the ID itself when
    * another commit the branch has not shared yet has the same subject. Autosquash matches a
@@ -45,9 +42,7 @@ export type AbsorbAnalysis = {
 
 type Candidate = { hash: string; parent: string | null; subject: string };
 
-const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 const BLAME_LINE = /^([0-9a-f]{40}|[0-9a-f]{64}) \d+ (\d+)/;
-const REGULAR_FILE = new Set(["100644", "100755"]);
 
 /**
  * The commits staged changes can be absorbed into, newest first: HEAD's first parents back to
@@ -106,7 +101,7 @@ async function loadCandidates(git: GitClient, branch: string, head: string) {
 }
 
 /** The staged files, renames included, with their modes and blobs. */
-async function loadEntries(git: GitClient): Promise<{ raw: string; entries: StagedEntry[] }> {
+async function loadEntries(git: GitClient) {
   const raw = await git.raw([
     "diff",
     "--cached",
@@ -118,29 +113,11 @@ async function loadEntries(git: GitClient): Promise<{ raw: string; entries: Stag
     "--ignore-submodules=none",
     "--"
   ]);
-  const fields = raw.split("\0");
-  const entries: StagedEntry[] = [];
-  for (let index = 0; index < fields.length - 1;) {
-    const [srcMode, dstMode, srcBlob, dstBlob, status] = fields[index]!.slice(1).split(" ");
-    const kind = status![0]!;
-    const from = fields[index + 1]!;
-    const to = kind === "R" || kind === "C" ? fields[index + 2]! : from;
-    index += kind === "R" || kind === "C" ? 3 : 2;
-    entries.push({
-      status: kind,
-      srcMode: srcMode!,
-      dstMode: dstMode!,
-      srcBlob: srcBlob!,
-      dstBlob: dstBlob!,
-      from,
-      path: to
-    });
-  }
-  return { raw, entries };
+  return { raw, entries: parseRawDiff(raw) };
 }
 
 /** Why a file stays staged whole, or null for a text file changed in place. */
-function wholeReason(entry: StagedEntry): AbsorbReason | null {
+function wholeReason(entry: ChangedFile): AbsorbReason | null {
   switch (entry.status) {
     case "A":
       return "added";
@@ -150,51 +127,10 @@ function wholeReason(entry: StagedEntry): AbsorbReason | null {
     case "C":
       return "renamed";
     case "M":
-      return entry.srcMode === entry.dstMode && REGULAR_FILE.has(entry.dstMode) ? null : "special";
+      return changedInPlace(entry) ? null : "special";
     default:
       return "special";
   }
-}
-
-/** Split `bytes` into lines without their newlines; a final newline ends the last line. */
-function splitLines(bytes: Buffer): Buffer[] {
-  const lines: Buffer[] = [];
-  let start = 0;
-  for (let end = bytes.indexOf(10); end !== -1; end = bytes.indexOf(10, start)) {
-    lines.push(bytes.subarray(start, end));
-    start = end + 1;
-  }
-  if (start < bytes.length) {
-    lines.push(bytes.subarray(start));
-  }
-  return lines;
-}
-
-/** The header and the hunks of the staged patch of the file at `path`, or null for a binary one. */
-function parsePatch(patch: Buffer, path: string): StagedFile | null {
-  const header: Buffer[] = [];
-  const hunks: StagedHunk[] = [];
-  for (const line of splitLines(patch)) {
-    const match = line[0] === 0x40 ? HUNK_HEADER.exec(line.toString("latin1")) : null;
-    if (match) {
-      hunks.push({
-        path,
-        oldStart: Number(match[1]),
-        oldLines: match[2] === undefined ? 1 : Number(match[2]),
-        newStart: Number(match[3]),
-        newLines: match[4] === undefined ? 1 : Number(match[4]),
-        body: [],
-        target: null
-      });
-    } else if (hunks.length > 0) {
-      hunks.at(-1)!.body.push(line);
-    } else if (/^(Binary files |GIT binary patch)/.test(line.toString("latin1"))) {
-      return null;
-    } else {
-      header.push(line);
-    }
-  }
-  return { path, header, hunks };
 }
 
 /** The lines of HEAD's version that tell whose a hunk is: its own, or for added lines, those around it. */
@@ -294,7 +230,7 @@ export async function analyzeAbsorb(git: GitClient): Promise<AbsorbAnalysis> {
   const boundary = commits.at(-1)?.parent ?? null;
   const digest = createHash("sha256").update(raw);
   const files: StagedFile[] = [];
-  const whole: StagedEntry[] = [];
+  const whole: ChangedFile[] = [];
   const left: AbsorbPlan["left"] = [];
   const hunks: StagedHunk[] = [];
   const patches = await loadFilePatches(git, entries, ["diff", "--cached", "--no-relative"]);
@@ -304,12 +240,18 @@ export async function analyzeAbsorb(git: GitClient): Promise<AbsorbAnalysis> {
     if (patch !== null) {
       digest.update(patch);
     }
-    const file = patch === null ? null : parsePatch(patch, entry.path);
-    if (file === null) {
+    const parsed = patch === null ? null : parseFilePatch(patch);
+    if (parsed === null) {
       whole.push(entry);
       left.push({ path: entry.path, hunk: null, reason: reason ?? "binary" });
       continue;
     }
+    const { path } = entry;
+    const file: StagedFile = {
+      path,
+      header: parsed.header,
+      hunks: parsed.hunks.map((hunk) => Object.assign(hunk, { path, target: null }))
+    };
     files.push(file);
     const needsLength = file.hunks.some((hunk) => hunk.oldLines === 0);
     // One file at a time: a large staging area would otherwise start a process per file at once.

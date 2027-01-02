@@ -4,6 +4,11 @@ import path from "node:path";
 
 import * as l10n from "@vscode/l10n";
 
+import {
+  createPrivateIndex,
+  type IndexChange,
+  signingOptions
+} from "@/backend/actions/privateIndex";
 import { requireIdle } from "@/backend/actions/rebase";
 import type { GitClient } from "@/backend/gitClient";
 import { parseBatch } from "@/backend/queries/signatures";
@@ -15,7 +20,7 @@ import {
 import type { SplitAssignment, SplitPlan } from "@/backend/types";
 import { gitEnvironment } from "@/backend/utils/gitProcess";
 import { gitVersionAtLeast } from "@/backend/utils/gitVersion";
-import { readBytesWithInput, readGitCode, runGit, runGitWithInput } from "@/backend/utils/runGit";
+import { readBytesWithInput, runGit, runGitWithInput } from "@/backend/utils/runGit";
 import { requireCurrentBranch } from "@/backend/utils/validation";
 
 const NEWLINE = Buffer.from("\n");
@@ -100,7 +105,7 @@ function checkParts(sources: SplitSource[], messages: string[], assignment: Spli
     assignment.length !== sources.length ||
     assignment.some((choice, index) =>
       Array.isArray(choice)
-        ? choice.length !== sources[index]!.hunks?.length || !choice.every(inRange)
+        ? choice.length !== sources[index]!.patch?.hunks.length || !choice.every(inRange)
         : !inRange(choice)
     )
   ) {
@@ -117,48 +122,6 @@ function checkParts(sources: SplitSource[], messages: string[], assignment: Spli
     }
     return choice.some((part) => part !== choice[0]) ? choice : choice[0]!;
   });
-}
-
-/**
- * A patch of `source`'s hunks in `chosen`, against its version that already has those in
- * `applied`. Each hunk keeps its lines; only its line numbers move, by what the hunks before it
- * in that version add or remove.
- */
-function patchOf(source: SplitSource, chosen: Set<SplitSourceHunk>, applied: Set<SplitSourceHunk>) {
-  // The `index` line names the blobs before and after the whole commit, not this part.
-  const lines = source.header!.filter((line) => !line.toString("latin1").startsWith("index "));
-  let shiftOld = 0;
-  let shiftNew = 0;
-  for (const hunk of source.hunks!) {
-    const delta = hunk.newLines - hunk.oldLines;
-    if (chosen.has(hunk)) {
-      // A side without lines names the line before the change, as in any unified diff.
-      const before = hunk.oldLines > 0 ? hunk.oldStart - 1 : hunk.oldStart;
-      const oldStart = before + shiftOld + (hunk.oldLines > 0 ? 1 : 0);
-      const newStart = before + shiftNew + (hunk.newLines > 0 ? 1 : 0);
-      lines.push(
-        Buffer.from(`@@ -${oldStart},${hunk.oldLines} +${newStart},${hunk.newLines} @@`),
-        ...hunk.body
-      );
-      shiftNew += delta;
-    } else if (applied.has(hunk)) {
-      shiftOld += delta;
-      shiftNew += delta;
-    }
-  }
-  return lines.flatMap((line) => [line, NEWLINE]);
-}
-
-/** The `update-index --index-info` records that make a file what the commit made it. */
-function wholeRecords({ entry }: SplitSource, zero: string) {
-  // Mode 0 removes a path; the ID beside it only has to be well formed.
-  const records = entry.status === "R" ? [`0 ${zero}\t${entry.from}\0`] : [];
-  records.push(
-    entry.dstMode === "000000"
-      ? `0 ${zero}\t${entry.path}\0`
-      : `${entry.dstMode} ${entry.dstBlob}\t${entry.path}\0`
-  );
-  return records;
 }
 
 /**
@@ -195,9 +158,7 @@ export async function splitCommit(
     }
     cleaned.push(Buffer.from(text));
   }
-  const sign = (
-    await readGitCode(git, ["config", "--type=bool", "--get", "commit.gpgSign"], [0, 1])
-  ).stdout.trim();
+  const signing = await signingOptions(git);
   let identities = 0;
   /**
    * Commit `tree` on `parent` with `source`'s author and date, and `message` in `encoding`.
@@ -258,8 +219,7 @@ export async function splitCommit(
         `i18n.commitEncoding=${encoding}`,
         ...identity,
         "commit-tree",
-        // Plumbing does not sign by itself; signing follows the setting a commit would.
-        ...(sign === "true" ? ["-S"] : []),
+        ...signing,
         tree,
         ...(parent === null ? [] : ["-p", parent])
       ],
@@ -274,61 +234,22 @@ export async function splitCommit(
     .filter(Boolean);
   const [target, ...later] = await readCommits(git, [plan.target, ...after]);
   const directory = await mkdtemp(path.join(os.tmpdir(), "branchwise-split-"));
-  const env = { ...gitEnvironment(), GIT_INDEX_FILE: path.join(directory, "index") };
   try {
-    await runGit(git, base === null ? ["read-tree", "--empty"] : ["read-tree", base], { env });
-    const zero = "0".repeat(plan.target.length);
-    const applied = new Set<SplitSourceHunk>();
+    const index = await createPrivateIndex<SplitSourceHunk>(git, directory, base);
     let tip = base;
     let built = "";
     for (let part = 0; part < messages.length; part++) {
-      const records: string[] = [];
-      const patches: Buffer[] = [];
-      const chosen = new Set<SplitSourceHunk>();
-      sources.forEach((source, index) => {
-        const choice = choices[index]!;
+      const changes = sources.flatMap(({ entry, patch }, at): IndexChange<SplitSourceHunk>[] => {
+        const choice = choices[at]!;
         if (!Array.isArray(choice)) {
-          if (choice === part) {
-            records.push(...wholeRecords(source, zero));
-          }
-          return;
+          return choice === part ? [{ whole: entry }] : [];
         }
-        const hunks = source.hunks!.filter((_, at) => choice[at] === part);
-        if (hunks.length > 0) {
-          patches.push(...patchOf(source, new Set(hunks), applied));
-          hunks.forEach((hunk) => chosen.add(hunk));
-        }
+        const hunks = patch!.hunks.filter((_, each) => choice[each] === part);
+        return [{ file: patch!, hunks: new Set(hunks) }];
       });
-      if (records.length > 0) {
-        // Each part is built on the one before it.
-        // eslint-disable-next-line no-await-in-loop
-        await runGitWithInput(
-          git,
-          ["update-index", "-z", "--index-info"],
-          Buffer.from(records.join("")),
-          env
-        );
-      }
-      if (patches.length > 0) {
-        // eslint-disable-next-line no-await-in-loop
-        await runGitWithInput(
-          git,
-          [
-            "-c",
-            "apply.ignoreWhitespace=no",
-            "apply",
-            "--cached",
-            "--unidiff-zero",
-            "--whitespace=nowarn",
-            "-"
-          ],
-          Buffer.concat(patches),
-          env
-        );
-      }
-      chosen.forEach((hunk) => applied.add(hunk));
+      // Each part is built on the one before it.
       // eslint-disable-next-line no-await-in-loop
-      built = (await runGit(git, ["write-tree"], { env })).trim();
+      built = await index.add(changes);
       // eslint-disable-next-line no-await-in-loop
       tip = await commit(built, tip, target!, cleaned[part]!, "UTF-8");
     }

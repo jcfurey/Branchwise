@@ -5,6 +5,7 @@ import * as l10n from "@vscode/l10n";
 
 import { createGit, type GitClient } from "@/backend/gitClient";
 import type { ActionPayload, GitResetMode } from "@/backend/types";
+import { parseRawDiff } from "@/backend/utils/filePatches";
 import {
   protectFromChanges,
   protectSubmodules,
@@ -122,14 +123,11 @@ async function workInSubmodules(git: GitClient, target: string): Promise<string[
     return file === undefined ? [] : [file];
   });
   const root = (await git.raw(["rev-parse", "--show-toplevel"])).replace(/\n$/, "");
-  const fields = moves.split("\0");
-  for (let index = 0; index + 1 < fields.length; index += 2) {
-    const [from, , commit] = fields[index]!.split(" ");
-    const submodule = fields[index + 1]!;
+  for (const { path: submodule, srcMode, srcBlob: commit } of parseRawDiff(moves)) {
     const folder = path.join(root, submodule);
     // Git leaves a submodule that is not checked out alone.
     if (
-      from === ":160000" &&
+      srcMode === "160000" &&
       // eslint-disable-next-line no-await-in-loop
       (await lstat(path.join(folder, ".git")).then(
         () => true,

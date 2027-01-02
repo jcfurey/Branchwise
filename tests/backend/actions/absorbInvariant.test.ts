@@ -19,7 +19,7 @@ vi.mock("@/backend/utils/runGit", async (importOriginal) => {
     runGitWithInput: (...args: Parameters<typeof original.runGitWithInput>) => {
       const [git, command, input, env] = args;
       const patch =
-        corrupt.on && command[0] === "apply"
+        corrupt.on && command.includes("apply")
           ? Buffer.from(input.toString().replaceAll("fixed", "broken"))
           : input;
       return original.runGitWithInput(git, command, patch, env);
