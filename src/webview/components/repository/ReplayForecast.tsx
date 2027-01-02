@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 
 import type { ReplayForecast, ReplayForecastQuery } from "@/backend/types";
-import { abbrevCommit } from "@/backend/utils/string";
+import { abbrevCommit } from "@/shared/string";
 import { ConflictIcon } from "@/webview/components/ui/Icons";
 import { selectedRepo } from "@/webview/lib/stores";
 import { useRepositoryQuery } from "@/webview/lib/use-repository-query";

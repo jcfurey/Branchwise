@@ -31,6 +31,7 @@ code --install-extension branchwise.vsix --force
 | Path                         | What it holds                                                                |
 | ---------------------------- | ---------------------------------------------------------------------------- |
 | `src/backend/`               | Git queries and actions, run through simple-git                              |
+| `src/shared/`                | Pure helpers used by both the backend and the webview                        |
 | `src/extension/`             | The extension host: commands, the webview panel, watchers and the RPC bridge |
 | `src/webview/`               | The graph page, written in Preact and styled with Tailwind                   |
 | `tests/`                     | Vitest tests for the backend, the extension host and the webview             |

@@ -114,20 +114,14 @@ describe("menus", () => {
 describe("action commands", () => {
   it("leave the repository to runAction and keep every other field", () => {
     const deleteTag = shaped<ActionCommand>({ command: "deleteTag", tagName: "v1" });
-    const push = {
-      command: "pushBranch",
-      branchName: "main",
-      remote: "origin",
-      remoteBranch: "main",
-      setUpstream: false
-    } as const;
-    const correlated = shaped<ActionCommand>({ ...push, requestId: "action-1" });
+    const fetch = { command: "fetchRemote", remote: null, prune: false } as const;
+    const correlated = shaped<ActionCommand>({ ...fetch, requestId: "action-1" });
     // @ts-expect-error: the repository comes from the selection.
     shaped<ActionCommand>({ command: "deleteTag", tagName: "v1", repo: "/r" });
-    // @ts-expect-error: a push is always correlated.
-    shaped<ActionCommand>(push);
+    // @ts-expect-error: a fetch is always correlated.
+    shaped<ActionCommand>(fetch);
 
-    expect([deleteTag.command, correlated.command]).toEqual(["deleteTag", "pushBranch"]);
+    expect([deleteTag.command, correlated.command]).toEqual(["deleteTag", "fetchRemote"]);
   });
 });
 

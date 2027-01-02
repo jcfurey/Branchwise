@@ -10,9 +10,9 @@ import { interactiveRebase, requireIdle } from "@/backend/actions/rebase";
 import { loadAmendPlan, loadRewordPlan } from "@/backend/queries/editCommit";
 import { loadOperation, loadRebasePlan } from "@/backend/queries/repository";
 import type { AmendPlan, EditPlan, RebasePlan } from "@/backend/types";
-import { autosquashPlan } from "@/backend/utils/autosquash";
 import { runGit } from "@/backend/utils/runGit";
 import { requireCurrentBranch, resolveCommit } from "@/backend/utils/validation";
+import { autosquashPlan } from "@/shared/autosquash";
 
 /** The rebase plan from the target's parent to HEAD, every commit picked. */
 async function rebaseFromParent(git: SimpleGit, target: string) {

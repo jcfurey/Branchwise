@@ -5,9 +5,9 @@ import { graftState, graphPage, type GraphPage } from "@/backend/queries/graphPa
 import { signedCommits } from "@/backend/queries/signatures";
 import { countChangedEntries } from "@/backend/queries/workingTree";
 import type { DateType, GitCommitNode, GitLogEntry, GitRef, QueryResult } from "@/backend/types";
-import { branchListRef } from "@/backend/utils/refs";
 import { remoteVisibility } from "@/backend/utils/remoteVisibility";
 import { readGit } from "@/backend/utils/runGit";
+import { branchListRef } from "@/shared/refs";
 
 type LoadCommitsInput = {
   branchName: string;

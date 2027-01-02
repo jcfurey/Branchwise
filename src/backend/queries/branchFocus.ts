@@ -1,8 +1,8 @@
 import type { SimpleGit } from "simple-git";
 
 import { gitFolderOf, gitProcessOf } from "@/backend/gitClient";
-import { branchListRef } from "@/backend/utils/refs";
 import { readGitWithInput } from "@/backend/utils/runGit";
+import { branchListRef } from "@/shared/refs";
 
 /** A history of up to this many commits is read whole. */
 export const WHOLE_HISTORY_LIMIT = 5000;

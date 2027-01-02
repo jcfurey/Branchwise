@@ -2,7 +2,7 @@ import { Component } from "preact";
 import { useCallback, useMemo, useState } from "preact/hooks";
 
 import type { GitFileChange, TreeEntry } from "@/backend/types";
-import { abbrevCommit } from "@/backend/utils/string";
+import { abbrevCommit } from "@/shared/string";
 import {
   CHANGE_COLOUR,
   CLOSED_FOLDER,

@@ -51,12 +51,10 @@ it("stops a stalled push on request and releases the repository", async () => {
     handlers.get(message.command as string)!({ repo, ...message });
 
   const push = send({
-    command: "pushBranch",
+    command: "pushTag",
     requestId: "push",
-    branchName: "main",
-    remote: "origin",
-    remoteBranch: "main",
-    setUpstream: false
+    tagName: "v1",
+    remote: "origin"
   });
   await vi.waitFor(() => expect(fs.existsSync(marker)).toBe(true), { timeout: 5000 });
 
@@ -72,7 +70,7 @@ it("stops a stalled push on request and releases the repository", async () => {
   await push;
   expect(Date.now() - stoppedAt).toBeLessThan(5000);
   expect(post).toHaveBeenLastCalledWith({
-    command: "pushBranch",
+    command: "pushTag",
     requestId: "push",
     repo,
     status: "The Git operation was cancelled."

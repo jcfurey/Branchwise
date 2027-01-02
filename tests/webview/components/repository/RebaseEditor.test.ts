@@ -4,7 +4,7 @@ import { act } from "preact/test-utils";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { RebaseEntry, RebasePlan } from "@/backend/types";
-import { combinedMessage, squashGroups } from "@/backend/utils/squashGroups";
+import { combinedMessage, squashGroups } from "@/shared/squashGroups";
 import { RebaseEditor } from "@/webview/components/repository/RebaseEditor";
 import { handleActionResult } from "@/webview/lib/handler/action-result";
 import { selectedRepo } from "@/webview/lib/stores";

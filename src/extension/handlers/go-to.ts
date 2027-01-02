@@ -3,10 +3,10 @@ import * as vscode from "vscode";
 import { createGit } from "@/backend/gitClient";
 import { loadRefTargets } from "@/backend/queries/refTargets";
 import type { GitRef, RefTarget } from "@/backend/types";
-import { abbrevCommit } from "@/backend/utils/string";
 import { resolveCommit } from "@/backend/utils/validation";
 import { extConfig } from "@/extension/config";
 import { rpcNotify } from "@/extension/rpc/rpc-notify";
+import { abbrevCommit } from "@/shared/string";
 
 /** Text that may be the start of a commit ID: Git accepts four hex digits at the least. */
 const COMMIT_ID = /^[0-9a-f]{4,64}$/i;

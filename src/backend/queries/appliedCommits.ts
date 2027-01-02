@@ -4,8 +4,8 @@ import type { SimpleGit } from "simple-git";
 import { gitProcessOf } from "@/backend/gitClient";
 import type { AppliedCommits, EquivalentCommit, SubjectedCommit } from "@/backend/types";
 import { lacksFileContents } from "@/backend/utils/partialClone";
-import { branchListRef } from "@/backend/utils/refs";
 import { readBytesWithInput, readGitCode, readGitWithInput } from "@/backend/utils/runGit";
+import { branchListRef } from "@/shared/refs";
 
 /**
  * Commits a branch may have that the checked-out commit does not, for its applied commits to be

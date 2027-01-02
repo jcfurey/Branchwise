@@ -4,7 +4,7 @@ import { act } from "preact/test-utils";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GitRef, HistoryEntry, RepositoryState } from "@/backend/types";
-import { abbrevCommit } from "@/backend/utils/string";
+import { abbrevCommit } from "@/shared/string";
 import { CommitTable } from "@/webview/components/commit/CommitTable";
 import { RefsPane } from "@/webview/components/repository/RefsPane";
 import { type Carried, DRAG_TYPE, dropOffer } from "@/webview/lib/drag-drop";

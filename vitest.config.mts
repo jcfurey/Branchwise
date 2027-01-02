@@ -34,7 +34,7 @@ export default defineConfig({
         resolve: { alias: aliases },
         test: {
           name: "backend",
-          include: ["tests/backend/**/*.test.ts"],
+          include: ["tests/{backend,shared}/**/*.test.ts"],
           setupFiles: [gitConfig],
           // These tests start real Git processes and build repositories in their hooks, which
           // takes far longer than the 5 s default on Windows runners: the slowest take 10 s

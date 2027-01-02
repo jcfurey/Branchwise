@@ -9,8 +9,8 @@ import type {
   RefDetails,
   RemoteDetails
 } from "@/backend/types";
-import { remoteForRef } from "@/backend/utils/remoteVisibility";
-import { abbrevCommit } from "@/backend/utils/string";
+import { remoteForRef } from "@/shared/remotes";
+import { abbrevCommit } from "@/shared/string";
 import { BranchFocusBadge } from "@/webview/components/commit/BranchFocusBadge";
 import { ConflictBadge } from "@/webview/components/commit/RefLabel";
 import { addRemote, remoteMenu } from "@/webview/components/repository/RemoteManager";

@@ -75,8 +75,6 @@ describe("the failure title", () => {
     ["mergeBranch", "unableToMergeBranch"],
     ["mergeCommit", "unableToMergeCommit"],
     ["pushTag", "unableToPushTag"],
-    ["pushBranch", "unableToPushBranch"],
-    ["pullBranch", "unableToPullBranch"],
     ["fetchRemote", "unableToFetch"],
     ["renameBranch", "unableToRenameBranch"],
     ["resetToCommit", "unableToReset"],

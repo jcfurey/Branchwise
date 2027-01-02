@@ -393,20 +393,6 @@ function safetyPlan(request: ActionRequest): SafetyPlan | null {
         detail: request.newName,
         refs: [`refs/heads/${request.oldName}`, `refs/heads/${request.newName}`]
       };
-    case "pushBranch":
-      return request.expectedRemoteHash === undefined
-        ? null
-        : {
-            kind: "forcePush",
-            subject: `${request.remote}/${request.remoteBranch}`,
-            refs: [],
-            undoable: false,
-            push: {
-              ref: `refs/remotes/${request.remote}/${request.remoteBranch}`,
-              old: request.expectedRemoteHash,
-              source: `refs/heads/${request.branchName}`
-            }
-          };
     case "repositoryAction":
       break;
     default:

@@ -20,10 +20,10 @@ vi.mock("vscode", () => ({
   }
 }));
 vi.mock("@/backend/gitClient", () => ({ gitClientFactory: mocks.factory }));
-vi.mock("@/backend/actions/remote", () => ({
-  pushBranch: mocks.push,
-  pullBranch: vi.fn(),
-  fetchRemote: vi.fn()
+vi.mock("@/backend/actions/tag", () => ({
+  addTag: vi.fn(),
+  deleteTag: vi.fn(),
+  pushTag: mocks.push
 }));
 vi.mock("@/backend/actions/repository", () => ({ runRepositoryAction: mocks.run }));
 vi.mock("@/extension/watchers/git-repo.watcher", () => ({
@@ -66,15 +66,13 @@ it("runs an action against its requested repository even if the selected reposit
       })
   );
   const request = {
-    command: "pushBranch",
+    command: "pushTag",
     repo: "/original-repo",
     requestId: "push-1",
-    branchName: "main",
-    remote: "origin",
-    remoteBranch: "main",
-    setUpstream: false
+    tagName: "v1",
+    remote: "origin"
   };
-  const pending = handlers.get("pushBranch")!(request);
+  const pending = handlers.get("pushTag")!(request);
   handlers.get("selectRepo")!({ command: "selectRepo", repo: "/another-repo" });
   // The push changes its own repository, whichever one the graph shows.
   expect(mocks.mute).toHaveBeenCalledExactlyOnceWith("/original-repo");
@@ -85,7 +83,7 @@ it("runs an action against its requested repository even if the selected reposit
   expect(mocks.factory).toHaveBeenCalledWith("/original-repo", "git", expect.any(AbortSignal));
   expect(mocks.push).toHaveBeenCalledWith(boundGit, request);
   expect(post).toHaveBeenCalledWith({
-    command: "pushBranch",
+    command: "pushTag",
     repo: "/original-repo",
     requestId: "push-1",
     status: null

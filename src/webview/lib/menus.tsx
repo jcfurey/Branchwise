@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 
 import type { GitCommitNode, GitRef, GitResetMode } from "@/backend/types";
-import { abbrevCommit } from "@/backend/utils/string";
+import { abbrevCommit } from "@/shared/string";
 import { openCompare, openFixup } from "@/webview/components/history/HistoryTools";
 import { chooseBisectCommit } from "@/webview/components/repository/BisectView";
 import {

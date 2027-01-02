@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { deleteBranch, renameBranch } from "@/backend/actions/branch";
 import { resetToCommit } from "@/backend/actions/commit";
 import { mergeBranch } from "@/backend/actions/merge";
-import { pushBranch } from "@/backend/actions/remote";
 import { runRepositoryAction } from "@/backend/actions/repository";
 import { recordedAction } from "@/backend/actions/safetyNet";
 import { deleteTag } from "@/backend/actions/tag";
@@ -31,7 +30,7 @@ import {
   SAFETY_NET_LIMIT
 } from "@/backend/queries/safetyNet";
 import { loadSplitPlan } from "@/backend/queries/splitCommit";
-import { loadCleanupPlan, loadFastForwardPlan } from "@/backend/queries/workflows";
+import { loadCleanupPlan, loadFastForwardPlan, loadSyncPlan } from "@/backend/queries/workflows";
 import type { ActionRequest, RepositoryAction, SafetyRecord } from "@/backend/types";
 
 import { makeRepo } from "@tests/backend/helpers";
@@ -76,8 +75,6 @@ function act(request: TestRequest, root = repo) {
         return renameBranch(client, full);
       case "mergeBranch":
         return mergeBranch(client, full, "git");
-      case "pushBranch":
-        return pushBranch(client, full);
       case "repositoryAction":
         return runRepositoryAction(client, full.action, "git");
       default:
@@ -479,14 +476,14 @@ describe("recording and undoing each destructive action", () => {
     read(["push", "-q", "-u", "origin", "main"]);
     const old = hash("origin/main");
     read(["commit", "-q", "--amend", "-m", "rewritten"]);
-    const { record } = await act({
-      command: "pushBranch",
-      requestId: "push",
-      branchName: "main",
-      remote: "origin",
-      remoteBranch: "main",
+    const plan = await loadSyncPlan(git(), "main", "origin", "main");
+    expect(plan.remoteHead).toBe(old);
+    const { record } = await repositoryAction({
+      kind: "sync",
+      operation: "push",
+      plan,
       setUpstream: false,
-      expectedRemoteHash: old
+      force: true
     });
     expect(record).toMatchObject({
       kind: "forcePush",

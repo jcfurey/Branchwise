@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { abbrevCommit } from "@/backend/utils/string";
+import { abbrevCommit } from "@/shared/string";
 
 it.each([
   ["a full hash", "0123456789abcdef0123456789abcdef01234567", "01234567"],

@@ -2,8 +2,8 @@ import { batch } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 
 import type { GitFileChange, GraphQueryCommand } from "@/backend/types";
-import { cleanPatterns } from "@/backend/utils/branchPatterns";
-import { remoteForRef } from "@/backend/utils/remoteVisibility";
+import { cleanPatterns } from "@/shared/branchPatterns";
+import { remoteForRef } from "@/shared/remotes";
 import type {
   BranchSort,
   GitRepoState,

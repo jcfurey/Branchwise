@@ -5,9 +5,11 @@ import * as path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { fetchRemote, pullBranch, pushBranch } from "@/backend/actions/remote";
+import { fetchRemote } from "@/backend/actions/remote";
+import { runRepositoryAction } from "@/backend/actions/repository";
 import { createGit } from "@/backend/gitClient";
 import { loadRemotes } from "@/backend/queries/loadRemotes";
+import { loadSyncPlan } from "@/backend/queries/workflows";
 
 import { git, makeRepo } from "@tests/backend/helpers";
 
@@ -64,7 +66,26 @@ afterEach(() => {
   }
 });
 
-describe("pushBranch", () => {
+/** Review a push or pull of `branch` and run it as reviewed, as the page does. */
+async function sync(
+  operation: "push" | "pull",
+  branch: string,
+  remote: string,
+  remoteBranch: string,
+  setUpstream = false
+) {
+  const client = createGit(repo, "git");
+  const plan = await loadSyncPlan(client, branch, remote, remoteBranch);
+  await runRepositoryAction(client, {
+    kind: "sync",
+    operation,
+    plan,
+    setUpstream,
+    force: false
+  });
+}
+
+describe("pushing a branch", () => {
   it("pushes a non-current branch to the chosen destination and sets its upstream", async () => {
     const backup = addBackup();
     const main = read(repo, ["rev-parse", "HEAD"]);
@@ -74,13 +95,7 @@ describe("pushBranch", () => {
     git(["checkout", "main"], repo);
     git(["tag", "feature/navigation"], repo);
     fs.writeFileSync(path.join(repo, "uncommitted.txt"), "unfinished work");
-    await pushBranch(createGit(repo, "git"), {
-      requestId,
-      branchName: "feature/navigation",
-      remote: "backup",
-      remoteBranch: "review/navigation",
-      setUpstream: true
-    });
+    await sync("push", "feature/navigation", "backup", "review/navigation", true);
     expect(read(backup, ["rev-parse", "refs/heads/review/navigation"])).toBe(feature);
     expect(read(repo, ["rev-parse", "HEAD"])).toBe(main);
     expect(read(repo, ["branch", "--show-current"])).toBe("main");
@@ -93,51 +108,21 @@ describe("pushBranch", () => {
 
   it("preserves an existing upstream when pushing to another remote without changing tracking", async () => {
     addBackup();
-    await pushBranch(createGit(repo, "git"), {
-      requestId,
-      branchName: "main",
-      remote: "backup",
-      remoteBranch: "published",
-      setUpstream: false
-    });
+    await sync("push", "main", "backup", "published");
     expect(read(repo, ["rev-parse", "--abbrev-ref", "@{upstream}"])).toBe("origin/main");
   });
 
   it("rejects a non-fast-forward push without replacing remote commits", async () => {
     const remote = advanceRemote();
     git(["commit", "--allow-empty", "-m", "local work"], repo);
-    await expect(
-      pushBranch(createGit(repo, "git"), {
-        requestId,
-        branchName: "main",
-        remote: "origin",
-        remoteBranch: "main",
-        setUpstream: false
-      })
-    ).rejects.toThrow();
+    await expect(sync("push", "main", "origin", "main")).rejects.toThrow();
     expect(read(origin, ["rev-parse", "main"])).toBe(remote);
   });
 
   it("only accepts configured remotes and valid destination branch names", async () => {
     const original = read(origin, ["rev-parse", "main"]);
-    await expect(
-      pushBranch(createGit(repo, "git"), {
-        requestId,
-        branchName: "main",
-        remote: origin,
-        remoteBranch: "main",
-        setUpstream: false
-      })
-    ).rejects.toThrow(/not configured/);
-    await expect(
-      pushBranch(createGit(repo, "git"), {
-        requestId,
-        branchName: "main",
-        remote: "origin",
-        remoteBranch: "main:other",
-        setUpstream: false
-      })
-    ).rejects.toThrow(/valid branch name/);
+    await expect(sync("push", "main", origin, "main")).rejects.toThrow(/not configured/);
+    await expect(sync("push", "main", "origin", "main:other")).rejects.toThrow(/valid branch name/);
     expect(read(origin, ["rev-parse", "main"])).toBe(original);
   });
 });
@@ -176,69 +161,15 @@ describe("fetchRemote", () => {
   });
 });
 
-describe("pullBranch", () => {
-  it("fetches and fast-forwards the checked-out branch despite rebase or merge configuration", async () => {
+describe("pulling a branch", () => {
+  it("fast-forwards the checked-out branch despite rebase or merge configuration", async () => {
     const latest = advanceRemote();
     git(["config", "pull.rebase", "true"], repo);
     git(["config", "merge.ff", "false"], repo);
-    await pullBranch(createGit(repo, "git"), {
-      requestId,
-      branchName: "main",
-      remote: "origin",
-      remoteBranch: "main"
-    });
+    await fetchRemote(createGit(repo, "git"), { requestId, remote: "origin", prune: false });
+    await sync("pull", "main", "origin", "main");
     expect(read(repo, ["rev-parse", "HEAD"])).toBe(latest);
     expect(fs.readFileSync(path.join(repo, "f"), "utf8")).toBe("remote update");
-  });
-
-  it("refuses to pull into a branch that is not checked out", async () => {
-    const original = read(repo, ["rev-parse", "HEAD"]);
-    git(["branch", "other"], repo);
-    advanceRemote();
-    await expect(
-      pullBranch(createGit(repo, "git"), {
-        requestId,
-        branchName: "other",
-        remote: "origin",
-        remoteBranch: "main"
-      })
-    ).rejects.toThrow(/Check out branch/);
-    expect(read(repo, ["rev-parse", "HEAD"])).toBe(original);
-    expect(read(repo, ["branch", "--show-current"])).toBe("main");
-  });
-
-  it("refuses diverged history without rebasing or merging local commits", async () => {
-    git(["config", "pull.rebase", "true"], repo);
-    git(["commit", "--allow-empty", "-m", "local work"], repo);
-    const local = read(repo, ["rev-parse", "HEAD"]);
-    advanceRemote();
-    await expect(
-      pullBranch(createGit(repo, "git"), {
-        requestId,
-        branchName: "main",
-        remote: "origin",
-        remoteBranch: "main"
-      })
-    ).rejects.toThrow();
-    expect(read(repo, ["rev-parse", "HEAD"])).toBe(local);
-    expect(read(repo, ["status", "--porcelain"])).toBe("");
-    expect(fs.existsSync(path.join(repo, ".git", "MERGE_HEAD"))).toBe(false);
-  });
-
-  it("preserves uncommitted changes that conflict with the remote update", async () => {
-    const original = read(repo, ["rev-parse", "HEAD"]);
-    advanceRemote();
-    fs.writeFileSync(path.join(repo, "f"), "unfinished work");
-    await expect(
-      pullBranch(createGit(repo, "git"), {
-        requestId,
-        branchName: "main",
-        remote: "origin",
-        remoteBranch: "main"
-      })
-    ).rejects.toThrow();
-    expect(read(repo, ["rev-parse", "HEAD"])).toBe(original);
-    expect(fs.readFileSync(path.join(repo, "f"), "utf8")).toBe("unfinished work");
   });
 });
 

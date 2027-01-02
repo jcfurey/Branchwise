@@ -10,7 +10,7 @@ import { loadRewordPlan } from "@/backend/queries/editCommit";
 import { loadBatchPlan } from "@/backend/queries/history";
 import { loadOperation, loadRebasePlan } from "@/backend/queries/repository";
 import type { RebaseEntry, RepositoryAction } from "@/backend/types";
-import { combinedMessage, squashGroups } from "@/backend/utils/squashGroups";
+import { combinedMessage, squashGroups } from "@/shared/squashGroups";
 
 import { freshRepo } from "@tests/backend/helpers";
 import { knowsReftable } from "@tests/backend/sandbox";

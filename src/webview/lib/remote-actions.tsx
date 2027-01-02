@@ -1,5 +1,5 @@
 import type { ActionResponse, QueryResult, RepositoryAction } from "@/backend/types";
-import { remoteForRef } from "@/backend/utils/remoteVisibility";
+import { remoteForRef } from "@/shared/remotes";
 import { openSync } from "@/webview/components/history/WorkflowTools";
 import {
   closeDialog,
@@ -84,8 +84,6 @@ export function openRemoteAction(
 /** Whether the action talks to a remote, which can stall; local actions always finish. */
 function usesNetwork(command: RemoteCommand) {
   switch (command.command) {
-    case "pushBranch":
-    case "pullBranch":
     case "fetchRemote":
     case "pushTag":
       return true;

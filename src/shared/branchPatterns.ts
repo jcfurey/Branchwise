@@ -129,11 +129,6 @@ function patternSource(pattern: string): string {
   return `^${source}$`;
 }
 
-/** Whether `name` matches the one pattern. */
-export function matchesPattern(pattern: string, name: string): boolean {
-  return new RegExp(patternSource(pattern)).test(name);
-}
-
 /** A test for any of `patterns`, or `null` when none takes part. */
 export function patternMatcher(
   patterns: ReadonlyArray<string>

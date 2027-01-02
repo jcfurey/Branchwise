@@ -2,7 +2,7 @@ import { Component } from "preact";
 import { useCallback, useMemo, useState } from "preact/hooks";
 
 import type { GitFileChange } from "@/backend/types";
-import { imageType } from "@/backend/utils/image";
+import { imageType } from "@/shared/image";
 import { fileContextMenu } from "@/webview/components/history/file-menu";
 import { Icon } from "@/webview/components/ui/Icons";
 import { openContextMenu, viewDiff } from "@/webview/lib/actions";

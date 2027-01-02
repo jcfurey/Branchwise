@@ -3,7 +3,7 @@ import type { TargetedKeyboardEvent } from "preact";
 import { useMemo } from "preact/hooks";
 
 import type { ConflictForecastEntry, GitRef, HistoryEntry, SubjectedCommit } from "@/backend/types";
-import { abbrevCommit } from "@/backend/utils/string";
+import { abbrevCommit } from "@/shared/string";
 import { ChangesCell } from "@/webview/components/commit/ChangeCounts";
 import { RefLabel } from "@/webview/components/commit/RefLabel";
 import { SignedMark } from "@/webview/components/commit/SignatureBadge";

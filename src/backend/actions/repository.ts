@@ -25,9 +25,9 @@ import { literalPath } from "@/backend/utils/history";
 import { keptOnlyByHead } from "@/backend/utils/keptCommits";
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
 import { runGit } from "@/backend/utils/runGit";
-import { abbrevCommit } from "@/backend/utils/string";
 import { protectFromChanges } from "@/backend/utils/untracked";
 import { requireBranchName, resolveCommit } from "@/backend/utils/validation";
+import { abbrevCommit } from "@/shared/string";
 
 export type RepositoryEffect =
   | { kind: "worktree"; path: string }

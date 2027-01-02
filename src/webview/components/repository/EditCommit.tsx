@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
 
 import type { AmendPlan, EditPlan } from "@/backend/types";
-import { abbrevCommit } from "@/backend/utils/string";
+import { abbrevCommit } from "@/shared/string";
 import { Button } from "@/webview/components/ui/Button";
 import { openContentDialog } from "@/webview/lib/actions";
 import { keepDraft, takeDraft } from "@/webview/lib/editor-draft";

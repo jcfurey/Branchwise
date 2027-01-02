@@ -3,7 +3,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import type { GitCommitDetails } from "@/backend/types";
-import { abbrevCommit } from "@/backend/utils/string";
+import { abbrevCommit } from "@/shared/string";
 import { AllFiles } from "@/webview/components/commit/AllFiles";
 import { ContainingRefs } from "@/webview/components/commit/ContainingRefs";
 import { FileTree } from "@/webview/components/commit/FileTree";

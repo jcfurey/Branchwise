@@ -4,11 +4,11 @@ import * as l10n from "@vscode/l10n";
 import type { SimpleGit } from "simple-git";
 
 import type { AbsorbHunk, AbsorbPlan, AbsorbReason } from "@/backend/types";
-import { subjectOf } from "@/backend/utils/autosquash";
 import { loadFilePatches } from "@/backend/utils/filePatches";
 import { headBranchName } from "@/backend/utils/refs";
 import { readBlob } from "@/backend/utils/runGit";
 import { resolveCommit } from "@/backend/utils/validation";
+import { subjectOf } from "@/shared/autosquash";
 
 /** The most commits of the branch that staged changes are absorbed into. */
 export const ABSORB_LIMIT = 100;

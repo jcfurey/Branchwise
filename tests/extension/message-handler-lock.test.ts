@@ -4,8 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { pushBranch } from "@/backend/actions/remote";
-import { deleteTag } from "@/backend/actions/tag";
+import { deleteTag, pushTag } from "@/backend/actions/tag";
 import { gitClientFactory } from "@/backend/gitClient";
 import { loadRemotes } from "@/backend/queries/loadRemotes";
 import { logger } from "@/extension/util/logger";
@@ -27,11 +26,6 @@ vi.mock("@/backend/actions/safetyNet", () => ({
   })
 }));
 vi.mock("@/backend/actions/tag", () => ({ addTag: vi.fn(), deleteTag: vi.fn(), pushTag: vi.fn() }));
-vi.mock("@/backend/actions/remote", () => ({
-  fetchRemote: vi.fn(),
-  pullBranch: vi.fn(),
-  pushBranch: vi.fn()
-}));
 vi.mock("@/backend/queries/loadRemotes", () => ({ loadRemotes: vi.fn() }));
 vi.mock("@/extension/watchers/git-repo.watcher", () => ({
   selectWatchedRepo: vi.fn(),
@@ -71,7 +65,7 @@ function latestSignal(): AbortSignal {
 
 /** Make the next push wait for `gate`, failing as simple-git does once its signal fires. */
 function holdPush(gate: Promise<void>) {
-  vi.mocked(pushBranch).mockImplementationOnce(() => {
+  vi.mocked(pushTag).mockImplementationOnce(() => {
     const signal = latestSignal();
     return new Promise<void>((resolve, reject) => {
       signal.addEventListener("abort", () => reject(new Error("process killed")), { once: true });
@@ -81,13 +75,11 @@ function holdPush(gate: Promise<void>) {
 }
 
 const push = (repo: string, requestId: string) => ({
-  command: "pushBranch" as const,
+  command: "pushTag" as const,
   repo,
   requestId,
-  branchName: "main",
-  remote: "origin",
-  remoteBranch: "main",
-  setUpstream: false
+  tagName: "v1",
+  remote: "origin"
 });
 
 const dropTag = (repo: string, requestId: string) => ({
@@ -112,13 +104,13 @@ describe("cancelling an action", () => {
     await pushing;
 
     expect(page.received).toEqual([
-      { command: "pushBranch", status: CANCELLED, requestId: "p", repo: one }
+      { command: "pushTag", status: CANCELLED, requestId: "p", repo: one }
     ]);
   });
 
   it("still reports success when the backend finishes despite the cancel", async () => {
     const gate = Promise.withResolvers<void>();
-    vi.mocked(pushBranch).mockReturnValueOnce(gate.promise);
+    vi.mocked(pushTag).mockReturnValueOnce(gate.promise);
     const page = legacyPage();
 
     const pushing = page.send(push(one, "p"));
@@ -127,7 +119,7 @@ describe("cancelling an action", () => {
     await pushing;
 
     expect(page.received).toEqual([
-      { command: "pushBranch", status: null, requestId: "p", repo: one }
+      { command: "pushTag", status: null, requestId: "p", repo: one }
     ]);
   });
 });
@@ -137,7 +129,7 @@ describe("the repository lock", () => {
     "keeps an action's lock across reopening and releases it after %s",
     async (outcome) => {
       const gate = Promise.withResolvers<void>();
-      vi.mocked(pushBranch).mockReturnValueOnce(gate.promise);
+      vi.mocked(pushTag).mockReturnValueOnce(gate.promise);
       const page = legacyPage();
       const pushing = page.send(push(one, "p"));
       const signal = latestSignal();
@@ -194,7 +186,7 @@ describe("the repository lock", () => {
 
   it("does not mute the watcher for a refused action", async () => {
     const gate = Promise.withResolvers<void>();
-    vi.mocked(pushBranch).mockReturnValueOnce(gate.promise);
+    vi.mocked(pushTag).mockReturnValueOnce(gate.promise);
     const page = legacyPage();
 
     const pushing = page.send(push(one, "p"));
@@ -213,7 +205,7 @@ describe("the repository lock", () => {
     ["dot segments", "/../one/."]
   ])("treats a spelling with %s as the same repository", async (_case, suffix) => {
     const gate = Promise.withResolvers<void>();
-    vi.mocked(pushBranch).mockReturnValueOnce(gate.promise);
+    vi.mocked(pushTag).mockReturnValueOnce(gate.promise);
     const page = legacyPage();
 
     const pushing = page.send(push(one, "p"));

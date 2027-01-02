@@ -2,7 +2,7 @@ import { batch } from "@preact/signals";
 import { useLayoutEffect } from "preact/hooks";
 
 import type { HistoryEntry, HistoryFilter } from "@/backend/types";
-import { branchListRef } from "@/backend/utils/refs";
+import { branchListRef } from "@/shared/refs";
 import { CommitTable } from "@/webview/components/commit/CommitTable";
 import { openBatch, openCompare } from "@/webview/components/history/HistoryTools";
 import { NoMatches } from "@/webview/components/history/NoMatches";

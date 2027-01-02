@@ -6,7 +6,6 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { checkoutBranch } from "@/backend/actions/branch";
-import { pushBranch } from "@/backend/actions/remote";
 import { runRepositoryAction } from "@/backend/actions/repository";
 import { pushTag } from "@/backend/actions/tag";
 import { createGit } from "@/backend/gitClient";
@@ -18,9 +17,10 @@ import {
   loadWorktrees,
   repositoryQuery
 } from "@/backend/queries/repository";
+import { loadSyncPlan } from "@/backend/queries/workflows";
 import type { RepositoryAction } from "@/backend/types";
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
-import { combinedMessage, squashGroups } from "@/backend/utils/squashGroups";
+import { combinedMessage, squashGroups } from "@/shared/squashGroups";
 
 import { makeRepo } from "@tests/backend/helpers";
 
@@ -185,32 +185,22 @@ describe("remote and tracking configuration", () => {
       remote: "backup",
       branch: "main"
     });
-    if (lease.kind !== "lease") {
-      throw new Error("Expected lease");
-    }
     read(["commit", "--amend", "-m", "rewritten"]);
-    await pushBranch(createGit(repo, "git"), {
-      requestId: "push",
-      remote: "backup",
-      branchName: "main",
-      remoteBranch: "main",
+    const plan = await loadSyncPlan(createGit(repo, "git"), "main", "backup", "main");
+    expect(lease).toEqual({ kind: "lease", hash: plan.remoteHead });
+    const push = {
+      kind: "sync",
+      operation: "push",
+      plan,
       setUpstream: false,
-      expectedRemoteHash: lease.hash
-    });
+      force: true
+    } as const;
+    await run(push);
     const rewritten = read(["rev-parse", "main"], bare);
-    expect(rewritten).not.toBe(lease.hash);
+    expect(rewritten).not.toBe(plan.remoteHead);
     read(["fetch", "backup"]);
     read(["commit", "--amend", "-m", "another rewrite"]);
-    await expect(
-      pushBranch(createGit(repo, "git"), {
-        requestId: "push",
-        remote: "backup",
-        branchName: "main",
-        remoteBranch: "main",
-        setUpstream: false,
-        expectedRemoteHash: lease.hash
-      })
-    ).rejects.toThrow();
+    await expect(run(push)).rejects.toThrow();
     expect(read(["rev-parse", "main"], bare)).toBe(rewritten);
   });
 });

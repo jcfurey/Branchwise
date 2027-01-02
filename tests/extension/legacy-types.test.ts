@@ -38,8 +38,6 @@ const actionCommands = [
   "resetToCommit",
   "mergeBranch",
   "mergeCommit",
-  "pushBranch",
-  "pullBranch",
   "fetchRemote"
 ] as const;
 const queryCommands = [
@@ -77,12 +75,12 @@ const preferences = {
 } as const;
 
 describe("command sets", () => {
-  it("hold 28 requests and 27 responses, sharing the actions, queries and viewDiff", () => {
+  it("hold 26 requests and 25 responses, sharing the actions, queries and viewDiff", () => {
     expectTypeOf<(typeof toExtension)[number]>().toEqualTypeOf<RequestMessage["command"]>();
     expectTypeOf<(typeof toWebview)[number]>().toEqualTypeOf<ResponseMessage["command"]>();
 
-    expect(new Set(toExtension).size).toBe(28);
-    expect(new Set(toWebview).size).toBe(27);
+    expect(new Set(toExtension).size).toBe(26);
+    expect(new Set(toWebview).size).toBe(25);
   });
 
   it("pick exactly one member for the name both directions use", () => {

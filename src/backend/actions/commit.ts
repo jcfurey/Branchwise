@@ -6,7 +6,6 @@ import type { SimpleGit } from "simple-git";
 
 import { createGit, gitProcessOf } from "@/backend/gitClient";
 import type { ActionPayload, GitResetMode } from "@/backend/types";
-import { abbrevCommit } from "@/backend/utils/string";
 import {
   protectFromChanges,
   protectSubmodules,
@@ -14,6 +13,7 @@ import {
   untrackedInTheWay
 } from "@/backend/utils/untracked";
 import { resolveCommit } from "@/backend/utils/validation";
+import { abbrevCommit } from "@/shared/string";
 
 const RESET_MODES: ReadonlySet<string> = new Set<GitResetMode>(["soft", "mixed", "hard"]);
 

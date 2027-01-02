@@ -4,13 +4,15 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
   cleanPatterns,
-  matchesPattern,
   matchesRemoteBranch,
   patternMatcher,
   suggestedPattern
-} from "@/backend/utils/branchPatterns";
+} from "@/shared/branchPatterns";
 
 import { git, gitOutput, makeRepo } from "@tests/backend/helpers";
+
+/** Whether the one `pattern` covers `name`. */
+const covers = (pattern: string, name: string) => patternMatcher([pattern])!(name);
 
 describe("cleanPatterns", () => {
   it("trims each pattern and drops blank lines and repeats, keeping the order", () => {
@@ -23,7 +25,7 @@ describe("cleanPatterns", () => {
   });
 });
 
-describe("matchesPattern", () => {
+describe("one pattern", () => {
   it.each<[string, string, boolean]>([
     // `*` crosses `/`, as Git's --exclude does, and matches nothing as well.
     ["dependabot/*", "dependabot/npm/foo", true],
@@ -68,7 +70,7 @@ describe("matchesPattern", () => {
     ["a\\", "a\\", false],
     ["[[:nope:]]", "n", false]
   ])("%s against %s: %s", (pattern, name, expected) => {
-    expect(matchesPattern(pattern, name)).toBe(expected);
+    expect(covers(pattern, name)).toBe(expected);
   });
 });
 
@@ -115,7 +117,7 @@ describe("suggestedPattern", () => {
   ])("offers %s as %s", (name, pattern) => {
     expect(suggestedPattern(name)).toBe(pattern);
     // Whatever it offers hides the branch it was offered for.
-    expect(matchesPattern(pattern, name)).toBe(true);
+    expect(covers(pattern, name)).toBe(true);
   });
 });
 
@@ -169,7 +171,7 @@ describe("agreement with Git", () => {
     const excludedByGit = all
       .filter((ref) => !listed.has(ref))
       .map((ref) => ref.slice("refs/heads/".length));
-    const excludedHere = [...names, "main"].filter((name) => matchesPattern(pattern, name));
+    const excludedHere = [...names, "main"].filter((name) => covers(pattern, name));
     expect(excludedHere.toSorted()).toEqual(excludedByGit.toSorted());
   });
 });

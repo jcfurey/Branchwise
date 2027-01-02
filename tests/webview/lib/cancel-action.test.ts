@@ -39,13 +39,7 @@ function running() {
 }
 
 it.each([
-  {
-    command: "pushBranch",
-    branchName: "main",
-    remote: "origin",
-    remoteBranch: "main",
-    setUpstream: false
-  },
+  { command: "pushTag", tagName: "v1", remote: "origin" },
   { command: "fetchRemote", remote: null, prune: false },
   {
     command: "repositoryAction",

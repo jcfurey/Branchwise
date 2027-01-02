@@ -8,10 +8,10 @@ vi.mock("@/backend/queries/repository", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/backend/queries/repository")>()),
   repositoryQuery: mocks.query
 }));
-vi.mock("@/backend/actions/remote", () => ({
-  pushBranch: mocks.push,
-  pullBranch: vi.fn(),
-  fetchRemote: vi.fn()
+vi.mock("@/backend/actions/tag", () => ({
+  addTag: vi.fn(),
+  deleteTag: vi.fn(),
+  pushTag: mocks.push
 }));
 
 it("cancels only matching reads, disposes outstanding reads, and lets mutations finish", async () => {
@@ -52,14 +52,12 @@ it("cancels only matching reads, disposes outstanding reads, and lets mutations 
     query: { kind: "state" }
   };
   const first = handlers.get("repositoryQuery")!(query);
-  const push = handlers.get("pushBranch")!({
-    command: "pushBranch",
+  const push = handlers.get("pushTag")!({
+    command: "pushTag",
     repo: "/repo",
     requestId: "push",
-    branchName: "main",
-    remote: "origin",
-    remoteBranch: "main",
-    setUpstream: false
+    tagName: "v1",
+    remote: "origin"
   });
   handlers.get("cancelRepositoryQuery")!({ repo: "/other", requestId: "search" });
   expect(signals[0]?.aborted).toBe(false);
@@ -68,9 +66,7 @@ it("cancels only matching reads, disposes outstanding reads, and lets mutations 
   expect(post).not.toHaveBeenCalled();
   finish();
   await push;
-  expect(post).toHaveBeenCalledWith(
-    expect.objectContaining({ command: "pushBranch", status: null })
-  );
+  expect(post).toHaveBeenCalledWith(expect.objectContaining({ command: "pushTag", status: null }));
   post.mockClear();
   const second = handlers.get("repositoryQuery")!({ ...query, requestId: "second" });
   lifetime.dispose();

@@ -1,12 +1,8 @@
 import { computed } from "@preact/signals";
 
 import type { GitRef } from "@/backend/types";
-import {
-  matchesRemoteBranch,
-  patternMatcher,
-  suggestedPattern
-} from "@/backend/utils/branchPatterns";
-import { remoteForRef } from "@/backend/utils/remoteVisibility";
+import { matchesRemoteBranch, patternMatcher, suggestedPattern } from "@/shared/branchPatterns";
+import { remoteForRef } from "@/shared/remotes";
 import { SHOW_ALL_BRANCHES } from "@/webview/constants";
 import { repositoryState } from "@/webview/lib/repository-actions";
 import {

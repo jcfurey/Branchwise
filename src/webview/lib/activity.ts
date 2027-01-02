@@ -34,8 +34,6 @@ const titles: Record<string, keyof LocalizedStrings> = {
   resetToCommit: "reset",
   mergeBranch: "merge",
   mergeCommit: "merge",
-  pushBranch: "pushBranch",
-  pullBranch: "pullBranch",
   fetchRemote: "fetch",
   addRemote: "addRemote",
   editRemote: "editRemote",

@@ -161,9 +161,6 @@ export function getRepositoryLocalizedStrings() {
     ),
     absorbSeveral: vscode.l10n.t("lines last changed by more than one commit"),
     absorbNoContext: vscode.l10n.t("no surrounding lines to tell which commit it belongs to"),
-    invalidRebasePlan: vscode.l10n.t(
-      "Keep at least one commit; the first retained commit cannot be Squash. Reword requires a message."
-    ),
     operationInProgress: vscode.l10n.t("{0} in progress"),
     conflictedFiles: vscode.l10n.t("Conflicted Files"),
     continueOperation: vscode.l10n.t("Continue"),

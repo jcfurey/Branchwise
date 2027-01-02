@@ -178,7 +178,7 @@ describe("remote action dialogs", () => {
     openErrorDialog("new dialog");
     const current = dialog.value;
     handleActionResult({
-      command: "pushBranch",
+      command: "fetchRemote",
       repo: "/repo",
       requestId: request.requestId,
       status: "push rejected"
@@ -202,7 +202,7 @@ describe("remote action dialogs", () => {
     );
     const current = dialog.value;
     handleActionResult({
-      command: "pushBranch",
+      command: "fetchRemote",
       repo: "/repo",
       requestId: first.request.requestId,
       status: null

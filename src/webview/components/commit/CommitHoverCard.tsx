@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 
 import type { HistoryEntry } from "@/backend/types";
-import { abbrevCommit } from "@/backend/utils/string";
+import { abbrevCommit } from "@/shared/string";
 import { ChangeCounts } from "@/webview/components/commit/ChangeCounts";
 import { commitStatsFailed, commitStatsOf, requestCommitStats } from "@/webview/lib/commit-stats";
 import { type Box, hideHoverCard, hoverCard, placeCard } from "@/webview/lib/hover-card";

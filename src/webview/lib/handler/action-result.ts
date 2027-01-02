@@ -17,8 +17,6 @@ const failureTitles: Record<ActionResponse["command"], keyof LocalizedStrings> =
   mergeBranch: "unableToMergeBranch",
   mergeCommit: "unableToMergeCommit",
   pushTag: "unableToPushTag",
-  pushBranch: "unableToPushBranch",
-  pullBranch: "unableToPullBranch",
   fetchRemote: "unableToFetch",
   renameBranch: "unableToRenameBranch",
   resetToCommit: "unableToReset",

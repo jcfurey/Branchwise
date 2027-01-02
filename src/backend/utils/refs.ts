@@ -1,14 +1,6 @@
 import type { SimpleGit } from "simple-git";
 
 /**
- * The full ref of a branch-list entry. Branch lists name remote-tracking branches
- * `remotes/<remote>/<branch>`. A full ref cannot be read as an option, a tag, or a path.
- */
-export function branchListRef(branch: string) {
-  return branch.startsWith("remotes/") ? `refs/${branch}` : `refs/heads/${branch}`;
-}
-
-/**
  * Short names of the branches under `refs/heads/` or `refs/remotes/`. Unlike `git branch`, the
  * output is neither localized nor colored, and it never includes a detached HEAD, an operation in
  * progress, or a symbolic ref such as `origin/HEAD`.

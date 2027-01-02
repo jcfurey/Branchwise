@@ -16,8 +16,6 @@ const backend = vi.hoisted(() => ({
   resetToCommit: vi.fn(),
   mergeBranch: vi.fn(),
   mergeCommit: vi.fn(),
-  pushBranch: vi.fn(),
-  pullBranch: vi.fn(),
   fetchRemote: vi.fn(),
   runRepositoryAction: vi.fn()
 }));
@@ -91,8 +89,6 @@ describe("action dispatch", () => {
     ["resetToCommit", "resetToCommit", false],
     ["mergeBranch", "mergeBranch", true],
     ["mergeCommit", "mergeCommit", true],
-    ["pushBranch", "pushBranch", false],
-    ["pullBranch", "pullBranch", false],
     ["fetchRemote", "fetchRemote", false]
   ])("runs %s with %s in the requested repository", async (command, action, binary) => {
     const { post, send } = register();

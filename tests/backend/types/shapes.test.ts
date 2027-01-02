@@ -44,23 +44,6 @@ describe("action messages", () => {
     fits<ActionRequest>({ command: "repositoryAction", repo, requestId: "w", action: open });
     // @ts-expect-error: repository actions are always correlated.
     fits<ActionRequest>({ command: "repositoryAction", repo, action: open });
-    // @ts-expect-error: a branch push is always correlated.
-    fits<ActionRequest>({
-      command: "pushBranch",
-      repo,
-      branchName: "main",
-      remote: "origin",
-      remoteBranch: "main",
-      setUpstream: false
-    });
-    // @ts-expect-error: a pull is always correlated.
-    fits<ActionRequest>({
-      command: "pullBranch",
-      repo,
-      branchName: "main",
-      remote: "origin",
-      remoteBranch: "main"
-    });
     // @ts-expect-error: a fetch is always correlated.
     fits<ActionRequest>({ command: "fetchRemote", repo, remote: null, prune: false });
     // @ts-expect-error: dropping `repo` must not make the id optional.
@@ -86,17 +69,6 @@ describe("action messages", () => {
     } as const;
     // @ts-expect-error: `fetch` is a boolean when present.
     fits<ActionRequest>({ ...checkout, fetch: undefined });
-    const push = {
-      command: "pushBranch",
-      repo,
-      requestId: "r",
-      branchName: "main",
-      remote: "origin",
-      remoteBranch: "main",
-      setUpstream: true
-    } as const;
-    // @ts-expect-error: a lease names a hash when present.
-    fits<ActionRequest>({ ...push, expectedRemoteHash: undefined });
 
     expect(Object.keys(local)).not.toContain("fetch");
   });
@@ -111,7 +83,7 @@ describe("action messages", () => {
     fits<ActionPayload<"addTag">>({ ...tag, requestId: "x" });
     // @ts-expect-error: the envelope is not part of a payload.
     fits<ActionPayload<"deleteTag">>({ tagName: "v1", repo });
-    // @ts-expect-error: only the 17 commands have payloads.
+    // @ts-expect-error: only the 15 commands have payloads.
     const stash: ActionPayload<"stash"> | null = null;
 
     const reset = { command: "resetToCommit", repo, commitHash: sha, resetMode: "hard" } as const;
@@ -122,7 +94,7 @@ describe("action messages", () => {
     expect(payload.resetMode).toBe("hard");
   });
 
-  it("answer each of the 17 commands with a status", () => {
+  it("answer each of the 15 commands with a status", () => {
     const titles: Record<ActionResponse["command"], true> = {
       repositoryAction: true,
       addTag: true,
@@ -138,13 +110,11 @@ describe("action messages", () => {
       resetToCommit: true,
       mergeBranch: true,
       mergeCommit: true,
-      pushBranch: true,
-      pullBranch: true,
       fetchRemote: true
     };
     const extra: Record<ActionRequest["command"], true> = {
       ...titles,
-      // @ts-expect-error: there is no 18th command.
+      // @ts-expect-error: there is no 16th command.
       stashChanges: true
     };
     const bare = fits<ActionResponse>({ command: "mergeBranch", status: null });
@@ -161,8 +131,8 @@ describe("action messages", () => {
     // @ts-expect-error: queries are not actions.
     fits<ActionResponse>({ command: "loadRemotes", status: null });
 
-    expect(Object.keys(titles)).toHaveLength(17);
-    expect(Object.keys(extra)).toHaveLength(18);
+    expect(Object.keys(titles)).toHaveLength(15);
+    expect(Object.keys(extra)).toHaveLength(16);
     expect([bare.status, failed.status]).toEqual([null, "tag exists"]);
   });
 });

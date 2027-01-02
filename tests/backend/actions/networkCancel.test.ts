@@ -3,9 +3,10 @@ import path from "node:path";
 
 import { expect, it, vi } from "vitest";
 
-import { fetchRemote, pushBranch } from "@/backend/actions/remote";
+import { fetchRemote } from "@/backend/actions/remote";
 import { runRepositoryAction } from "@/backend/actions/repository";
 import { createGit } from "@/backend/gitClient";
+import { loadSyncPlan } from "@/backend/queries/workflows";
 
 import {
   commitFile,
@@ -28,13 +29,13 @@ it.each([
   ],
   [
     "push",
-    (client: ReturnType<typeof createGit>) =>
-      pushBranch(client, {
-        requestId: "",
-        branchName: "main",
-        remote: "origin",
-        remoteBranch: "main",
-        setUpstream: false
+    async (client: ReturnType<typeof createGit>) =>
+      runRepositoryAction(client, {
+        kind: "sync",
+        operation: "push",
+        plan: await loadSyncPlan(client, "main", "origin", "main"),
+        setUpstream: false,
+        force: false
       })
   ]
 ])(

@@ -5,9 +5,9 @@ import * as vscode from "vscode";
 
 import { readFileAt } from "@/backend/queries/tree";
 import type { GitFileChange } from "@/backend/types";
-import { imageType } from "@/backend/utils/image";
 import { lfsPointer, readLfsFile } from "@/backend/utils/lfs";
 import { escapeAttribute } from "@/extension/html";
+import { imageType } from "@/shared/image";
 
 /**
  * Two versions of an image side by side, in a webview panel of their own. VS Code's own image

@@ -46,13 +46,13 @@ import type {
   WorkspaceOperation,
   WorktreeDetails
 } from "@/backend/types";
-import { autosquashPlan } from "@/backend/utils/autosquash";
 import { gitVersionAtLeast } from "@/backend/utils/gitVersion";
 import { headBranchName } from "@/backend/utils/refs";
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
 import { readGitCode } from "@/backend/utils/runGit";
 import { listTags } from "@/backend/utils/tags";
 import { remoteBranchLease, resolveCommit } from "@/backend/utils/validation";
+import { autosquashPlan } from "@/shared/autosquash";
 
 const gitDirectories = new WeakMap<SimpleGit, Promise<string>>();
 

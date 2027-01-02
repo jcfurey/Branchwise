@@ -6,7 +6,7 @@ export type GitCommandStatus = string | null;
 
 /**
  * What each action needs besides the repository, keyed by its command. A few inputs also name
- * `requestId`: the four where every sender must supply one, and the two where one may be passed.
+ * `requestId`: the two where every sender must supply one, and the two where one may be passed.
  */
 type Payloads = {
   repositoryAction: { requestId: string; action: RepositoryAction };
@@ -43,16 +43,6 @@ type Payloads = {
   mergeBranch: { branchName: string; createNewCommit: boolean };
   mergeCommit: { commitHash: string; createNewCommit: boolean };
 
-  /** A present `expectedRemoteHash` turns the push into a force-with-lease against it. */
-  pushBranch: {
-    requestId: string;
-    branchName: string;
-    remote: string;
-    remoteBranch: string;
-    setUpstream: boolean;
-    expectedRemoteHash?: string;
-  };
-  pullBranch: { requestId: string; branchName: string; remote: string; remoteBranch: string };
   /** A `null` remote fetches from every remote. */
   fetchRemote: { requestId: string; remote: string | null; prune: boolean };
 };

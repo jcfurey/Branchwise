@@ -1,17 +1,7 @@
 import type { SimpleGit } from "simple-git";
 
-import { cleanPatterns, matchesRemoteBranch, patternMatcher } from "@/backend/utils/branchPatterns";
-
-/** Remote names can contain slashes; prefer the longest configured name. */
-export function remoteForRef(name: string, remotes: readonly string[]): string {
-  return (
-    remotes
-      .filter((remote) => name.startsWith(remote + "/"))
-      .toSorted((a, b) => b.length - a.length)[0] ??
-    name.split("/")[0] ??
-    name
-  );
-}
+import { cleanPatterns, matchesRemoteBranch, patternMatcher } from "@/shared/branchPatterns";
+import { remoteForRef } from "@/shared/remotes";
 
 export type RemoteVisibility = {
   showRemoteBranches?: boolean;

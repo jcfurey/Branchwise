@@ -139,12 +139,8 @@ export function getWebviewLocalizedStrings() {
     pruneRemoteBranches: vscode.l10n.t("Prune deleted remote branches"),
     loadingRemotes: vscode.l10n.t("Loading remotes"),
     fetching: vscode.l10n.t("Fetching"),
-    pushingBranch: vscode.l10n.t("Pushing branch"),
-    pullingBranch: vscode.l10n.t("Pulling branch"),
     unableToLoadRemotes: vscode.l10n.t("Unable to load remotes"),
     unableToFetch: vscode.l10n.t("Unable to fetch"),
-    unableToPushBranch: vscode.l10n.t("Unable to push branch"),
-    unableToPullBranch: vscode.l10n.t("Unable to pull branch"),
     noRemotesConfigured: vscode.l10n.t(
       "No remotes configured. Add a remote to this repository first."
     ),

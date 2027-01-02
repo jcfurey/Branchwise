@@ -1,5 +1,5 @@
 import type { RepositoryQuery, SubjectedCommit } from "@/backend/types";
-import { abbrevCommit } from "@/backend/utils/string";
+import { abbrevCommit } from "@/shared/string";
 import { announce } from "@/webview/components/ui/Announcer";
 import { openContentDialog } from "@/webview/lib/actions";
 import { revealCommit } from "@/webview/lib/jump-to-head";

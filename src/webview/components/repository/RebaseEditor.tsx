@@ -2,8 +2,8 @@ import { Fragment } from "preact";
 import { useState } from "preact/hooks";
 
 import type { RebaseEntry, RebasePlan } from "@/backend/types";
-import { autosquashPlan } from "@/backend/utils/autosquash";
-import { combinedMessage, squashGroups } from "@/backend/utils/squashGroups";
+import { autosquashPlan } from "@/shared/autosquash";
+import { combinedMessage, squashGroups } from "@/shared/squashGroups";
 import {
   FORECAST_DELAY,
   ForecastStopMark,

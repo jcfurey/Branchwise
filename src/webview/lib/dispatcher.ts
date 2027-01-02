@@ -45,8 +45,6 @@ const routes: Routes = {
   mergeBranch: actionResult,
   mergeCommit: actionResult,
   pushTag: actionResult,
-  pushBranch: actionResult,
-  pullBranch: actionResult,
   fetchRemote: actionResult,
   renameBranch: actionResult,
   resetToCommit: actionResult,

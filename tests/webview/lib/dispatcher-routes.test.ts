@@ -92,8 +92,6 @@ const ACTIONS = [
   "mergeBranch",
   "mergeCommit",
   "pushTag",
-  "pushBranch",
-  "pullBranch",
   "fetchRemote",
   "renameBranch",
   "resetToCommit",
@@ -135,8 +133,8 @@ describe("routes", () => {
     expect(trace.log).toEqual([{ name: "handleRefresh", args: [] }]);
   });
 
-  it("covers all 27 commands", () => {
-    expect(SINGLE_ROUTES.length + ["fileHistory", "refresh"].length).toBe(27);
+  it("covers all 25 commands", () => {
+    expect(SINGLE_ROUTES.length + ["fileHistory", "refresh"].length).toBe(25);
   });
 
   it("treats a message with both a kind and a command as a command", () => {

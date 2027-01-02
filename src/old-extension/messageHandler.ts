@@ -12,7 +12,7 @@ import {
   revertCommit
 } from "@/backend/actions/commit";
 import { mergeBranch, mergeCommit } from "@/backend/actions/merge";
-import { fetchRemote, pullBranch, pushBranch } from "@/backend/actions/remote";
+import { fetchRemote } from "@/backend/actions/remote";
 import { runRepositoryAction } from "@/backend/actions/repository";
 import type { RepositoryEffect } from "@/backend/actions/repository";
 import { recordedAction } from "@/backend/actions/safetyNet";
@@ -34,9 +34,7 @@ import type {
   RestoreBackup,
   SafetyRecord
 } from "@/backend/types";
-import { remoteForRef } from "@/backend/utils/remoteVisibility";
 import { isRepoWithinPath, normalizeRepoPath } from "@/backend/utils/repoPath";
-import { abbrevCommit } from "@/backend/utils/string";
 import type { Config } from "@/extension/config";
 import { openConflict } from "@/extension/conflicts";
 import { previewKind } from "@/extension/file-preview";
@@ -54,6 +52,8 @@ import { encodeDiffBlobUri, encodeDiffDocUri } from "@/old-extension/diffDocProv
 import { asFileUri } from "@/old-extension/diffFileProvider";
 import type { RepoManager } from "@/old-extension/repoManager";
 import type { WebviewBridge } from "@/old-extension/webviewBridge";
+import { remoteForRef } from "@/shared/remotes";
+import { abbrevCommit } from "@/shared/string";
 import type { RequestMessage, ResponseMessage } from "@/types";
 
 /**
@@ -121,8 +121,6 @@ const PLAIN_ACTIONS = [
   "resetToCommit",
   "mergeBranch",
   "mergeCommit",
-  "pushBranch",
-  "pullBranch",
   "fetchRemote"
 ] as const satisfies readonly PlainActionRequest["command"][];
 
@@ -464,10 +462,6 @@ function runPlainAction(git: SimpleGit, request: PlainActionRequest, config: Con
       return mergeBranch(git, request, config.gitPath());
     case "mergeCommit":
       return mergeCommit(git, request, config.gitPath());
-    case "pushBranch":
-      return pushBranch(git, request);
-    case "pullBranch":
-      return pullBranch(git, request);
     case "fetchRemote":
       return fetchRemote(git, request);
   }

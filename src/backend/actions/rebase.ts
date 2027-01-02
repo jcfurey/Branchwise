@@ -15,9 +15,9 @@ import {
 } from "@/backend/queries/repository";
 import type { OperationKind, RebaseEntry, RebasePlan } from "@/backend/types";
 import { readGitWithInput, runGit } from "@/backend/utils/runGit";
-import { combinedMessage, squashGroups } from "@/backend/utils/squashGroups";
 import { protectFromChanges, protectUntrackedFiles } from "@/backend/utils/untracked";
 import { requireCurrentBranch, resolveCommit } from "@/backend/utils/validation";
+import { combinedMessage, squashGroups } from "@/shared/squashGroups";
 
 /**
  * Keeps a rebase to the checked-out branch. With `rebase.updateRefs` set, Git 2.38 and later

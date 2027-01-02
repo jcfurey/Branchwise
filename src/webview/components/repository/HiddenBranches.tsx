@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 
-import { cleanPatterns, patternMatcher } from "@/backend/utils/branchPatterns";
+import { cleanPatterns, patternMatcher } from "@/shared/branchPatterns";
 import { Button } from "@/webview/components/ui/Button";
 import { INPUT_CLASS } from "@/webview/components/ui/Input";
 import { closeDialog, openContentDialog, setHiddenBranchPatterns } from "@/webview/lib/actions";
