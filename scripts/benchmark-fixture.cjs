@@ -1,5 +1,7 @@
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
+const { existsSync } = require("node:fs");
+const path = require("node:path");
 
 function git(args, cwd, input) {
   return execFileSync("git", args, {
@@ -16,6 +18,9 @@ function git(args, cwd, input) {
 function createBenchmarkRepository(directory, mainCommits = 50000) {
   assert.ok(Number.isSafeInteger(mainCommits) && mainCommits >= 1000 && mainCommits <= 500000);
   git(["init", "-b", "main"], directory);
+  // Git otherwise maintains a repository in the background after a commit or a fetch, and may write
+  // a commit-graph file between two samples. A benchmark that wants one calls `writeCommitGraph`.
+  git(["config", "maintenance.auto", "false"], directory);
   const stream = [];
   let mark = 0;
   function commit(ref, message, parents = []) {
@@ -67,6 +72,18 @@ function createBenchmarkRepository(directory, mainCommits = 50000) {
   };
 }
 
+/** Whether the repository has a commit-graph, in either of the forms Git writes. */
+function hasCommitGraph(directory) {
+  const info = path.join(directory, ".git", "objects", "info");
+  return ["commit-graph", "commit-graphs"].some((name) => existsSync(path.join(info, name)));
+}
+
+/** Write the file that lets Git read history without opening every commit. */
+function writeCommitGraph(directory) {
+  git(["commit-graph", "write", "--reachable"], directory);
+  assert.ok(hasCommitGraph(directory));
+}
+
 function summarize(samples) {
   const sorted = samples.toSorted((a, b) => a - b);
   const median =
@@ -78,4 +95,4 @@ function summarize(samples) {
   };
 }
 
-module.exports = { createBenchmarkRepository, git, summarize };
+module.exports = { createBenchmarkRepository, git, hasCommitGraph, summarize, writeCommitGraph };

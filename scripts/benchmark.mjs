@@ -11,9 +11,11 @@ import { build } from "esbuild";
 
 import fixtureTools from "./benchmark-fixture.cjs";
 
-const { createBenchmarkRepository, summarize } = fixtureTools;
+const { createBenchmarkRepository, hasCommitGraph, summarize, writeCommitGraph } = fixtureTools;
 const total = Number(process.env.NGG_BENCH_COMMITS || 50000);
 const children = Number(process.env.NGG_BENCH_SUBMODULES || 40);
+/** Samples per case. */
+const SAMPLES = 5;
 assert.ok(Number.isSafeInteger(total) && total >= 1000 && total <= 500000);
 assert.ok(Number.isSafeInteger(children) && children > 0 && children <= 200);
 // Git resolves symlinks in --show-toplevel, including macOS's /var -> /private/var.
@@ -38,6 +40,8 @@ try {
 export {loadWorkspace} from "./src/backend/queries/workspace";
 export {loadBulkSyncPlan} from "./src/backend/queries/workflows";
 export {loadCommits} from "./src/backend/queries/loadCommits";
+export {loadRepositoryState} from "./src/backend/queries/repository";
+export {loadConflictForecast} from "./src/backend/queries/conflictForecast";
 export {signedCommits} from "./src/backend/queries/signatures";
 export {loadBranchFocus} from "./src/backend/queries/branchFocus";
 export {gitClientFactory} from "./src/backend/gitClient";
@@ -56,6 +60,8 @@ export {computeGraphLayout} from "./src/webview/graph/layout";`,
     loadWorkspace,
     loadBulkSyncPlan,
     loadCommits,
+    loadRepositoryState,
+    loadConflictForecast,
     signedCommits,
     loadBranchFocus,
     gitClientFactory,
@@ -83,6 +89,9 @@ export {computeGraphLayout} from "./src/webview/graph/layout";`,
     "-m",
     "add benchmark submodules"
   ]);
+  // The history cases below run as in a fresh clone, where Git walks the whole history to sort it.
+  // The cases named `…WithCommitGraph` at the end repeat them with the file recent Git writes.
+  assert.ok(!hasCommitGraph(fixture), "Git wrote a commit-graph into the fixture by itself");
   const client = gitClientFactory(fixture, "git").getInstance();
   const filter = {
     text: "",
@@ -96,7 +105,7 @@ export {computeGraphLayout} from "./src/webview/graph/layout";`,
   const timings = {};
   async function measure(name, run, prepare) {
     const samples = [];
-    for (let index = 0; index < 3; index++) {
+    for (let index = 0; index < SAMPLES; index++) {
       // eslint-disable-next-line no-await-in-loop
       await prepare?.();
       const started = performance.now();
@@ -107,9 +116,16 @@ export {computeGraphLayout} from "./src/webview/graph/layout";`,
     }
     timings[name] = summarize(samples);
   }
-  await measure("historyPage", async () =>
-    assert.equal((await loadHistory(client, filter, 0)).entries.length, 100)
-  );
+  const historyPage = async () =>
+    assert.equal((await loadHistory(client, filter, 0)).entries.length, 100);
+  const repositoryState = async () =>
+    assert.equal((await loadRepositoryState(client)).head, "main");
+  // Every remote lane is ahead of main and merges cleanly.
+  const conflictForecast = async () =>
+    assert.deepEqual(await loadConflictForecast(client, { scope: "localAndRemote" }), []);
+  await measure("historyPage", historyPage);
+  await measure("repositoryState", repositoryState);
+  await measure("conflictForecast", conflictForecast);
   await measure("oldCommitSearch", async () =>
     assert.equal(
       (await loadHistory(client, { ...filter, text: "historical benchmark needle" }, 0)).entries
@@ -131,13 +147,13 @@ export {computeGraphLayout} from "./src/webview/graph/layout";`,
   };
   // Only a repository's last page is remembered, so after this one the next load reads the history.
   const forgetPage = () => loadCommits(client, { ...graphInput, maxCommits: 1 });
+  const loadGraph = async (count) =>
+    assert.equal(
+      (await loadCommits(client, { ...graphInput, maxCommits: count })).commits.length,
+      Math.min(count, topology.commits + 1)
+    );
   for (const count of [300, 1000, 3000]) {
-    const load = async () => {
-      assert.equal(
-        (await loadCommits(client, { ...graphInput, maxCommits: count })).commits.length,
-        Math.min(count, topology.commits + 1)
-      );
-    };
+    const load = () => loadGraph(count);
     await measure(`graphLoad${count}`, load, forgetPage);
     // The same page again, as after a saved file, which changes no commit.
     await measure(`graphReload${count}`, load);
@@ -204,6 +220,14 @@ export {computeGraphLayout} from "./src/webview/graph/layout";`,
       clearTimeout(timer);
     }
   });
+  assert.ok(!hasCommitGraph(fixture), "Git wrote a commit-graph while the cases ran");
+  writeCommitGraph(fixture);
+  await measure("historyPageWithCommitGraph", historyPage);
+  await measure("repositoryStateWithCommitGraph", repositoryState);
+  await measure("conflictForecastWithCommitGraph", conflictForecast);
+  for (const count of [300, 1000, 3000]) {
+    await measure(`graphLoad${count}WithCommitGraph`, () => loadGraph(count), forgetPage);
+  }
   // Add these refs after all history measurements. Each local branch is one
   // commit ahead of its upstream. The preview never contacts the remote.
   const branches = Array.from({ length: 25 }, (_, index) => `push-${index}`);
