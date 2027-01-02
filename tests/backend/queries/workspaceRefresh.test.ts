@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createWorkspaceStatus } from "@/backend/queries/workspace";
 
@@ -165,4 +165,54 @@ it("forgets a repository that left the workspace once every repository is read a
   const nearby = await status.list(listed, "git", { around: tree.at("o") });
   expect(nearby.map((entry) => entry.path)).toStrictEqual(keys("o", "o/lib", "o/tools/inner"));
   expect(readSince()).toStrictEqual(keys("o", "o/lib", "o/tools/inner"));
+});
+
+describe("changes inside a submodule", () => {
+  const all = () => createWorkspaceStatus().list(listed, "git");
+  /** The `git status` commands that ran in `repo`. */
+  const statuses: string[][] = [];
+  beforeEach(() => {
+    statuses.length = 0;
+    // The clone is a change of its own.
+    fs.appendFileSync(tree.at("o/.git/info/exclude"), "tools/\n");
+    reads.after = (repo, command) => {
+      if (command.includes("status") && repo === tree.key("o")) {
+        statuses.push(command);
+      }
+      return undefined;
+    };
+  });
+  const derived = () => statuses.some((command) => command.includes("--ignore-submodules=dirty"));
+
+  it("count once in the repository holding it, without a second status in the submodule", async () => {
+    expect(dirty(await all(), "o")).toBe(0);
+    tree.file("o/lib/one");
+    tree.file("o/lib/two");
+    const entries = await all();
+    expect(dirty(entries, "o/lib")).toBe(2);
+    expect(dirty(entries, "o")).toBe(1);
+    expect(derived()).toBe(true);
+  });
+
+  it("count once together with another commit checked out there", async () => {
+    git(["commit", "-q", "--allow-empty", "-m", "newer"], tree.at("o/lib"));
+    expect(dirty(await all(), "o")).toBe(1);
+    tree.file("o/lib/one");
+    expect(dirty(await all(), "o")).toBe(1);
+  });
+
+  it.each<[string, string[]]>([
+    ["the submodule's setting", ["config", "submodule.lib.ignore", "dirty"]],
+    ["the setting for every submodule", ["config", "diff.ignoreSubmodules", "dirty"]],
+    [".gitmodules", ["config", "-f", ".gitmodules", "submodule.lib.ignore", "dirty"]]
+  ])("are left out where %s hides them", async (_where, setting) => {
+    git(setting, tree.at("o"));
+    git(["add", "."], tree.at("o"));
+    git(["commit", "-q", "--allow-empty", "-m", "setting"], tree.at("o"));
+    tree.file("o/lib/one");
+    const entries = await all();
+    expect(dirty(entries, "o/lib")).toBe(1);
+    expect(dirty(entries, "o")).toBe(0);
+    expect(derived()).toBe(false);
+  });
 });

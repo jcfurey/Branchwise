@@ -3,6 +3,7 @@ import * as l10n from "@vscode/l10n";
 import { runRepositoryAction, type RepositoryEffect } from "@/backend/actions/repository";
 import { recordedAction } from "@/backend/actions/safetyNet";
 import { createGit } from "@/backend/gitClient";
+import { createBranchReader } from "@/backend/queries/branchRefs";
 import { commitDetails } from "@/backend/queries/commitDetails";
 import { loadBranches } from "@/backend/queries/loadBranches";
 import { loadCommits } from "@/backend/queries/loadCommits";
@@ -114,6 +115,7 @@ export function createGitService(host: ServiceHost) {
   const { config, repoManager } = host;
   /** Each repository's last workspace status, so a listing can read only the selected one again. */
   const workspaceStatus = createWorkspaceStatus();
+  const readBranches = createBranchReader();
 
   function clientFor(repo: string, signal?: AbortSignal) {
     return createGit(repo, config.gitPath(), signal);
@@ -181,6 +183,7 @@ export function createGitService(host: ServiceHost) {
     return repositoryQuery(git, query, {
       repos: query.kind === "workspace" ? await workspaceRepos(repo) : [],
       status: workspaceStatus,
+      branches: readBranches,
       selected: repo,
       // The rows of a history show the same date as the graph's.
       ...(query.kind === "history" ? { dateType: config.dateType() } : {})

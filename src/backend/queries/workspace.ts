@@ -1,9 +1,10 @@
-import { stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
 import { createGit, type GitClient } from "@/backend/gitClient";
 import { loadOperationKind } from "@/backend/queries/operation";
 import type { WorkspaceEntry } from "@/backend/types";
+import { readConfig } from "@/backend/utils/config";
 import { isRepoWithinPath, normalizeRepoPath } from "@/backend/utils/repoPath";
 import { readStatus } from "@/backend/utils/status";
 
@@ -54,12 +55,26 @@ export async function submoduleLinks(git: GitClient) {
   }));
 }
 
-/** Whether the work tree at `top` can have submodules: Git keeps them in `.gitmodules`. */
-function mayHaveSubmodules(top: string) {
-  return stat(path.join(top, ".gitmodules")).then(
-    (file) => file.isFile(),
-    () => false
-  );
+/** The `.gitmodules` of the work tree at `top`, without which it has no submodules, or `null`. */
+function readModules(top: string) {
+  return readFile(path.join(top, ".gitmodules"), "utf8").catch(() => null);
+}
+
+/** Whether the settings keep changes in some submodules out of status. */
+async function hidesChanges(git: GitClient) {
+  return (await readConfig(git, "^(submodule\\..*\\.ignore|diff\\.ignoresubmodules)$")).size > 0;
+}
+
+/**
+ * The status of a repository with the submodules in `modules`, if it has any. To find changes
+ * inside submodules, Git runs another status in each one. The scan does that as well, so they are
+ * left out here, and `derived` says to add them from the submodules' own reads. Where a setting
+ * hides some of them, only Git knows what to leave out, and it looks for itself.
+ */
+async function statusOf(git: GitClient, modules: string | null) {
+  const derived =
+    modules !== null && !/^\s*ignore\s*=/im.test(modules) && !(await hidesChanges(git));
+  return { derived, ...(await readStatus(git, derived ? ["--ignore-submodules=dirty"] : [])) };
 }
 
 /** When the `FETCH_HEAD` in `folder` was written, in seconds since 1970, or `null`. */
@@ -124,8 +139,15 @@ async function attention(git: GitClient, directory: string, common: string) {
 /** A submodule as its superproject's index and HEAD record it. */
 type SubmoduleLink = Awaited<ReturnType<typeof submoduleLinks>>[number];
 
-/** A repository's last read: its entry, the submodules its index records, and when it began. */
-type Read = { entry: WorkspaceEntry; children: SubmoduleLink[]; started: number };
+/** A repository's last read, and when it began. */
+type Read = {
+  entry: WorkspaceEntry;
+  /** The submodules its index records. */
+  children: SubmoduleLink[];
+  /** The paths of those whose own changes, if any, are not in the entry's count yet. */
+  uncounted: ReadonlySet<string>;
+  started: number;
+};
 
 /** The workspace's repositories as their last reads left them, and a way to read them again. */
 export type WorkspaceStatus = {
@@ -167,7 +189,7 @@ export function createWorkspaceStatus(): WorkspaceStatus {
       await drain(queue, async (repo, pump) => {
         signal?.throwIfAborted();
         const start = ++started;
-        const { entry, children } = await readEntry(repo, gitPath, signal, (links) => {
+        const read = await readEntry(repo, gitPath, signal, (links) => {
           for (const child of links) {
             const childPath = normalizeRepoPath(path.join(repo, child.path));
             if (wanted(childPath) && !queued.has(childPath)) {
@@ -180,7 +202,7 @@ export function createWorkspaceStatus(): WorkspaceStatus {
           pump();
         });
         if ((reads.get(repo)?.started ?? 0) < start) {
-          reads.set(repo, { entry, children, started: start });
+          reads.set(repo, { ...read, started: start });
         }
       });
       const listing = arrange(listed, reads);
@@ -218,14 +240,16 @@ function arrange(listed: string[], reads: ReadonlyMap<string, Read>): WorkspaceE
     Pick<WorkspaceEntry, "parent" | "submodulePath" | "recorded" | "committed">
   >();
   const found: WorkspaceEntry[] = [];
-  const seen = new Set<string>();
+  /** How many changes each repository has, with one for each submodule that has any. */
+  const dirty = new Map<string, number>();
   const visit = (repo: string) => {
     const read = reads.get(repo);
-    if (read === undefined || seen.has(repo)) {
+    if (read === undefined || dirty.has(repo)) {
       return;
     }
-    seen.add(repo);
     found.push(read.entry);
+    let count = read.entry.dirty;
+    dirty.set(repo, count);
     for (const child of read.children) {
       const childPath = normalizeRepoPath(path.join(repo, child.path));
       links.set(childPath, {
@@ -235,13 +259,18 @@ function arrange(listed: string[], reads: ReadonlyMap<string, Read>): WorkspaceE
         committed: child.committed
       });
       visit(childPath);
+      if (read.uncounted.has(child.path) && (dirty.get(childPath) ?? 0) > 0) {
+        count++;
+      }
     }
+    dirty.set(repo, count);
   };
   listed.forEach(visit);
   const list = found.map((entry) => {
     const link = links.get(entry.path);
     // A submodule not yet checked out is expected, not an error.
     return Object.assign({}, entry, link, {
+      dirty: dirty.get(entry.path)!,
       error: !entry.initialized && link ? null : entry.error
     });
   });
@@ -301,7 +330,7 @@ async function readEntry(
   gitPath: string,
   signal: AbortSignal | undefined,
   found: (links: SubmoduleLink[]) => void
-) {
+): Promise<Omit<Read, "started">> {
   const entry: WorkspaceEntry = {
     path: repo,
     parent: null,
@@ -330,35 +359,36 @@ async function readEntry(
       await git.raw(["rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-common-dir"])
     ).split("\n");
     if (normalizeRepoPath(top) !== repo) {
-      return { entry, children: [] };
+      return { entry, children: [], uncounted: new Set() };
     }
     entry.initialized = true;
     const shared = path.resolve(repo, common || directory);
     entry.common = normalizeRepoPath(shared);
+    const modules = await readModules(top);
     const [status, children, operation, extra] = await Promise.all([
-      readStatus(git),
-      mayHaveSubmodules(top).then(async (has) => {
-        if (!has) {
-          return [];
-        }
-        const links = await submoduleLinks(git);
-        found(links);
-        return links;
-      }),
+      statusOf(git, modules),
+      modules === null
+        ? []
+        : submoduleLinks(git).then((links) => {
+            found(links);
+            return links;
+          }),
       loadOperationKind(git, directory),
       attention(git, directory, shared)
     ]);
-    const { files, ...checkedOut } = status;
+    const { files, derived, ...checkedOut } = status;
     Object.assign(entry, extra, checkedOut, {
       operation,
       dirty: files.length,
       conflicts: files.filter((file) => file.conflicted).length
     });
-    return { entry, children };
+    const listed = new Set(files.map((file) => file.path));
+    const uncounted = children.map((child) => child.path).filter((file) => !listed.has(file));
+    return { entry, children, uncounted: new Set(derived ? uncounted : []) };
   } catch (error) {
     signal?.throwIfAborted();
     entry.error = error instanceof Error ? error.message : String(error);
-    return { entry, children: [] };
+    return { entry, children: [], uncounted: new Set() };
   }
 }
 

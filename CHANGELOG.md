@@ -11,6 +11,7 @@ Branchwise's history up to 0.9.7, including how it replaced the code it inherite
 ### Changed
 
 - Cancelling a Git operation, or anything newer that replaces it, now also stops the programs Git had started for it, such as SSH or a credential helper, and waits until they are gone. Until now only some operations did.
+- Refreshing is faster in a repository with many branches, and so is the list of repositories when they have submodules.
 
 ## [0.21.0] - 2027-01-01
 

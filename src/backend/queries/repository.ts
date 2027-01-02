@@ -5,6 +5,11 @@ import { loadAbsorbPlan } from "@/backend/queries/absorb";
 import { findEquivalentCommit, loadAppliedCommits } from "@/backend/queries/appliedCommits";
 import { loadBisect } from "@/backend/queries/bisect";
 import { loadBranchFocus } from "@/backend/queries/branchFocus";
+import {
+  type BranchReader,
+  type BranchRefs,
+  createBranchReader
+} from "@/backend/queries/branchRefs";
 import { loadCommitStats } from "@/backend/queries/commitStats";
 import { loadConflictForecast } from "@/backend/queries/conflictForecast";
 import { loadContainingRefs } from "@/backend/queries/containingRefs";
@@ -46,60 +51,47 @@ import { listTags } from "@/backend/utils/tags";
 import { remoteBranchLease, resolveCommit } from "@/backend/utils/validation";
 import { autosquashPlan } from "@/shared/autosquash";
 
-/**
- * The remote branches in `name NUL hash NUL symref` lines. A symbolic ref such as `origin/HEAD`
- * names its target last, and is skipped.
- */
-function parseRemoteBranches(text: string): RefDetails[] {
-  return text
-    .split("\n")
-    .filter(Boolean)
-    .flatMap((line) => {
-      const [name = "", hash = "", target = ""] = line.split("\0");
-      return target === "" ? [{ name, hash }] : [];
-    });
+const REMOTES = "refs/remotes/";
+
+/** The remote branches. A symbolic ref such as `origin/HEAD` names another one, and is skipped. */
+function remoteBranches(refs: BranchRefs["refs"]): RefDetails[] {
+  return refs
+    .filter(({ ref, target }) => ref.startsWith(REMOTES) && target === "")
+    .map(({ ref, hash }) => ({ name: ref.slice(REMOTES.length), hash }));
 }
 
 /**
- * Each remote's default branch from the same `name NUL hash NUL symref` lines: `origin/HEAD`
- * pointing at `refs/remotes/origin/main` makes `main` the default branch of `origin`.
+ * Each remote's default branch: `origin/HEAD` standing for `refs/remotes/origin/main` makes `main`
+ * the default branch of `origin`.
  */
-function parseDefaultBranches(text: string): Map<string, string> {
+function defaultBranches(refs: BranchRefs["refs"]): Map<string, string> {
   const defaults = new Map<string, string>();
-  for (const line of text.split("\n")) {
-    const [name = "", , target = ""] = line.split("\0");
-    if (!name.endsWith("/HEAD")) {
+  for (const { ref, target } of refs) {
+    if (!ref.startsWith(REMOTES) || !ref.endsWith("/HEAD")) {
       continue;
     }
-    const remote = name.slice(0, -"/HEAD".length);
-    const prefix = `refs/remotes/${remote}/`;
-    if (target.startsWith(prefix) && target.length > prefix.length) {
-      defaults.set(remote, target.slice(prefix.length));
+    const folder = ref.slice(0, -"HEAD".length);
+    if (target.startsWith(folder) && target.length > folder.length) {
+      defaults.set(folder.slice(REMOTES.length, -1), target.slice(folder.length));
     }
   }
   return defaults;
 }
 
-/**
- * Parses `name NUL upstream NUL tracking NUL hash NUL date` lines of local branches. `merged`
- * names the branches HEAD already contains.
- */
-function parseBranches(text: string, merged: ReadonlySet<string>): BranchDetails[] {
-  return text
-    .trimEnd()
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      const [name = "", upstream = "", tracking = "", hash = "", date = ""] = line.split("\0");
+function localBranches({ refs, tracking, merged }: BranchRefs): BranchDetails[] {
+  return refs
+    .filter(({ ref }) => ref.startsWith("refs/heads/"))
+    .map(({ ref, hash, upstream, date }) => {
+      const track = tracking.get(ref) ?? "";
       return {
-        name,
+        name: ref.slice("refs/heads/".length),
         hash,
         upstream: upstream.replace(/^refs\/(heads|remotes)\//, ""),
-        ahead: Number(tracking.match(/ahead (\d+)/)?.[1] ?? 0),
-        behind: Number(tracking.match(/behind (\d+)/)?.[1] ?? 0),
-        gone: tracking === "[gone]",
+        ahead: Number(track.match(/ahead (\d+)/)?.[1] ?? 0),
+        behind: Number(track.match(/behind (\d+)/)?.[1] ?? 0),
+        gone: track === "[gone]",
         date: Number(date) || 0,
-        merged: merged.has(name)
+        merged: merged.has(ref)
       };
     });
 }
@@ -121,47 +113,28 @@ function parseRemotes(text: string): Map<string, string> {
   return remotes;
 }
 
-export async function loadRepositoryState(git: GitClient): Promise<RepositoryState> {
-  const [
-    remotes,
-    settings,
-    branches,
-    mergedBranches,
-    remoteRefs,
-    tags,
-    worktrees,
-    status,
-    operation,
-    undo
-  ] = await Promise.all([
-    git.raw(["remote", "-v"]),
-    readConfig(git, "^remote\\."),
-    git.raw([
-      "for-each-ref",
-      "--format=%(refname:lstrip=2)%00%(upstream)%00%(upstream:track)%00%(objectname)%00%(committerdate:unix)",
-      "refs/heads/"
-    ]),
-    // Before the first commit there is no HEAD to contain anything.
-    git
-      .raw(["for-each-ref", "--merged=HEAD", "--format=%(refname:lstrip=2)", "refs/heads/"])
-      .catch(() => ""),
-    git.raw([
-      "for-each-ref",
-      "--format=%(refname:lstrip=2)%00%(objectname)%00%(symref)",
-      "refs/remotes/"
-    ]),
-    listTags(git),
-    loadWorktrees(git),
-    // Only the branch, the conflicts and the staged paths are read from it. Untracked files
-    // are none of them, and listing them all is what takes long in a large work tree. Nor are
-    // changes inside a submodule, for which Git runs another status in each one, and how far the
-    // branch is from its upstream, for which it walks the history between them.
-    readStatus(git, ["--untracked-files=no", "--ignore-submodules=dirty", "--no-ahead-behind"]),
-    loadOperation(git),
-    // The header's Undo entry is a convenience; an unreadable journal only hides it.
-    loadSafetyUndo(git).catch(() => null)
-  ]);
-  const defaultBranches = parseDefaultBranches(remoteRefs);
+export async function loadRepositoryState(
+  git: GitClient,
+  readBranches: BranchReader = createBranchReader()
+): Promise<RepositoryState> {
+  const [remotes, settings, branches, tags, worktrees, status, operation, undo] = await Promise.all(
+    [
+      git.raw(["remote", "-v"]),
+      readConfig(git, "^remote\\."),
+      readBranches(git),
+      listTags(git),
+      loadWorktrees(git),
+      // Only the branch, the conflicts and the staged paths are read from it. Untracked files
+      // are none of them, and listing them all is what takes long in a large work tree. Nor are
+      // changes inside a submodule, for which Git runs another status in each one, and how far the
+      // branch is from its upstream, for which it walks the history between them.
+      readStatus(git, ["--untracked-files=no", "--ignore-submodules=dirty", "--no-ahead-behind"]),
+      loadOperation(git),
+      // The header's Undo entry is a convenience; an unreadable journal only hides it.
+      loadSafetyUndo(git).catch(() => null)
+    ]
+  );
+  const defaults = defaultBranches(branches.refs);
   return {
     remotes: [...parseRemotes(remotes)].map(([name, address]) => {
       const remote: RemoteDetails = {
@@ -172,7 +145,7 @@ export async function loadRepositoryState(git: GitClient): Promise<RepositorySta
       if (address !== "" && address !== remote.fetchUrls[0]) {
         remote.resolvedUrl = address;
       }
-      const defaultBranch = defaultBranches.get(name);
+      const defaultBranch = defaults.get(name);
       if (defaultBranch !== undefined) {
         remote.defaultBranch = defaultBranch;
       }
@@ -180,8 +153,8 @@ export async function loadRepositoryState(git: GitClient): Promise<RepositorySta
     }),
     // The last value read is the one Git goes by.
     pushDefault: settings.get("remote.pushdefault")?.at(-1) ?? null,
-    branches: parseBranches(branches, new Set(mergedBranches.split("\n").filter(Boolean))),
-    remoteBranches: parseRemoteBranches(remoteRefs),
+    branches: localBranches(branches),
+    remoteBranches: remoteBranches(branches.refs),
     tags,
     worktrees,
     head: status.branch,
@@ -282,6 +255,8 @@ export async function repositoryQuery(
     repos: string[];
     /** What the workspace listing remembers between reads; a fresh one when missing. */
     status?: WorkspaceStatus;
+    /** What earlier reads of the repository state remember of its branches. */
+    branches?: BranchReader;
     /** The selected repository, which a listing that refreshes only it reads around. */
     selected?: string;
     /** The date the rows of a history show; the author's when missing. */
@@ -362,7 +337,7 @@ export async function repositoryQuery(
     case "batchPlan":
       return historyQuery(git, query, workspace.dateType);
     case "state":
-      return { kind: "state", state: await loadRepositoryState(git) };
+      return { kind: "state", state: await loadRepositoryState(git, workspace.branches) };
     case "stashes":
       return { kind: "stashes", stashes: await loadStashes(git) };
     case "rebasePlan": {
