@@ -6,14 +6,14 @@ import { now } from "@/webview/lib/clock";
 import { maxCommits, selectedRepo } from "@/webview/lib/stores";
 import { repoListStore } from "@/webview/lib/stores/repo-list.store";
 
+import { methods, notify } from "@tests/webview/protocol";
+
 import {
   PAGE_STRINGS,
   app,
   deferred,
   fakeExtension,
   initialized,
-  notify,
-  posted,
   prepareShell,
   repo,
   scanned
@@ -43,22 +43,20 @@ it("shows a spinner at once, then the graph page for the first repository scanne
   // Rendered while the script ran, before any answer.
   expect(app().querySelector("[role=status]")).not.toBeNull();
   expect(app().querySelector("[data-branchwise]")).toBeNull();
-  expect(posted()).toEqual(["rpc:webview.initialize"]);
+  expect(methods()).toEqual(["webview.initialize"]);
 
   initialize.release(initialized());
-  await vi.waitFor(() => expect(posted()).toContain("viewReady"));
+  await vi.waitFor(() => expect(methods()).toContain("page.ready"));
   expect(window.l10n).toBe(PAGE_STRINGS);
   expect(maxCommits.value).toBe(123);
   await vi.waitFor(() => expect(app().querySelector("[data-branchwise]")).not.toBeNull());
   await vi.waitFor(() => expect(selectedRepo.value).toBe("/r/b"));
 
-  const messages = posted();
-  expect(messages.filter((message) => message === "viewReady")).toHaveLength(1);
-  expect(messages.indexOf("rpc:repo.scan")).toBeGreaterThan(
-    messages.indexOf("rpc:webview.initialize")
-  );
-  expect(messages.indexOf("viewReady")).toBeGreaterThan(messages.indexOf("rpc:repo.scan"));
-  expect(messages).toEqual(expect.arrayContaining(["selectRepo", "loadBranches"]));
+  const messages = methods();
+  expect(messages.filter((message) => message === "page.ready")).toHaveLength(1);
+  expect(messages.indexOf("repo.scan")).toBeGreaterThan(messages.indexOf("webview.initialize"));
+  expect(messages.indexOf("page.ready")).toBeGreaterThan(messages.indexOf("repo.scan"));
+  expect(messages).toEqual(expect.arrayContaining(["repo.open", "git.branches"]));
 });
 
 it("selects a repository the extension offers, and falls back to the first after a rescan", async () => {
@@ -71,7 +69,7 @@ it("selects a repository the extension offers, and falls back to the first after
   await vi.waitFor(() => expect(selectedRepo.value).toBe("/r/b"));
   expect(app().querySelector("[data-branchwise]")).not.toBeNull();
   // The page says it is ready once only.
-  expect(posted().filter((message) => message === "viewReady")).toHaveLength(1);
+  expect(methods().filter((message) => message === "page.ready")).toHaveLength(1);
 });
 
 it("keeps the clock turning, so that ages stay current", () => {

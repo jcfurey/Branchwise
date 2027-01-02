@@ -3,14 +3,15 @@ import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ContainingRefs as Refs, RepositoryQuery } from "@/backend/types";
+import type { ContainingRefs as Refs } from "@/backend/types";
 import { BRANCHES_SHOWN, ContainingRefs } from "@/webview/components/commit/ContainingRefs";
 import { focusBranchInGraph } from "@/webview/lib/actions";
 import { revealCommit } from "@/webview/lib/jump-to-head";
-import { handleRepositoryQuery, repositoryRevision } from "@/webview/lib/repository-actions";
+import { repositoryRevision } from "@/webview/lib/repository-actions";
 import { selectedRepo, showRemoteBranch } from "@/webview/lib/stores";
 
 import { attachHost, speak } from "@tests/webview/components/commit/commit-view-fixtures";
+import { answerQuery, latestQuery, posted, refuse, sentQueries } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -35,25 +36,14 @@ const ENGLISH = {
   selectTaggedCommit: "Select the commit tagged {0}"
 };
 
-type Posted = { command: string; repo: string; requestId: string; query?: RepositoryQuery };
-
-const outbox = (): Posted[] => vscodeApi.postMessage.mock.calls.map(([sent]) => sent as Posted);
-const reads = () =>
-  outbox().filter(
-    (message) => message.command === "repositoryQuery" && message.query?.kind === "containingRefs"
-  );
-const cancels = () => outbox().filter(({ command }) => command === "cancelRepositoryQuery");
+const reads = () => sentQueries("containingRefs");
+const cancels = () => posted().filter(({ kind }) => kind === "rpc.cancel");
 
 /** Answer the newest read with `refs`, or with a failure for `null`. */
 function answer(refs: Refs | null) {
-  const { repo, requestId } = reads().at(-1)!;
+  const read = latestQuery("containingRefs");
   act(() =>
-    handleRepositoryQuery({
-      repo,
-      requestId,
-      data: refs === null ? null : { kind: "containingRefs", ...refs },
-      status: refs === null ? "failed" : null
-    })
+    refs === null ? refuse(read, "failed") : answerQuery(read, { kind: "containingRefs", ...refs })
   );
 }
 
@@ -90,7 +80,7 @@ describe("the branches and tags that contain a commit", () => {
     draw();
     expect(text()).toBe("Checking…");
     expect(reads()).toHaveLength(1);
-    expect(reads()[0]!.query).toEqual({
+    expect(reads()[0]!.params.query).toEqual({
       kind: "containingRefs",
       hash,
       showRemoteBranches: true,
@@ -166,16 +156,10 @@ describe("the branches and tags that contain a commit", () => {
     draw();
     const first = reads()[0]!;
     draw("e".repeat(40));
-    expect(cancels()).toEqual([
-      { command: "cancelRepositoryQuery", repo: "/work", requestId: first.requestId }
-    ]);
+    expect(cancels()).toEqual([{ kind: "rpc.cancel", id: first.id }]);
     const second = reads().at(-1)!;
     act(() => render(null, host));
-    expect(cancels().at(-1)).toEqual({
-      command: "cancelRepositoryQuery",
-      repo: "/work",
-      requestId: second.requestId
-    });
+    expect(cancels().at(-1)).toEqual({ kind: "rpc.cancel", id: second.id });
   });
 
   it("keeps answers by commit until the refs change", () => {

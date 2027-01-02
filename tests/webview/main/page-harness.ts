@@ -1,8 +1,9 @@
 import { vi } from "vitest";
 
-import type { LocalizedStrings } from "@/old-extension/l10n/webviewL10n";
+import type { LocalizedStrings } from "@/strings/webview";
 import type { GitRepo, RpcMethod, WebviewConfig } from "@/types";
 
+import { deliver } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 
 export type Reply = { result: unknown } | { error: string };
@@ -71,10 +72,6 @@ export function prepareShell() {
   Element.prototype.scrollIntoView = () => {};
 }
 
-function deliver(data: unknown) {
-  window.dispatchEvent(new MessageEvent("message", { data }));
-}
-
 /** Answer the page's RPC requests the way `respond` says, a moment after each is posted. */
 export function fakeExtension(respond: (method: RpcMethod) => Answer) {
   vscodeApi.postMessage.mockImplementation(
@@ -90,7 +87,12 @@ export function fakeExtension(respond: (method: RpcMethod) => Answer) {
         setTimeout(() => {
           deliver(
             "error" in reply
-              ? { kind: "rpc.response", id: message.id, success: false, error: reply.error }
+              ? {
+                  kind: "rpc.response",
+                  id: message.id,
+                  success: false,
+                  error: { message: reply.error }
+                }
               : { kind: "rpc.response", id: message.id, success: true, result: reply.result }
           );
         }, 5);
@@ -99,16 +101,13 @@ export function fakeExtension(respond: (method: RpcMethod) => Answer) {
   );
 }
 
-/** Send a notification from the extension. */
-export function notify(name: string, message: unknown) {
-  deliver({ kind: "rpc.notify", id: `note-${name}-${Date.now()}`, name, message });
-}
-
-/** Everything the page posted, as `rpc:<method>` or the legacy command. */
-export function posted() {
-  return vscodeApi.postMessage.mock.calls.map(([message]) => {
-    const sent = message as { kind?: string; method?: string; command?: string };
-    return sent.kind === "rpc.request" ? `rpc:${sent.method}` : sent.command;
+/** An extension that starts the page and answers its scans as `scan` says, and nothing else. */
+export function fakeScans(scan: () => Answer) {
+  fakeExtension((method) => {
+    if (method === "webview.initialize") {
+      return initialized();
+    }
+    return method === "repo.scan" ? scan() : undefined;
   });
 }
 

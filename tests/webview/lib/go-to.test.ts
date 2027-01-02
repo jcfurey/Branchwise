@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { openGoTo, revealChoice } from "@/webview/lib/go-to";
 import {
@@ -11,10 +11,9 @@ import {
 } from "@/webview/lib/navigation";
 import { commitList, graphErrors, selectedRepo } from "@/webview/lib/stores";
 
+import { answer, paramsOf, sent } from "@tests/webview/protocol";
+import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
-
-const rpc = vi.hoisted(() => ({ request: vi.fn() }));
-vi.mock("@/webview/lib/rpc/rpc-client", () => ({ rpcClient: rpc }));
 
 const commit = (hash: string) => ({
   hash,
@@ -29,27 +28,32 @@ const commit = (hash: string) => ({
 beforeAll(() => setupWebviewTest());
 
 beforeEach(() => {
-  rpc.request.mockReset();
-  rpc.request.mockResolvedValue(true);
+  vscodeApi.postMessage.mockClear();
   selectedRepo.value = "/work/app";
   commitList.value = [commit("tip"), commit("base")];
   setHistoryFilter(emptyFilter());
+});
+afterEach(() => {
+  // No request's deadline outlives its test.
+  for (const request of sent("goTo.show")) {
+    answer(request, true);
+  }
 });
 
 describe("asking for the picker", () => {
   it("names the selected repository", () => {
     openGoTo();
-    expect(rpc.request.mock.calls).toEqual([["goTo.show", { repo: "/work/app" }]]);
+    expect(paramsOf("goTo.show")).toEqual([{ repo: "/work/app" }]);
   });
 
   it("waits for a repository on a page that has none yet, and asks once", async () => {
     selectedRepo.value = undefined;
     openGoTo();
-    expect(rpc.request).not.toHaveBeenCalled();
+    expect(vscodeApi.postMessage).not.toHaveBeenCalled();
     selectedRepo.value = "/work/late";
     await Promise.resolve();
     selectedRepo.value = "/work/other";
-    expect(rpc.request.mock.calls).toEqual([["goTo.show", { repo: "/work/late" }]]);
+    expect(paramsOf("goTo.show")).toEqual([{ repo: "/work/late" }]);
   });
 
   it("asks only for the latest picker while waiting", () => {
@@ -57,7 +61,7 @@ describe("asking for the picker", () => {
     openGoTo();
     openGoTo();
     selectedRepo.value = "/work/app";
-    expect(rpc.request).toHaveBeenCalledOnce();
+    expect(vscodeApi.postMessage).toHaveBeenCalledOnce();
   });
 });
 
@@ -98,7 +102,7 @@ describe("showing the choice", () => {
     setHistoryFilter(emptyFilter());
     commitList.value = undefined;
     revealChoice("/work/app", "failed");
-    graphErrors.value = { loadCommits: "broken" };
+    graphErrors.value = { commits: "broken" };
     expect(historyFilter.value.revision).toBe("failed");
     graphErrors.value = {};
   });

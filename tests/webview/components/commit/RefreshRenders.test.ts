@@ -15,12 +15,15 @@ import { fetchWorkspace } from "@/webview/lib/workspace-actions";
 import { getCommitDate } from "@/webview/utils/date";
 
 import { attachHost, reconfigure } from "@tests/webview/components/commit/commit-view-fixtures";
+import { chain, resetGraphView } from "@tests/webview/components/commit/graph-view-harness";
 import {
-  chain,
-  reply,
-  resetGraphView,
-  sentQueries
-} from "@tests/webview/components/commit/graph-view-harness";
+  answerQuery,
+  deliver,
+  posted,
+  sent,
+  sentQueries,
+  type Sent
+} from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -70,15 +73,14 @@ function answerOf(query: RepositoryQuery): RepositoryQueryData | null {
 function answerAll() {
   const kinds: string[] = [];
   for (let round = 0; round < 5; round++) {
-    const sent = vscodeApi.postMessage.mock.calls.map(([message]) => message);
+    const queries = sent("git.query");
     vscodeApi.postMessage.mockClear();
-    for (const message of sent) {
-      if (message.command === "repositoryQuery") {
-        kinds.push(message.query.kind);
-        const data = answerOf(message.query);
-        if (data !== null) {
-          reply(message, { data });
-        }
+    for (const request of queries) {
+      const { query } = request.params;
+      kinds.push(query.kind);
+      const data = answerOf(query);
+      if (data !== null) {
+        act(() => answerQuery(request, data));
       }
     }
   }
@@ -96,7 +98,7 @@ function open(settings: Partial<WebviewConfig>) {
   drawn.mockClear();
 }
 
-beforeAll(() => setupWebviewTest({ dispatchMessages: true }));
+beforeAll(() => setupWebviewTest());
 beforeEach(() => {
   resetGraphView();
   resetRepositoryState();
@@ -145,16 +147,13 @@ it("reads nothing about the repository shown again while others are fetched", as
   act(() => void fetchWorkspace(others));
   const askedAbout: string[] = [];
   for (let round = 0; round < 8; round++) {
-    const sent = vscodeApi.postMessage.mock.calls.map(([message]) => message);
+    // Whatever else the page posted would name the repository shown, or none.
+    const requests = posted() as Sent<"git.action" | "git.query">[];
     vscodeApi.postMessage.mockClear();
-    askedAbout.push(...sent.map((message) => message.repo));
+    askedAbout.push(...requests.map(({ params }) => params.repo));
     act(() => {
-      for (const { command, repo, requestId } of sent) {
-        window.dispatchEvent(
-          new MessageEvent("message", {
-            data: { command, repo, requestId, status: null, data: null }
-          })
-        );
+      for (const { id } of requests) {
+        deliver({ kind: "rpc.response", id, success: true, result: null });
       }
     });
     // Each repository's steps wait for the answer to the one before.

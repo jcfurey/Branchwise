@@ -4,9 +4,8 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { deleteBranch, renameBranch } from "@/backend/actions/branch";
+import { deleteBranch } from "@/backend/actions/branch";
 import { resetToCommit } from "@/backend/actions/commit";
-import { mergeBranch } from "@/backend/actions/merge";
 import { runRepositoryAction } from "@/backend/actions/repository";
 import { recordedAction } from "@/backend/actions/safetyNet";
 import { deleteTag } from "@/backend/actions/tag";
@@ -31,7 +30,7 @@ import {
 } from "@/backend/queries/safetyNet";
 import { loadSplitPlan } from "@/backend/queries/splitCommit";
 import { loadCleanupPlan, loadFastForwardPlan, loadSyncPlan } from "@/backend/queries/workflows";
-import type { ActionRequest, RepositoryAction, SafetyRecord } from "@/backend/types";
+import type { RepositoryAction, SafetyRecord } from "@/backend/types";
 
 import { makeRepo } from "@tests/backend/helpers";
 
@@ -52,38 +51,11 @@ function commit(file: string, contents: string, message = contents) {
   return hash("HEAD");
 }
 
-/** A request as a test spells it, every kind without its repository. */
-type TestRequest = ActionRequest extends infer R
-  ? R extends unknown
-    ? Omit<R, "repo">
-    : never
-  : never;
-
-/** Run one request as the extension does: through the Safety Net, then the backend function. */
-function act(request: TestRequest, root = repo) {
-  const full = { ...request, repo: root } as ActionRequest;
+/** Run one action as the extension does: inside the Safety Net. */
+function act(action: RepositoryAction, root = repo) {
   const client = createGit(root, "git");
-  return recordedAction(client, full, () => {
-    switch (full.command) {
-      case "resetToCommit":
-        return resetToCommit(client, full);
-      case "deleteBranch":
-        return deleteBranch(client, full);
-      case "deleteTag":
-        return deleteTag(client, full);
-      case "renameBranch":
-        return renameBranch(client, full);
-      case "mergeBranch":
-        return mergeBranch(client, full, "git");
-      case "repositoryAction":
-        return runRepositoryAction(client, full.action, "git");
-      default:
-        throw new Error(`No test dispatch for ${full.command}`);
-    }
-  });
+  return recordedAction(client, action, () => runRepositoryAction(client, action, "git"));
 }
-const repositoryAction = (action: RepositoryAction) =>
-  act({ command: "repositoryAction", requestId: "test", action });
 
 /** Undo the action the header would offer to undo. */
 async function undo() {
@@ -165,7 +137,7 @@ describe("recording and undoing each destructive action", () => {
       write("untracked", "stays");
       // eslint-disable-next-line no-await-in-loop
       const record = await roundTrip(() =>
-        act({ command: "resetToCommit", commitHash: target, resetMode })
+        act({ kind: "resetToCommit", commitHash: target, resetMode })
       );
       expect(record).toMatchObject({ head: "refs/heads/main", subject: "main" });
       // A soft reset discards nothing; the others keep the staged, or all, changes.
@@ -202,7 +174,7 @@ describe("recording and undoing each destructive action", () => {
       const marks = read(["ls-files", "-v"]);
       expect(marks).toMatch(/^S /m);
       await roundTrip(() =>
-        act({ command: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "mixed" })
+        act({ kind: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "mixed" })
       );
       expect(read(["ls-files", "-v"])).toBe(marks);
     }
@@ -216,7 +188,7 @@ describe("recording and undoing each destructive action", () => {
     read(["add", "--", "sub"]);
     const status = () => read(["status", "--porcelain", "--ignore-submodules=none"]);
     expect(status()).toBe("M  sub");
-    await act({ command: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "mixed" });
+    await act({ kind: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "mixed" });
     await undo();
     expect(status()).toBe("M  sub");
   });
@@ -230,7 +202,7 @@ describe("recording and undoing each destructive action", () => {
       read(["add", "--", "notes.md"]);
       const staged = read(["ls-files", "--stage"]);
       await roundTrip(() =>
-        act({ command: "resetToCommit", commitHash: hash("HEAD"), resetMode: "hard" })
+        act({ kind: "resetToCommit", commitHash: hash("HEAD"), resetMode: "hard" })
       );
       expect(read(["ls-files", "--stage"])).toBe(staged);
     }
@@ -242,7 +214,7 @@ describe("recording and undoing each destructive action", () => {
     fs.writeFileSync(path.join(child, "build.log"), "built");
     write("f", "my work");
     await roundTrip(() =>
-      act({ command: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" })
+      act({ kind: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" })
     );
     expect(fs.readFileSync(path.join(child, "build.log"), "utf8")).toBe("built");
   });
@@ -254,7 +226,7 @@ describe("recording and undoing each destructive action", () => {
     read(["commit", "-q", "-m", "move the submodule"]);
     write("f", "my work");
     await roundTrip(() =>
-      act({ command: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" })
+      act({ kind: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" })
     );
   });
 
@@ -263,7 +235,7 @@ describe("recording and undoing each destructive action", () => {
     commit("a", "two");
     read(["checkout", "-q", "--detach"]);
     const record = await roundTrip(() =>
-      act({ command: "resetToCommit", commitHash: hash("HEAD~2"), resetMode: "hard" })
+      act({ kind: "resetToCommit", commitHash: hash("HEAD~2"), resetMode: "hard" })
     );
     expect(record.changes.map((change) => change.ref)).toEqual(["HEAD"]);
   });
@@ -278,13 +250,13 @@ describe("recording and undoing each destructive action", () => {
     commit("m", "main moves");
     read(["checkout", "-q", "topic"]);
     await roundTrip(() =>
-      repositoryAction({ kind: "rebase", branch: "topic", onto: "main", expectedHead: head })
+      act({ kind: "rebase", branch: "topic", onto: "main", expectedHead: head })
     );
     const plan = squashRebasePlan(await loadRebasePlan(git(), base), [
       hash("HEAD~2"),
       hash("HEAD~1")
     ]);
-    const record = await roundTrip(() => repositoryAction({ kind: "interactiveRebase", plan }));
+    const record = await roundTrip(() => act({ kind: "interactiveRebase", plan }));
     expect(record.kind).toBe("interactiveRebase");
   });
 
@@ -294,7 +266,7 @@ describe("recording and undoing each destructive action", () => {
     write("a", "one\ntwo\nthree fixed\n");
     read(["add", "--", "a"]);
     const record = await roundTrip(async () =>
-      repositoryAction({ kind: "absorb", plan: await loadAbsorbPlan(git()) })
+      act({ kind: "absorb", plan: await loadAbsorbPlan(git()) })
     );
     expect(record).toMatchObject({ kind: "absorb", subject: "main" });
   });
@@ -307,7 +279,7 @@ describe("recording and undoing each destructive action", () => {
     read(["commit", "-q", "-m", "two files"]);
     const plan = await loadSplitPlan(git(), "HEAD");
     const record = await roundTrip(async () =>
-      repositoryAction({
+      act({
         kind: "splitCommit",
         plan,
         messages: ["first part", "second part"],
@@ -322,14 +294,14 @@ describe("recording and undoing each destructive action", () => {
     commit("b", "two");
     commit("c", "three");
     await roundTrip(async () =>
-      repositoryAction({
+      act({
         kind: "reword",
         plan: await loadRewordPlan(git(), "HEAD~1"),
         message: "two, reworded"
       })
     );
     await roundTrip(async () =>
-      repositoryAction({
+      act({
         kind: "reword",
         plan: await loadRewordPlan(git(), "HEAD"),
         message: "three, reworded"
@@ -338,10 +310,10 @@ describe("recording and undoing each destructive action", () => {
     write("b", "two plus staged");
     read(["add", "--", "b"]);
     await roundTrip(async () =>
-      repositoryAction({ kind: "amendCommit", plan: await loadAmendPlan(git(), "HEAD~1") })
+      act({ kind: "amendCommit", plan: await loadAmendPlan(git(), "HEAD~1") })
     );
     await roundTrip(async () =>
-      repositoryAction({ kind: "amendCommit", plan: await loadAmendPlan(git(), "HEAD") })
+      act({ kind: "amendCommit", plan: await loadAmendPlan(git(), "HEAD") })
     );
     expect(read(["diff", "--cached", "--name-only"])).toBe("b");
   });
@@ -352,7 +324,7 @@ describe("recording and undoing each destructive action", () => {
     read(["config", "branch.merged.remote", "origin"]);
     read(["config", "branch.merged.merge", "refs/heads/merged"]);
     const record = await roundTrip(() =>
-      act({ command: "deleteBranch", branchName: "merged", forceDelete: false })
+      act({ kind: "deleteBranch", branchName: "merged", forceDelete: false })
     );
     expect(record.config).toEqual([
       ["branch.merged.remote", "origin"],
@@ -361,9 +333,7 @@ describe("recording and undoing each destructive action", () => {
     read(["checkout", "-q", "-b", "unmerged"]);
     commit("x", "only here");
     read(["checkout", "-q", "main"]);
-    await roundTrip(() =>
-      act({ command: "deleteBranch", branchName: "unmerged", forceDelete: true })
-    );
+    await roundTrip(() => act({ kind: "deleteBranch", branchName: "unmerged", forceDelete: true }));
   });
 
   it("restores a dotted branch's settings in order and leaves newer empty values alone", async () => {
@@ -373,7 +343,7 @@ describe("recording and undoing each destructive action", () => {
     read(["config", "--add", "branch.release.1.notes", "second"]);
     read(["config", "branch.release.description", "unrelated"]);
     const { record } = await act({
-      command: "deleteBranch",
+      kind: "deleteBranch",
       branchName: "release.1",
       forceDelete: false
     });
@@ -388,16 +358,14 @@ describe("recording and undoing each destructive action", () => {
   it("undoes a cleanup of merged branches", async () => {
     read(["branch", "done-1"]);
     read(["branch", "done-2"]);
-    await roundTrip(async () =>
-      repositoryAction({ kind: "cleanup", plan: await loadCleanupPlan(git()) })
-    );
+    await roundTrip(async () => act({ kind: "cleanup", plan: await loadCleanupPlan(git()) }));
   });
 
   it("recreates deleted lightweight and annotated tags as they were", async () => {
     read(["tag", "light"]);
     read(["tag", "-a", "-m", "notes", "annotated"]);
-    await roundTrip(() => act({ command: "deleteTag", tagName: "light" }));
-    const record = await roundTrip(() => act({ command: "deleteTag", tagName: "annotated" }));
+    await roundTrip(() => act({ kind: "deleteTag", tagName: "light" }));
+    const record = await roundTrip(() => act({ kind: "deleteTag", tagName: "annotated" }));
     // The tag object itself comes back, not only the commit it names.
     expect(record.changes[0]!.old).toBe(hash("refs/tags/annotated"));
     expect(read(["cat-file", "-t", "annotated"])).toBe("tag");
@@ -406,8 +374,8 @@ describe("recording and undoing each destructive action", () => {
   it("renames a branch back, the checked-out one included", async () => {
     read(["branch", "old-name"]);
     read(["config", "branch.old-name.description", "kept"]);
-    await roundTrip(() => act({ command: "renameBranch", oldName: "old-name", newName: "new" }));
-    await roundTrip(() => act({ command: "renameBranch", oldName: "main", newName: "trunk" }));
+    await roundTrip(() => act({ kind: "renameBranch", oldName: "old-name", newName: "new" }));
+    await roundTrip(() => act({ kind: "renameBranch", oldName: "main", newName: "trunk" }));
   });
 
   it("puts a dropped stash back in the stash list", async () => {
@@ -415,7 +383,7 @@ describe("recording and undoing each destructive action", () => {
     read(["stash", "push", "-q", "-m", "keep me"]);
     const [stash] = await loadStashes(git());
     const record = await roundTrip(() =>
-      repositoryAction({ kind: "stash", operation: "drop", stash: stash!, reinstateIndex: false })
+      act({ kind: "stash", operation: "drop", stash: stash!, reinstateIndex: false })
     );
     expect(record).toMatchObject({ kind: "dropStash", subject: stash!.message });
   });
@@ -426,7 +394,7 @@ describe("recording and undoing each destructive action", () => {
     read(["checkout", "-q", "main"]);
     commit("h", "main work");
     await roundTrip(() =>
-      act({ command: "mergeBranch", branchName: "feature", createNewCommit: true })
+      act({ kind: "mergeBranch", branchName: "feature", createNewCommit: true })
     );
 
     read(["remote", "add", "origin", "https://example.invalid/repo.git"]);
@@ -441,9 +409,7 @@ describe("recording and undoing each destructive action", () => {
     }
     const plan = await loadFastForwardPlan(git());
     expect(plan.branches.map((branch) => branch.name)).toEqual(["behind", "main"]);
-    const record = await roundTrip(() =>
-      repositoryAction({ kind: "fastForward", branches: plan.branches })
-    );
+    const record = await roundTrip(() => act({ kind: "fastForward", branches: plan.branches }));
     expect(record.changes.map((change) => change.ref)).toEqual([
       "refs/heads/behind",
       "refs/heads/main"
@@ -463,7 +429,7 @@ describe("recording and undoing each destructive action", () => {
       // eslint-disable-next-line no-await-in-loop
       const plan = await loadBatchPlan(git(), hashes);
       // eslint-disable-next-line no-await-in-loop
-      await roundTrip(() => repositoryAction({ kind: "batch", operation, plan, mainline: 1 }));
+      await roundTrip(() => act({ kind: "batch", operation, plan, mainline: 1 }));
     }
   });
 
@@ -478,7 +444,7 @@ describe("recording and undoing each destructive action", () => {
     read(["commit", "-q", "--amend", "-m", "rewritten"]);
     const plan = await loadSyncPlan(git(), "main", "origin", "main");
     expect(plan.remoteHead).toBe(old);
-    const { record } = await repositoryAction({
+    const { record } = await act({
       kind: "sync",
       operation: "push",
       plan,
@@ -510,11 +476,10 @@ describe("recording and undoing each destructive action", () => {
       refType: "branch",
       expectedRemoteHash: hash("origin/topic")
     } as const;
-    const request = { command: "repositoryAction", repo, requestId: "test", action } as const;
     const later = commit("g", "new remote tip");
     const client = git();
     await expect(
-      recordedAction(client, request, () => {
+      recordedAction(client, action, () => {
         read(["push", "-q", "origin", "HEAD:refs/heads/topic"]);
         return runRepositoryAction(client, action, "git");
       })
@@ -522,7 +487,7 @@ describe("recording and undoing each destructive action", () => {
     expect(await readSafetyJournal(client)).toEqual([]);
     expect(read(["rev-parse", "refs/heads/topic"], remote)).toBe(later);
 
-    const { record } = await repositoryAction({ ...action, expectedRemoteHash: later });
+    const { record } = await act({ ...action, expectedRemoteHash: later });
     expect(record).toMatchObject({
       state: "done",
       undoable: false,
@@ -535,7 +500,7 @@ describe("Undo's safeguards", () => {
   it("refuses once a recorded ref has moved, and changes nothing", async () => {
     commit("a", "one");
     commit("a", "two");
-    await act({ command: "resetToCommit", commitHash: hash("HEAD~2"), resetMode: "hard" });
+    await act({ kind: "resetToCommit", commitHash: hash("HEAD~2"), resetMode: "hard" });
     commit("b", "later work");
     const before = snapshot();
     const offered = await loadSafetyUndo(git());
@@ -545,7 +510,7 @@ describe("Undo's safeguards", () => {
     expect(snapshot()).toEqual(before);
 
     read(["branch", "gone"]);
-    await act({ command: "deleteBranch", branchName: "gone", forceDelete: false });
+    await act({ kind: "deleteBranch", branchName: "gone", forceDelete: false });
     read(["branch", "gone"]);
     await expect(undo()).rejects.toThrow(/gone changed/);
   });
@@ -553,7 +518,7 @@ describe("Undo's safeguards", () => {
   it("refuses when uncommitted changes would be overwritten", async () => {
     const base = hash("HEAD");
     commit("a", "one");
-    await act({ command: "resetToCommit", commitHash: base, resetMode: "hard" });
+    await act({ kind: "resetToCommit", commitHash: base, resetMode: "hard" });
     write("a", "new work in a file the undo would bring back");
     const before = snapshot();
     await expect(undo()).rejects.toThrow(/Stash untracked files/);
@@ -563,7 +528,7 @@ describe("Undo's safeguards", () => {
   it("refuses with advice that leaves Undo possible", async () => {
     commit("a", "one");
     const tip = commit("b", "two");
-    await act({ command: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" });
+    await act({ kind: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" });
     const reason = () =>
       undo().then(
         () => "",
@@ -589,7 +554,7 @@ describe("Undo's safeguards", () => {
     for (const edited of [false, true]) {
       write("a", edited ? "discarded" : "one");
       // eslint-disable-next-line no-await-in-loop
-      await act({ command: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" });
+      await act({ kind: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" });
       write("f", "new work");
       // eslint-disable-next-line no-await-in-loop
       await expect(undo()).rejects.toThrow(/Stash (?:them|your changes) first/);
@@ -610,7 +575,7 @@ describe("Undo's safeguards", () => {
       write("a", "folded in\n");
       read(["add", "--", "a"]);
       const before = snapshot();
-      await repositoryAction(
+      await act(
         kind === "amend"
           ? { kind: "amendCommit", plan: await loadAmendPlan(git(), "HEAD") }
           : { kind: "absorb", plan: await loadAbsorbPlan(git()) }
@@ -628,7 +593,7 @@ describe("Undo's safeguards", () => {
   it("undoes a message edit from another branch, where no change is at stake", async () => {
     const tip = commit("a", "one");
     read(["branch", "topic"]);
-    await repositoryAction({
+    await act({
       kind: "reword",
       plan: await loadRewordPlan(git(), "HEAD"),
       message: "one, reworded"
@@ -642,7 +607,7 @@ describe("Undo's safeguards", () => {
     const child = addSubmodule("sub");
     commit("g", "one");
     write("f", "my work");
-    await act({ command: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" });
+    await act({ kind: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" });
     read(["commit", "-q", "--allow-empty", "-m", "later"], child);
     read(["add", "--", "sub"]);
     const before = snapshot();
@@ -652,7 +617,7 @@ describe("Undo's safeguards", () => {
 
   it("refuses to undo a mixed reset over staged changes", async () => {
     commit("a", "one");
-    await act({ command: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "mixed" });
+    await act({ kind: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "mixed" });
     write("b", "staged later");
     read(["add", "--", "b"]);
     await expect(undo()).rejects.toThrow(/unstage/);
@@ -665,7 +630,7 @@ describe("Undo's safeguards", () => {
     commit("f", "main side");
     const before = snapshot();
     await expect(
-      act({ command: "mergeBranch", branchName: "other", createNewCommit: false })
+      act({ kind: "mergeBranch", branchName: "other", createNewCommit: false })
     ).rejects.toThrow(/conflicts/);
     const [pending] = await readSafetyJournal(git());
     expect(pending).toMatchObject({ kind: "merge", state: "pending", operation: "merge" });
@@ -675,7 +640,7 @@ describe("Undo's safeguards", () => {
     write("f", "resolved");
     read(["add", "--", "f"]);
     const [state] = [await loadRepositoryState(git())];
-    await repositoryAction({
+    await act({
       kind: "recover",
       operation: state.operation!,
       resolution: "continue"
@@ -688,19 +653,18 @@ describe("Undo's safeguards", () => {
   it("writes the record and its backups before the action starts", async () => {
     commit("a", "one");
     const tip = hash("HEAD");
-    const request = {
-      command: "resetToCommit",
-      repo,
+    const action = {
+      kind: "resetToCommit",
       commitHash: hash("HEAD~1"),
       resetMode: "hard"
     } as const;
     let seen: [SafetyRecord | undefined, string] | undefined;
-    await recordedAction(git(), request, async () => {
+    await recordedAction(git(), action, async () => {
       seen = [
         (await readSafetyJournal(git())).at(-1),
         read(["for-each-ref", "--format=%(objectname)", "refs/branchwise/backup/"])
       ];
-      await resetToCommit(git(), request);
+      await resetToCommit(git(), action);
     });
     expect(seen?.[0]).toMatchObject({
       kind: "hardReset",
@@ -726,7 +690,7 @@ describe("Undo's safeguards", () => {
     read(["branch", "--set-upstream-to=origin/elsewhere", "elsewhere"]);
     read(["checkout", "-q", "--detach", base], other);
     const plan = await loadFastForwardPlan(git());
-    await repositoryAction({ kind: "fastForward", branches: plan.branches });
+    await act({ kind: "fastForward", branches: plan.branches });
     read(["checkout", "-q", "elsewhere"], other);
     await expect(undo()).rejects.toThrow(/checked out in the worktree/);
   });
@@ -736,7 +700,7 @@ describe("Undo's safeguards", () => {
     commit("x", "only here");
     read(["checkout", "-q", "main"]);
     await expect(
-      act({ command: "deleteBranch", branchName: "unmerged", forceDelete: false })
+      act({ kind: "deleteBranch", branchName: "unmerged", forceDelete: false })
     ).rejects.toThrow();
     expect(await readSafetyJournal(git())).toEqual([]);
     expect(read(["for-each-ref", "refs/branchwise/"])).toBe("");
@@ -745,8 +709,8 @@ describe("Undo's safeguards", () => {
   it("offers the action before an undone one next", async () => {
     read(["branch", "first"]);
     read(["branch", "second"]);
-    await act({ command: "deleteBranch", branchName: "first", forceDelete: false });
-    await act({ command: "deleteBranch", branchName: "second", forceDelete: false });
+    await act({ kind: "deleteBranch", branchName: "first", forceDelete: false });
+    await act({ kind: "deleteBranch", branchName: "second", forceDelete: false });
     expect((await loadSafetyUndo(git()))?.title).toBe("Deletion of Branch second");
     await undo();
     expect((await loadSafetyUndo(git()))?.title).toBe("Deletion of Branch first");
@@ -765,7 +729,7 @@ describe("the backups", () => {
   it("keep lost commits out of the graph, the branch lists and the reflog's refs", async () => {
     const base = hash("HEAD");
     const lost = [commit("a", "lost one"), commit("a", "lost two")];
-    await act({ command: "resetToCommit", commitHash: base, resetMode: "hard" });
+    await act({ kind: "resetToCommit", commitHash: base, resetMode: "hard" });
     expect(read(["for-each-ref", "--format=%(refname)", "refs/branchwise/"])).toMatch(
       /^refs\/branchwise\/backup\/\d+-0\/old-0$/
     );
@@ -775,7 +739,6 @@ describe("the backups", () => {
         branchName: "",
         maxCommits: 50,
         showRemoteBranches,
-        hard: true,
         dateType: "Commit Date",
         showUncommittedChanges: false
       });
@@ -784,10 +747,7 @@ describe("the backups", () => {
     }
     const branches = await loadBranches(git(), {
       showRemoteBranches: true,
-      hiddenRemotes: [],
-      hard: true,
-      repo,
-      gitPath: "git"
+      hiddenRemotes: []
     });
     expect(JSON.stringify(branches)).not.toContain("branchwise");
     const reflog = await loadReflog(git(), { offset: 0, lostOnly: true });
@@ -803,7 +763,7 @@ describe("the backups", () => {
     const base = hash("HEAD");
     commit("a", "lost one");
     commit("a", "lost two");
-    await act({ command: "resetToCommit", commitHash: base, resetMode: "hard" });
+    await act({ kind: "resetToCommit", commitHash: base, resetMode: "hard" });
     const time = Math.floor(Date.now() / 1000) + 10;
     const commits = Array.from({ length: 600 }, (_, index) =>
       [
@@ -816,7 +776,7 @@ describe("the backups", () => {
       ].join("\n")
     );
     execFileSync("git", ["fast-import", "--quiet"], { cwd: repo, input: commits.join("\n") });
-    await act({ command: "deleteBranch", branchName: "long", forceDelete: true });
+    await act({ kind: "deleteBranch", branchName: "long", forceDelete: true });
 
     const [deletion, reset] = await loadSafetyNet(git());
     expect(deletion).toMatchObject({ kind: "deleteBranch", moreLost: true });
@@ -827,7 +787,7 @@ describe("the backups", () => {
 
   it("are listed without changing anything on disk", async () => {
     commit("a", "one");
-    await act({ command: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" });
+    await act({ kind: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" });
     const journal = fs.readFileSync(await safetyJournalFile(git()), "utf8");
     const before = [snapshot(), read(["for-each-ref"])];
     await loadSafetyNet(git());
@@ -871,7 +831,7 @@ describe("the backups", () => {
     fs.writeFileSync(file, JSON.stringify({ version: 1, records }));
 
     read(["branch", "doomed"]);
-    await act({ command: "deleteBranch", branchName: "doomed", forceDelete: false });
+    await act({ kind: "deleteBranch", branchName: "doomed", forceDelete: false });
 
     const kept = await readSafetyJournal(git());
     expect(kept).toHaveLength(SAFETY_NET_LIMIT);
@@ -896,7 +856,7 @@ describe("records of actions that stop part way", () => {
   }
   async function continueStopped() {
     const state = await loadRepositoryState(git());
-    await repositoryAction({
+    await act({
       kind: "recover",
       operation: state.operation!,
       resolution: "continue"
@@ -910,11 +870,11 @@ describe("records of actions that stop part way", () => {
     read(["worktree", "add", "-qb", "second", linked]);
     read(["tag", "spare"]);
     await expect(
-      act({ command: "mergeBranch", branchName: "other", createNewCommit: false })
+      act({ kind: "mergeBranch", branchName: "other", createNewCommit: false })
     ).rejects.toThrow(/conflicts/);
     const [pending] = await readSafetyJournal(git());
     const otherGit = createGit(linked, "git");
-    await act({ command: "deleteTag", tagName: "spare" }, linked);
+    await act({ kind: "deleteTag", tagName: "spare" }, linked);
     expect((await loadSafetyNet(otherGit)).find((item) => item.id === pending!.id)?.state).toBe(
       "pending"
     );
@@ -935,7 +895,7 @@ describe("records of actions that stop part way", () => {
     dirs.push(linked);
     read(["worktree", "add", "-qb", "second", linked]);
     await expect(
-      act({ command: "mergeBranch", branchName: "other", createNewCommit: false }, linked)
+      act({ kind: "mergeBranch", branchName: "other", createNewCommit: false }, linked)
     ).rejects.toThrow(/conflicts/);
     expect((await loadSafetyNet(git()))[0]?.state).toBe("pending");
     read(["merge", "--abort"], linked);
@@ -949,8 +909,8 @@ describe("records of actions that stop part way", () => {
     read(["tag", "one"]);
     read(["tag", "two"]);
     await Promise.all([
-      act({ command: "deleteTag", tagName: "one" }),
-      act({ command: "deleteTag", tagName: "two" }, linked)
+      act({ kind: "deleteTag", tagName: "one" }),
+      act({ kind: "deleteTag", tagName: "two" }, linked)
     ]);
     const records = await readSafetyJournal(git());
     expect(records.map((item) => item.subject).toSorted()).toEqual(["one", "two"]);
@@ -960,7 +920,7 @@ describe("records of actions that stop part way", () => {
   it("leaves a record unfinished when the operation it waited for was another one", async () => {
     const start = conflicting();
     await expect(
-      repositoryAction({ kind: "rebase", branch: "main", onto: "other", expectedHead: start })
+      act({ kind: "rebase", branch: "main", onto: "other", expectedHead: start })
     ).rejects.toThrow();
     expect((await readSafetyJournal(git())).at(-1)).toMatchObject({
       state: "pending",
@@ -989,7 +949,7 @@ describe("records of actions that stop part way", () => {
     const start = conflicting();
     const before = snapshot();
     await expect(
-      repositoryAction({ kind: "rebase", branch: "main", onto: "other", expectedHead: start })
+      act({ kind: "rebase", branch: "main", onto: "other", expectedHead: start })
     ).rejects.toThrow();
     write("f", "resolved");
     read(["add", "--", "f"]);
@@ -1009,7 +969,7 @@ describe("records of actions that stop part way", () => {
       read(["add", "--", "a"]);
       const before = snapshot();
       const plan = await loadAmendPlan(git(), target);
-      await expect(repositoryAction({ kind: "amendCommit", plan })).rejects.toThrow();
+      await expect(act({ kind: "amendCommit", plan })).rejects.toThrow();
       // The amend first commits the staged changes, so the rebase began at that commit.
       for (let stops = 0; ; stops++) {
         // eslint-disable-next-line no-await-in-loop
@@ -1024,7 +984,7 @@ describe("records of actions that stop part way", () => {
         }
         // Continuing may stop again, at the next commit.
         // eslint-disable-next-line no-await-in-loop
-        await repositoryAction({ kind: "recover", operation, resolution }).catch(() => {});
+        await act({ kind: "recover", operation, resolution }).catch(() => {});
       }
       expect(hash("HEAD")).not.toBe(before.head.split(" ")[1]);
       expect((await readSafetyJournal(git())).at(-1)).toMatchObject({
@@ -1046,7 +1006,7 @@ describe("records of actions that stop part way", () => {
     const before = snapshot();
     const plan = await loadBatchPlan(git(), [clean, clash]);
     await expect(
-      repositoryAction({ kind: "batch", operation: "cherry-pick", plan, mainline: 1 })
+      act({ kind: "batch", operation: "cherry-pick", plan, mainline: 1 })
     ).rejects.toThrow();
     // HEAD has moved by the first pick; the sequence still began where the record says.
     write("f", "resolved");
@@ -1062,11 +1022,11 @@ describe("records of actions that stop part way", () => {
     const start = conflicting();
     const before = snapshot();
     await expect(
-      repositoryAction({ kind: "rebase", branch: "main", onto: "other", expectedHead: start })
+      act({ kind: "rebase", branch: "main", onto: "other", expectedHead: start })
     ).rejects.toThrow();
     // Refused, as an operation is in progress. Its record must not take the stopped one's place.
     await expect(
-      repositoryAction({ kind: "rebase", branch: "main", onto: "other", expectedHead: start })
+      act({ kind: "rebase", branch: "main", onto: "other", expectedHead: start })
     ).rejects.toThrow(/in progress/);
     const records = await readSafetyJournal(git());
     expect(records.map((record) => record.state)).toEqual(["pending"]);
@@ -1093,7 +1053,7 @@ describe("what a reset would destroy", () => {
     const before = snapshot();
 
     await expect(
-      act({ command: "resetToCommit", commitHash: target, resetMode: "hard" })
+      act({ kind: "resetToCommit", commitHash: target, resetMode: "hard" })
     ).rejects.toThrow(/notes/);
     expect(snapshot()).toEqual(before);
     expect(fs.readFileSync(path.join(repo, "notes"), "utf8")).toBe("never committed");
@@ -1104,22 +1064,22 @@ describe("what a reset would destroy", () => {
     fs.rmSync(path.join(repo, "notes"));
     write("docs", "a file named like the folder");
     await expect(
-      act({ command: "resetToCommit", commitHash: further, resetMode: "hard" })
+      act({ kind: "resetToCommit", commitHash: further, resetMode: "hard" })
     ).rejects.toThrow(/docs/);
     fs.rmSync(path.join(repo, "docs"));
     fs.writeFileSync(path.join(repo, ".git", "info", "exclude"), "notes\n");
     write("notes", "ignored, never committed");
     await expect(
-      act({ command: "resetToCommit", commitHash: target, resetMode: "hard" })
+      act({ kind: "resetToCommit", commitHash: target, resetMode: "hard" })
     ).rejects.toThrow(/notes/);
     expect(fs.readFileSync(path.join(repo, "notes"), "utf8")).toBe("ignored, never committed");
 
     // Soft and mixed resets write no file, and a hard reset with nothing in the way goes ahead.
-    await act({ command: "resetToCommit", commitHash: target, resetMode: "mixed" });
+    await act({ kind: "resetToCommit", commitHash: target, resetMode: "mixed" });
     expect(fs.readFileSync(path.join(repo, "notes"), "utf8")).toBe("ignored, never committed");
     read(["reset", "-q", "--mixed", base]);
     fs.rmSync(path.join(repo, "notes"));
-    await act({ command: "resetToCommit", commitHash: further, resetMode: "hard" });
+    await act({ kind: "resetToCommit", commitHash: further, resetMode: "hard" });
     expect(fs.readFileSync(path.join(repo, "docs", "guide"), "utf8")).toBe("guide as committed");
   });
 
@@ -1140,7 +1100,7 @@ describe("what a reset would destroy", () => {
       fs.writeFileSync(kept, "never committed");
       fs.writeFileSync(path.join(repo, ".git", "info", "exclude"), `f/${file}\n`);
       await expect(
-        act({ command: "resetToCommit", resetMode: "hard", commitHash: target })
+        act({ kind: "resetToCommit", resetMode: "hard", commitHash: target })
       ).rejects.toThrow(/untracked/);
       expect(fs.readFileSync(kept, "utf8")).toBe("never committed");
       expect(await readSafetyJournal(git())).toEqual([]);
@@ -1153,7 +1113,7 @@ describe("what a reset would destroy", () => {
     fs.renameSync(path.join(repo, "extra"), path.join(repo, "original"));
     fs.mkdirSync(path.join(repo, "extra"));
     write("extra/notes", "local only");
-    await act({ command: "resetToCommit", resetMode: "hard", commitHash: base });
+    await act({ kind: "resetToCommit", resetMode: "hard", commitHash: base });
     expect(hash("HEAD")).toBe(base);
     expect(fs.readFileSync(path.join(repo, "extra", "notes"), "utf8")).toBe("local only");
   });
@@ -1168,7 +1128,7 @@ describe("what a reset would destroy", () => {
     expect(conflicted).toContain("<<<<<<<");
 
     // Nothing is in progress to abort, so a hard reset is the way out.
-    await act({ command: "resetToCommit", commitHash: hash("HEAD"), resetMode: "hard" });
+    await act({ kind: "resetToCommit", commitHash: hash("HEAD"), resetMode: "hard" });
     expect(read(["status", "--porcelain"])).toBe("");
     expect(fs.readFileSync(path.join(repo, "f"), "utf8")).toBe("committed since");
 
@@ -1193,7 +1153,7 @@ describe("what a reset would destroy", () => {
       }
       expect(read(["status", "--porcelain"])).toBe(others ? "M f\nA  g" : "");
       const target = hash("HEAD~1");
-      await act({ command: "resetToCommit", commitHash: target, resetMode: "hard" });
+      await act({ kind: "resetToCommit", commitHash: target, resetMode: "hard" });
       expect(fs.readFileSync(path.join(repo, "config.json"), "utf8")).toBe("as committed");
 
       await undo();
@@ -1220,7 +1180,7 @@ describe("what a reset would destroy", () => {
       });
       const marks = read(["ls-files", "-v"]);
       fs.writeFileSync(file, "my own settings");
-      await act({ command: "resetToCommit", commitHash: hash("HEAD"), resetMode: "hard" });
+      await act({ kind: "resetToCommit", commitHash: hash("HEAD"), resetMode: "hard" });
       expect(fs.readFileSync(file, "utf8")).toBe("as committed");
       await undo();
       expect(fs.readFileSync(file, "utf8")).toBe("my own settings");
@@ -1239,7 +1199,7 @@ describe("what a reset would destroy", () => {
     write("f", "y");
     fs.utimesSync(path.join(repo, "f"), written, written);
     fs.utimesSync(path.join(repo, ".git", "index"), written, written);
-    await act({ command: "resetToCommit", commitHash: hash("HEAD"), resetMode: "hard" });
+    await act({ kind: "resetToCommit", commitHash: hash("HEAD"), resetMode: "hard" });
     expect(fs.readFileSync(path.join(repo, "f"), "utf8")).toBe("x");
     await undo();
     expect(fs.readFileSync(path.join(repo, "f"), "utf8")).toBe("y");
@@ -1252,7 +1212,7 @@ describe("what a reset would destroy", () => {
     read(["update-index", "--assume-unchanged", "config.json", "other.json"]);
     write("config.json", "my own settings");
     write("f", "edited");
-    await act({ command: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" });
+    await act({ kind: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" });
 
     // Git hides these edits, and refuses to write over them only once the branch is back.
     write("config.json", "typed again");
@@ -1280,7 +1240,7 @@ describe("what a reset would destroy", () => {
     write("config.json", "my own settings");
     expect(() => read(["stash", "pop"])).toThrow();
     const conflicted = fs.readFileSync(path.join(repo, "f"), "utf8");
-    await act({ command: "resetToCommit", commitHash: hash("HEAD"), resetMode: "hard" });
+    await act({ kind: "resetToCommit", commitHash: hash("HEAD"), resetMode: "hard" });
     expect(fs.readFileSync(path.join(repo, "config.json"), "utf8")).toBe("as committed");
     await undo();
     expect(fs.readFileSync(path.join(repo, "config.json"), "utf8")).toBe("my own settings");
@@ -1293,7 +1253,7 @@ describe("what a reset would destroy", () => {
     read(["add", "--intent-to-add", "new.txt", "gone.txt"]);
     fs.rmSync(path.join(repo, "gone.txt"));
     write("f", "edited");
-    await act({ command: "resetToCommit", commitHash: hash("HEAD"), resetMode: "hard" });
+    await act({ kind: "resetToCommit", commitHash: hash("HEAD"), resetMode: "hard" });
     expect(fs.readFileSync(path.join(repo, "f"), "utf8")).toBe("x");
     expect(fs.existsSync(path.join(repo, "new.txt"))).toBe(false);
     await undo();
@@ -1309,7 +1269,7 @@ describe("what a reset would destroy", () => {
     read(["add", "--intent-to-add", "new.txt"]);
     // Git takes the two for a rename, so neither counts as added.
     expect(read(["diff", "--name-status"])).toBe("R100\told.txt\tnew.txt");
-    await act({ command: "resetToCommit", commitHash: hash("HEAD"), resetMode: "hard" });
+    await act({ kind: "resetToCommit", commitHash: hash("HEAD"), resetMode: "hard" });
     expect(read(["status", "--porcelain"])).toBe("");
     await undo();
     expect(fs.existsSync(path.join(repo, "old.txt"))).toBe(false);
@@ -1328,7 +1288,7 @@ describe("what a reset would destroy", () => {
     fs.writeFileSync(path.join(child, "f"), "never committed");
     const before = snapshot();
     await expect(
-      act({ command: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" })
+      act({ kind: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" })
     ).rejects.toThrow(new RegExp(`repository.*: ${at}/\\.`));
     expect(fs.readFileSync(path.join(child, "f"), "utf8")).toBe("never committed");
     expect(snapshot()).toEqual(before);
@@ -1344,7 +1304,7 @@ describe("what a reset would destroy", () => {
       read(["reset", "-q", "--hard", base]);
       fs.rmSync(path.join(repo, "lib"), { recursive: true, force: true });
       write("lib", "never committed");
-      const reset = () => act({ command: "resetToCommit", commitHash: target, resetMode: "hard" });
+      const reset = () => act({ kind: "resetToCommit", commitHash: target, resetMode: "hard" });
       await expect(reset()).rejects.toThrow(/untracked files.*: lib\./);
       expect(fs.readFileSync(path.join(repo, "lib"), "utf8")).toBe("never committed");
 
@@ -1366,7 +1326,7 @@ describe("what a reset would destroy", () => {
     read(["config", "diff.ignoreSubmodules", "all"]);
     write("lib", "never committed");
     await expect(
-      act({ command: "resetToCommit", commitHash: target, resetMode: "hard" })
+      act({ kind: "resetToCommit", commitHash: target, resetMode: "hard" })
     ).rejects.toThrow(/untracked files.*: lib\./);
     expect(fs.readFileSync(path.join(repo, "lib"), "utf8")).toBe("never committed");
     expect(hash("HEAD")).toBe(start);
@@ -1391,13 +1351,13 @@ describe("what a reset would destroy", () => {
         read(["update-index", mark, "lib"]);
         // eslint-disable-next-line no-await-in-loop
         await expect(
-          act({ command: "resetToCommit", commitHash: target, resetMode: "hard" })
+          act({ kind: "resetToCommit", commitHash: target, resetMode: "hard" })
         ).rejects.toThrow(/untracked files.*: lib\./);
         expect(kept()).toBe("never committed");
       }
       expect(await readSafetyJournal(git())).toEqual([]);
       // Removing a submodule leaves a file in its place alone.
-      await act({ command: "resetToCommit", commitHash: start, resetMode: "hard" });
+      await act({ kind: "resetToCommit", commitHash: start, resetMode: "hard" });
       expect(kept()).toBe("never committed");
     }
   );
@@ -1408,7 +1368,7 @@ describe("what a reset would destroy", () => {
     read(["rm", "-rq", "--", "lib"]);
     const child = addSubmodule("lib");
     fs.writeFileSync(path.join(child, "f"), "never committed");
-    await act({ command: "resetToCommit", commitHash: target, resetMode: "hard" });
+    await act({ kind: "resetToCommit", commitHash: target, resetMode: "hard" });
     expect(hash("HEAD")).toBe(target);
     expect(fs.readFileSync(path.join(child, "f"), "utf8")).toBe("never committed");
   });
@@ -1428,7 +1388,7 @@ describe("what a reset would destroy", () => {
     const tip = hash("HEAD");
     read(["config", "submodule.recurse", "true"]);
     const reset = (target: string) =>
-      act({ command: "resetToCommit", commitHash: hash(target), resetMode: "hard" });
+      act({ kind: "resetToCommit", commitHash: hash(target), resetMode: "hard" });
 
     fs.writeFileSync(path.join(child, "f"), "uncommitted work");
     await expect(reset("HEAD")).rejects.toThrow(/submodules?.*: sub\b/);
@@ -1454,13 +1414,13 @@ describe("what a reset would destroy", () => {
     read(["checkout", "-q", "main"]);
     commit("f", "main side");
     await expect(
-      act({ command: "mergeBranch", branchName: "topic", createNewCommit: false })
+      act({ kind: "mergeBranch", branchName: "topic", createNewCommit: false })
     ).rejects.toThrow(/conflicts/);
     write("f", "resolved by hand");
     read(["add", "--", "f"]);
     const journal = await readSafetyJournal(git());
     await expect(
-      act({ command: "resetToCommit", commitHash: hash("HEAD"), resetMode: "hard" })
+      act({ kind: "resetToCommit", commitHash: hash("HEAD"), resetMode: "hard" })
     ).rejects.toThrow(/Finish or abort/);
     expect(await readSafetyJournal(git())).toEqual(journal);
     expect(fs.readFileSync(path.join(repo, "f"), "utf8")).toBe("resolved by hand");
@@ -1471,7 +1431,7 @@ describe("what a reset would destroy", () => {
   it("refuses to undo a hard reset, a merge or a rebase over staged changes it would unstage", async () => {
     const base = hash("HEAD");
     commit("a", "one");
-    await act({ command: "resetToCommit", commitHash: base, resetMode: "hard" });
+    await act({ kind: "resetToCommit", commitHash: base, resetMode: "hard" });
     write("b", "staged since");
     read(["add", "--", "b"]);
     const before = snapshot();
@@ -1499,7 +1459,7 @@ describe("files and worktrees a reset or its Undo must leave alone", () => {
     fs.symlinkSync(path.join(repo, "elsewhere"), link, "junction");
 
     await expect(
-      act({ command: "resetToCommit", commitHash: target, resetMode: "hard" })
+      act({ kind: "resetToCommit", commitHash: target, resetMode: "hard" })
     ).rejects.toThrow(/untracked.*folder/);
     expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
     expect(fs.readFileSync(path.join(link, "file"), "utf8")).toBe("local");
@@ -1518,7 +1478,7 @@ describe("files and worktrees a reset or its Undo must leave alone", () => {
     }
 
     await expect(
-      act({ command: "resetToCommit", commitHash: target, resetMode: "hard" })
+      act({ kind: "resetToCommit", commitHash: target, resetMode: "hard" })
     ).rejects.toThrow(/untracked/);
     expect(fs.readFileSync(path.join(repo, "notes.txt"), "utf8")).toBe("local only");
     expect(hash("HEAD")).toBe(base);
@@ -1529,7 +1489,7 @@ describe("files and worktrees a reset or its Undo must leave alone", () => {
     const older = commit("Notes.txt", "checked in");
     read(["mv", "-f", "Notes.txt", "notes.txt"]);
     read(["commit", "-qm", "lowercase"]);
-    await act({ command: "resetToCommit", commitHash: older, resetMode: "hard" });
+    await act({ kind: "resetToCommit", commitHash: older, resetMode: "hard" });
     expect(hash("HEAD")).toBe(older);
     expect(fs.readFileSync(path.join(repo, "Notes.txt"), "utf8")).toBe("checked in");
   });
@@ -1545,7 +1505,7 @@ describe("files and worktrees a reset or its Undo must leave alone", () => {
         read(["add", "--", "local.txt"]);
       }
       const { record } = await act({
-        command: "resetToCommit",
+        kind: "resetToCommit",
         commitHash: base,
         resetMode: "hard"
       });
@@ -1572,7 +1532,7 @@ describe("files and worktrees a reset or its Undo must leave alone", () => {
     read(["worktree", "add", "--detach", linked, base]);
     read(["checkout", "--detach", tip]);
     write("f", "my edits");
-    const { record } = await act({ command: "resetToCommit", commitHash: base, resetMode: "hard" });
+    const { record } = await act({ kind: "resetToCommit", commitHash: base, resetMode: "hard" });
     const other = createGit(linked, "git");
 
     expect.soft(await loadSafetyUndo(other)).toBeNull();
@@ -1595,14 +1555,13 @@ describe("which action a Safety Net record belongs to", () => {
     const base = hash("HEAD");
     const old = commit("f", "before reset");
     const client = git();
-    const request = {
-      command: "resetToCommit",
-      repo,
+    const action = {
+      kind: "resetToCommit",
       commitHash: base.slice(0, 12),
       resetMode: "hard"
     } as const;
-    const { record, result: later } = await recordedAction(client, request, async () => {
-      await resetToCommit(client, request);
+    const { record, result: later } = await recordedAction(client, action, async () => {
+      await resetToCommit(client, action);
       return commit("f", "another client's commit");
     });
     expect.soft(record?.changes).toEqual([{ ref: "refs/heads/main", old, new: base }]);
@@ -1617,7 +1576,7 @@ describe("which action a Safety Net record belongs to", () => {
     await expect(
       recordedAction(
         client,
-        { command: "resetToCommit", repo, commitHash: base, resetMode: "soft" },
+        { kind: "resetToCommit", commitHash: base, resetMode: "soft" },
         async () => {
           commit("f", "someone else's change");
           throw new Error("reset refused");
@@ -1634,7 +1593,7 @@ describe("which action a Safety Net record belongs to", () => {
     commit("settings", "older");
     commit("settings", "newer");
     read(["branch", "topic"]);
-    await act({ command: "deleteBranch", branchName: "topic", forceDelete: true });
+    await act({ kind: "deleteBranch", branchName: "topic", forceDelete: true });
     read(["update-index", "--skip-worktree", "settings"]);
     write("settings", "my own settings");
     write("f", "unstaged");
@@ -1642,7 +1601,7 @@ describe("which action a Safety Net record belongs to", () => {
     read(["add", "--", "g"]);
     const before = snapshot();
     await expect(
-      act({ command: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" })
+      act({ kind: "resetToCommit", commitHash: hash("HEAD~1"), resetMode: "hard" })
     ).rejects.toThrow(/settings/);
     expect(snapshot()).toEqual(before);
     expect((await loadSafetyUndo(git()))?.title).toBe("Deletion of Branch topic");
@@ -1657,14 +1616,13 @@ describe("which action a Safety Net record belongs to", () => {
     write("f", "unstaged");
     write("g", "staged");
     read(["add", "--", "g"]);
-    const request = {
-      command: "resetToCommit",
-      repo,
+    const action = {
+      kind: "resetToCommit",
       commitHash: hash("HEAD"),
       resetMode: "hard"
     } as const;
     await expect(
-      recordedAction(git(), request, () => {
+      recordedAction(git(), action, () => {
         write("f", "x");
         throw new Error("stopped part way");
       })
@@ -1678,16 +1636,15 @@ describe("which action a Safety Net record belongs to", () => {
     read(["branch", "temp"]);
     const moved = read(["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "not merged"]);
     const client = git();
-    const request = {
-      command: "deleteBranch",
-      repo,
+    const action = {
+      kind: "deleteBranch",
       branchName: "temp",
       forceDelete: false
     } as const;
     await expect(
-      recordedAction(client, request, async () => {
+      recordedAction(client, action, async () => {
         read(["branch", "-f", "temp", moved]);
-        await deleteBranch(client, request);
+        await deleteBranch(client, action);
       })
     ).rejects.toThrow();
     expect(await loadSafetyUndo(client)).toBeNull();
@@ -1698,9 +1655,9 @@ describe("which action a Safety Net record belongs to", () => {
     read(["tag", "old"]);
     const newer = commit("f", "new work");
     const client = git();
-    const request = { command: "deleteTag", repo, tagName: "old" } as const;
-    const { record } = await recordedAction(client, request, async () => {
-      await deleteTag(client, request);
+    const action = { kind: "deleteTag", tagName: "old" } as const;
+    const { record } = await recordedAction(client, action, async () => {
+      await deleteTag(client, action);
       read(["tag", "old", newer]);
     });
     await expect(undoRecord(record!)).rejects.toThrow(/changed/);
@@ -1718,14 +1675,10 @@ describe("which action a Safety Net record belongs to", () => {
     expect(branches.map(({ name }) => name)).toEqual(["behind"]);
     const action = { kind: "fastForward", branches } as const;
     await expect(
-      recordedAction(
-        client,
-        { command: "repositoryAction", repo, requestId: "ff", action },
-        async () => {
-          read(["branch", "-f", "behind", tip]);
-          await runRepositoryAction(client, action, "git");
-        }
-      )
+      recordedAction(client, action, async () => {
+        read(["branch", "-f", "behind", tip]);
+        await runRepositoryAction(client, action, "git");
+      })
     ).rejects.toThrow(/changed/);
     expect(await loadSafetyUndo(client)).toBeNull();
     expect(hash("behind")).toBe(tip);
@@ -1738,13 +1691,13 @@ describe("which action a Safety Net record belongs to", () => {
     const start = commit("f", "main side");
     read(["tag", "spare"]);
     await expect(
-      act({ command: "mergeBranch", branchName: "other", createNewCommit: false })
+      act({ kind: "mergeBranch", branchName: "other", createNewCommit: false })
     ).rejects.toThrow(/conflicts/);
-    await act({ command: "deleteTag", tagName: "spare" });
+    await act({ kind: "deleteTag", tagName: "spare" });
     write("f", "both");
     read(["add", "--", "f"]);
     const { operation } = await loadRepositoryState(git());
-    await repositoryAction({ kind: "recover", operation: operation!, resolution: "continue" });
+    await act({ kind: "recover", operation: operation!, resolution: "continue" });
 
     const merge = (await loadSafetyNet(git())).find((entry) => entry.kind === "merge");
     expect(merge).toMatchObject({ state: "done", restorable: true });
@@ -1763,14 +1716,10 @@ describe("which action a Safety Net record belongs to", () => {
     const action = { kind: "cleanup", plan } as const;
     // The branch moves after the backup and before the action validates its plan.
     await expect(
-      recordedAction(
-        client,
-        { command: "repositoryAction", repo, requestId: "cleanup", action },
-        async () => {
-          read(["branch", "-f", "temp", tip]);
-          return runRepositoryAction(client, action, "git");
-        }
-      )
+      recordedAction(client, action, async () => {
+        read(["branch", "-f", "temp", tip]);
+        return runRepositoryAction(client, action, "git");
+      })
     ).rejects.toThrow(/plan changed/);
     const offer = await loadSafetyUndo(client);
     if (offer) {
@@ -1788,7 +1737,7 @@ it("only undoes the branches a partially completed cleanup actually removed", as
   const lock = path.join(repo, ".git", "refs", "heads", "second.lock");
   fs.writeFileSync(lock, "");
   try {
-    await expect(repositoryAction({ kind: "cleanup", plan })).rejects.toThrow(/Deleted 1/);
+    await expect(act({ kind: "cleanup", plan })).rejects.toThrow(/Deleted 1/);
   } finally {
     fs.unlinkSync(lock);
   }
@@ -1807,14 +1756,10 @@ it("leaves a deleted branch that another client recreated before the journal set
   const tip = commit("f", "new work");
   const action = { kind: "cleanup", plan: await loadCleanupPlan(git()) } as const;
   const client = git();
-  const { record } = await recordedAction(
-    client,
-    { command: "repositoryAction", repo, requestId: "cleanup", action },
-    async () => {
-      await runRepositoryAction(client, action, "git");
-      read(["branch", "temp", tip]);
-    }
-  );
+  const { record } = await recordedAction(client, action, async () => {
+    await runRepositoryAction(client, action, "git");
+    read(["branch", "temp", tip]);
+  });
   await expect(undoRecord(record!)).rejects.toThrow(/changed/);
   expect(hash("temp")).toBe(tip);
 });

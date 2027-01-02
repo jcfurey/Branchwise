@@ -10,10 +10,9 @@ import { commitMenu, refMenu } from "@/webview/lib/menus";
 import { dialog, selectedRepo } from "@/webview/lib/stores";
 import type { ContextMenuEntry } from "@/webview/types";
 
+import { answer, sent } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
-
-type Request = { kind: string; id: string; method: string; params: unknown };
 
 const COMMIT: GitCommitNode = {
   hash: "5a17e0b36c2d4e8f9a0b1c2d3e4f5a6b7c8d9e0f",
@@ -31,20 +30,9 @@ function choose(entries: Array<ContextMenuEntry>, title: string) {
   entry!.onClick();
 }
 
-function requests(): Array<Request> {
-  return vscodeApi.postMessage.mock.calls
-    .map(([message]) => message as Request)
-    .filter((message) => message.kind === "rpc.request");
-}
+const copies = () => sent("clipboard.copy");
 
-/** Deliver the extension's answer to the request with `id`, as the page receives it. */
-function answer(id: string, result: boolean) {
-  window.dispatchEvent(
-    new MessageEvent("message", { data: { kind: "rpc.response", id, success: true, result } })
-  );
-}
-
-beforeAll(() => setupWebviewTest({ dispatchMessages: true }));
+beforeAll(() => setupWebviewTest());
 
 beforeEach(() => {
   vscodeApi.postMessage.mockClear();
@@ -55,8 +43,8 @@ afterEach(() => {
   // Settle whatever is still waiting, so that no request's deadline outlives its test. The
   // handler ignores an answer to a request that has been answered already. A refusal leaves no
   // notice behind for the next test, and the dialog it opens is cleared before each.
-  for (const request of requests()) {
-    answer(request.id, false);
+  for (const request of copies()) {
+    answer(request, false);
   }
 });
 
@@ -66,16 +54,19 @@ describe("copying from a menu", () => {
     expect(selectedRepo.value).toBeUndefined();
 
     choose(commitMenu(COMMIT, new Map()), "copyCommitHash");
-    const [request] = vscodeApi.postMessage.mock.calls[0] as [Request];
-    expect(request).toEqual({
-      kind: "rpc.request",
-      id: expect.any(String),
-      method: "clipboard.copy",
-      params: "5a17e0b36c2d4e8f9a0b1c2d3e4f5a6b7c8d9e0f"
-    });
+    expect(vscodeApi.postMessage.mock.calls).toEqual([
+      [
+        {
+          kind: "rpc.request",
+          id: expect.any(String),
+          method: "clipboard.copy",
+          params: "5a17e0b36c2d4e8f9a0b1c2d3e4f5a6b7c8d9e0f"
+        }
+      ]
+    ]);
 
     // `true` for success but `false` for the result: VS Code did not take the text.
-    answer(request.id, false);
+    answer(copies()[0]!, false);
     await vi.waitFor(() =>
       expect(dialog.value).toMatchObject({
         kind: "error",
@@ -95,13 +86,7 @@ describe("copying from a menu", () => {
       const title = gitRef.type === "tag" ? "copyTagName" : "copyBranchName";
       choose(refMenu(gitRef, false), title);
       expect(vscodeApi.postMessage).toHaveBeenCalledTimes(1);
-      const [request] = vscodeApi.postMessage.mock.calls[0] as [Request];
-      expect(request).toMatchObject({
-        kind: "rpc.request",
-        method: "clipboard.copy",
-        params: gitRef.name
-      });
-      expect(request.id).toEqual(expect.any(String));
+      expect(copies()).toMatchObject([{ id: expect.any(String), params: gitRef.name }]);
     }
   );
 });
@@ -130,7 +115,7 @@ describe("what a copy that worked shows", () => {
   const said = () => container.querySelector("[data-announcer]")!.textContent;
   /** Answer the copy the page last asked for, and let the page take the answer. */
   const answered = async (result: boolean) => {
-    answer(requests().at(-1)!.id, result);
+    answer(copies().at(-1)!, result);
     await act(async () => {});
   };
 

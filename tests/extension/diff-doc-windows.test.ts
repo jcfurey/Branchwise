@@ -1,7 +1,7 @@
 import type { SimpleGit } from "simple-git";
 import { expect, test, vi } from "vitest";
 
-import { DiffDocProvider, encodeDiffDocUri } from "@/old-extension/diffDocProvider";
+import { DiffDocProvider, encodeDiffDocUri } from "@/extension/diff-doc-provider";
 
 // Windows path rules on any system: `\` separates folders and `C:\` starts an absolute path.
 vi.mock("node:path", async (importOriginal) => {

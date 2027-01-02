@@ -1,16 +1,19 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { RpcMethod, RpcRequest } from "@/types";
-import { rpcClient } from "@/webview/lib/rpc/rpc-client";
+import type { RpcMethod } from "@/types";
+import { rpcClient, type RpcAnswer } from "@/webview/lib/rpc-client";
 
+import { answer, deliver, isCancelled, posted, refuse, type Sent } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 
 // The client is loaded once for the whole file, so its waiting requests and its listener carry
-// over from test to test. Only one test calls `init`: the others rely on `request` to listen.
+// over from test to test, apart from the tests that load one of their own. Most never call
+// `init`: a request listens by itself.
 
 const DEADLINE = 30_000;
 const TIMEOUT_TEXT = "Unanswered: {0}";
+const MALFORMED = "Malformed response to an RPC request";
 
 /** Exceptions thrown inside window listeners, which jsdom reports as window `error` events. */
 const escaped: unknown[] = [];
@@ -21,14 +24,17 @@ function recordEscaped(event: ErrorEvent) {
 }
 
 beforeEach(() => {
-  vscodeApi.postMessage.mockClear();
+  vscodeApi.postMessage.mockReset();
   escaped.length = 0;
+  setTimeoutText(TIMEOUT_TEXT);
   window.addEventListener("error", recordEscaped);
+  vi.useFakeTimers();
 });
 
 afterEach(() => {
   window.removeEventListener("error", recordEscaped);
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 /** The text on `<html>` that a timed-out request's error is made from; `undefined` removes it. */
@@ -40,19 +46,20 @@ function setTimeoutText(text: string | undefined) {
   }
 }
 
-function lastPosted(): RpcRequest {
-  const call = vscodeApi.postMessage.mock.calls.at(-1);
-  if (call === undefined) {
+/** The request posted last, whatever its method. */
+function lastSent<M extends RpcMethod>(): Sent<M> {
+  const message = posted().findLast(({ kind }) => kind === "rpc.request");
+  if (message === undefined) {
     throw new Error("Nothing was posted");
   }
-  return call[0] as RpcRequest;
+  return message as Sent<M>;
 }
 
-/** The extension's successful answer to the request with `id`, delivered at once. */
-function answer(id: string, result: unknown) {
-  window.dispatchEvent(
-    new MessageEvent("message", { data: { kind: "rpc.response", id, success: true, result } })
-  );
+/** Send a request with `call`: what was posted, how it can be stopped, and what it has heard. */
+function start<M extends RpcMethod = "docs.open">(method = "docs.open" as M) {
+  const settle = vi.fn<(answer: RpcAnswer<M>) => void>();
+  const call = rpcClient.call(method, null as never, settle);
+  return { call, settle, request: lastSent<M>() };
 }
 
 type Outcome = { settled: "pending" | "fulfilled" | "rejected"; value?: unknown };
@@ -73,13 +80,16 @@ function watch(promise: Promise<unknown>): Outcome {
   return outcome;
 }
 
-/** The reason `promise` rejects with; fulfilling fails the test. */
-async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
+/** The error `promise` rejects with; fulfilling fails the test. */
+async function rejectionOf(promise: Promise<unknown>): Promise<Error> {
   return promise.then(
     (value) => {
       throw new Error(`Expected a rejection, but it fulfilled with ${String(value)}`);
     },
-    (reason: unknown) => reason
+    (reason: unknown) => {
+      expect(reason).toBeInstanceOf(Error);
+      return reason as Error;
+    }
   );
 }
 
@@ -87,9 +97,113 @@ function oneMicrotask() {
   return Promise.resolve();
 }
 
+/** A page that has just loaded the client. */
+async function loadClient() {
+  vi.resetModules();
+  return (await import("@/webview/lib/rpc-client")).rpcClient;
+}
+
+/** Counts the `message` listeners added to the window from now until the test ends. */
+function countListeners() {
+  const add = vi.spyOn(window, "addEventListener");
+  return () => add.mock.calls.filter(([type]) => type === "message").length;
+}
+
+/** Have the next attempt to listen for messages fail. */
+function refuseToListen(error: Error) {
+  vi.spyOn(window, "addEventListener").mockImplementationOnce(() => {
+    throw error;
+  });
+}
+
+describe("a newly loaded client", () => {
+  it("does nothing when it is loaded", async () => {
+    const listeners = countListeners();
+
+    await loadClient();
+
+    expect(listeners()).toBe(0);
+    expect(vscodeApi.postMessage).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("listens once, for the handler given last", async () => {
+    const client = await loadClient();
+    const listeners = countListeners();
+    const first = vi.fn();
+    const second = vi.fn();
+    const notification = { kind: "rpc.notify", id: "n", name: "view.refresh", message: null };
+
+    expect(client.init(first)).toBeUndefined();
+    deliver(notification);
+    expect(client.init(second)).toBeUndefined();
+    deliver(notification);
+
+    expect(listeners()).toBe(1);
+    expect(first).toHaveBeenCalledExactlyOnceWith("view.refresh", null);
+    expect(second).toHaveBeenCalledExactlyOnceWith("view.refresh", null);
+  });
+
+  it("throws when it cannot listen, and tries again on the next call", async () => {
+    const client = await loadClient();
+    refuseToListen(new Error("install failed"));
+    const handler = vi.fn();
+
+    expect(() => client.init(handler)).toThrow("install failed");
+    expect(client.init(handler)).toBeUndefined();
+    expect(client.init(handler)).toBeUndefined();
+
+    deliver({ kind: "rpc.notify", id: "n", name: "view.goTo", message: null });
+    expect(handler).toHaveBeenCalledOnce();
+  });
+
+  it("listens before its first request is posted, so that the answer is not lost", async () => {
+    const client = await loadClient();
+    const listeners = countListeners();
+    const listenersWhenPosted: number[] = [];
+    vscodeApi.postMessage.mockImplementation(() => {
+      listenersWhenPosted.push(listeners());
+    });
+
+    const outcome = watch(client.request("docs.open", null));
+    answer(lastSent<"docs.open">(), true);
+    client.init(() => {});
+    void client.call("settings.open", null);
+
+    expect(listenersWhenPosted).toEqual([1, 1]);
+    expect(listeners()).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+    await oneMicrotask();
+    expect(outcome).toEqual({ settled: "fulfilled", value: true });
+  });
+
+  it("fails a request at once when it cannot listen, and the next request tries again", async () => {
+    const client = await loadClient();
+    refuseToListen(new Error("install failed"));
+
+    await expect(client.request("docs.open", null)).rejects.toThrow("install failed");
+    expect(vscodeApi.postMessage).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+
+    const outcome = watch(client.request("docs.open", null));
+    answer(lastSent<"docs.open">(), true);
+    await oneMicrotask();
+    expect(outcome.settled).toBe("fulfilled");
+  });
+
+  it("does not reuse an id after the page loads again", async () => {
+    (await loadClient()).call("docs.open", null);
+    (await loadClient()).call("docs.open", null);
+
+    const [first, second] = posted();
+    expect(first?.id).toEqual(expect.any(String));
+    expect(second?.id).toEqual(expect.any(String));
+    expect(second?.id).not.toBe(first?.id);
+  });
+});
+
 describe("a request", () => {
   it("posts one message with its method and params, and starts its deadline at once", () => {
-    vi.useFakeTimers();
     const params = "3f9a2c1";
 
     const pending = rpcClient.request("clipboard.copy", params);
@@ -98,48 +212,44 @@ describe("a request", () => {
     expect(pending).toBeInstanceOf(Promise);
     expect(vscodeApi.postMessage).toHaveBeenCalledOnce();
     expect(vscodeApi.postMessage.mock.calls[0]).toHaveLength(1);
-    expect(lastPosted()).toEqual({
+    expect(lastSent()).toEqual({
       kind: "rpc.request",
       id: expect.any(String),
       method: "clipboard.copy",
       params
     });
-    expect(lastPosted().params).toBe(params);
-
-    answer(lastPosted().id, true);
+    expect(lastSent().params).toBe(params);
   });
 
   it("passes params and method on exactly as given, even ones the types refuse", () => {
-    vi.useFakeTimers();
     const unusual = { nested: ["kept", "as", "is"] };
 
     watch(rpcClient.request("clipboard.copy", unusual as unknown as string));
-    expect(lastPosted().params).toBe(unusual);
+    expect(lastSent().params).toBe(unusual);
 
     watch(rpcClient.request("no.such.method" as RpcMethod, undefined as never));
-    const unknown = lastPosted();
+    const unknown = lastSent();
     expect(unknown.method).toBe("no.such.method");
     expect(Object.hasOwn(unknown, "params")).toBe(true);
     expect(unknown.params).toBe(undefined);
 
     watch(rpcClient.request("settings.open", null));
-    expect(Object.hasOwn(lastPosted(), "params")).toBe(true);
-    expect(lastPosted().params).toBe(null);
+    expect(Object.hasOwn(lastSent(), "params")).toBe(true);
+    expect(lastSent().params).toBe(null);
   });
 
-  it("settles by its own id when several are waiting", async () => {
-    vi.useFakeTimers();
+  it("settles by its own id when several are waiting, in whatever order the answers come", async () => {
     const earlier = watch(rpcClient.request("repo.scan", null));
-    const earlierId = lastPosted().id;
+    const earlierRequest = lastSent<"repo.scan">();
     const later = watch(rpcClient.request("repo.scan", null));
-    const laterId = lastPosted().id;
+    const laterRequest = lastSent<"repo.scan">();
     const found = { repos: [{ name: "orchard", path: "/srv/checkouts/orchard" }] };
 
     expect(vscodeApi.postMessage).toHaveBeenCalledTimes(2);
-    expect(laterId).not.toBe(earlierId);
+    expect(laterRequest.id).not.toBe(earlierRequest.id);
     expect(vi.getTimerCount()).toBe(2);
 
-    answer(laterId, found);
+    answer(laterRequest, found);
     expect(vi.getTimerCount()).toBe(1);
     await oneMicrotask();
 
@@ -147,87 +257,351 @@ describe("a request", () => {
     expect(later.value).toBe(found);
     expect(earlier.settled).toBe("pending");
 
-    answer(earlierId, { repos: [] });
+    answer(earlierRequest, { repos: [] });
+    await oneMicrotask();
+    expect(earlier).toEqual({ settled: "fulfilled", value: { repos: [] } });
   });
 
   it("uses the API the page acquired when it loaded, even after init", () => {
-    vi.useFakeTimers();
     const acquisitions = vi.mocked(acquireVsCodeApi).mock.calls.length;
     expect(acquisitions).toBeGreaterThan(0);
 
-    rpcClient.init();
+    rpcClient.init(() => {});
     watch(rpcClient.request("walkthrough.open", null));
     watch(rpcClient.request("git.init", null));
 
     expect(vi.mocked(acquireVsCodeApi).mock.calls).toHaveLength(acquisitions);
     expect(vscodeApi.postMessage).toHaveBeenCalledTimes(2);
   });
+
+  it("rejects a failure with a plain Error that carries only the host's text", async () => {
+    const failure = rejectionOf(rpcClient.request("docs.open", null));
+
+    refuse(lastSent(), "Unknown RPC method: docs.open", "cancelled");
+
+    expect(vi.getTimerCount()).toBe(0);
+    const error = await failure;
+    expect(error.constructor).toBe(Error);
+    expect(error.name).toBe("Error");
+    expect(error.message).toBe("Unknown RPC method: docs.open");
+    expect(Object.keys(error)).toEqual([]);
+    expect("cause" in error).toBe(false);
+  });
 });
 
 describe("an answer", () => {
-  it("settles a request, and cancels its deadline, even while the message is being posted", async () => {
-    vi.useFakeTimers();
-    vscodeApi.postMessage.mockImplementationOnce((message: RpcRequest) => {
-      answer(message.id, false);
+  it("settles its call once, within the message event that brings it", () => {
+    const { settle, request } = start();
+    expect(settle).not.toHaveBeenCalled();
+
+    answer(request, true);
+    expect(settle).toHaveBeenCalledExactlyOnceWith({ result: true, error: null });
+
+    answer(request, false);
+    refuse(request, "late");
+    expect(settle).toHaveBeenCalledOnce();
+    expect(escaped).toEqual([]);
+  });
+
+  it("brings a failure's text, even an empty one, and its code", () => {
+    const failed = start();
+    refuse(failed.request, "boom");
+    expect(failed.settle).toHaveBeenCalledExactlyOnceWith({
+      result: null,
+      error: { message: "boom" }
     });
 
-    const outcome = watch(rpcClient.request("settings.open", null));
+    const silent = start();
+    refuse(silent.request, "");
+    expect(silent.settle).toHaveBeenCalledWith({ result: null, error: { message: "" } });
+
+    const stopped = start();
+    refuse(stopped.request, "Stopped.", "cancelled");
+    expect(stopped.settle).toHaveBeenCalledWith({
+      result: null,
+      error: { message: "Stopped.", code: "cancelled" }
+    });
+  });
+
+  it("settles only the call it names, in any order", () => {
+    const x = start();
+    const y = start();
+
+    answer(y.request, true);
+    expect(y.settle).toHaveBeenCalledOnce();
+    expect(x.settle).not.toHaveBeenCalled();
+
+    refuse(x.request, "no");
+    expect(x.settle).toHaveBeenCalledExactlyOnceWith({ result: null, error: { message: "no" } });
+    expect(y.settle).toHaveBeenCalledOnce();
+  });
+
+  it("is ignored for an id that is not waiting", () => {
+    const { settle } = start();
+
+    expect(() => answer({ ...lastSent(), id: "zzz" }, true)).not.toThrow();
+
+    expect(settle).not.toHaveBeenCalled();
+    expect(escaped).toEqual([]);
+  });
+
+  it.each([
+    ["null", { result: null }, null],
+    ["undefined", { result: undefined }, undefined],
+    ["no result, as when one was dropped in transit", {}, undefined],
+    ["a result beside an error", { result: 1, error: { message: "e" } }, 1]
+  ])("is a success whatever it brings: %s", async (_, fields, result) => {
+    const { settle, request } = start();
+    const outcome = watch(rpcClient.request("docs.open", null));
+
+    deliver({ kind: "rpc.response", id: request.id, success: true, ...fields });
+    deliver({ kind: "rpc.response", id: lastSent().id, success: true, ...fields });
+
+    expect(settle).toHaveBeenCalledExactlyOnceWith({ result, error: null });
+    await oneMicrotask();
+    expect(outcome).toEqual({ settled: "fulfilled", value: result });
+  });
+
+  it("is a failure even when it also brings a result", () => {
+    const { settle, request } = start();
+    const error = { message: "e" };
+
+    deliver({ kind: "rpc.response", id: request.id, success: false, result: 1, error });
+
+    expect(settle).toHaveBeenCalledExactlyOnceWith({ result: null, error });
+  });
+
+  it.each([
+    ["an error that is a number", { success: false, error: 42 }],
+    ["an error that is only a text", { success: false, error: "x" }],
+    ["an error that is null", { success: false, error: null }],
+    ["an error that is a list", { success: false, error: ["x"] }],
+    ["an error without a message", { success: false, error: { code: "cancelled" } }],
+    ["a message that is not a text", { success: false, error: { message: 42 } }],
+    ["no error", { success: false }],
+    ["no error but a result", { success: false, result: 1 }],
+    ["`success` as a string", { success: "true", result: 1 }],
+    ["`success` as a number", { success: 1, result: 1 }],
+    ["no `success`", { result: 1 }]
+  ])("that is malformed, with %s, fails at once instead of at the deadline", async (_, fields) => {
+    const { settle, request } = start();
+    const failure = rejectionOf(rpcClient.request("docs.open", null));
+
+    deliver({ kind: "rpc.response", id: request.id, ...fields });
+    deliver({ kind: "rpc.response", id: lastSent().id, ...fields });
 
     expect(vi.getTimerCount()).toBe(0);
+    expect(settle).toHaveBeenCalledExactlyOnceWith({ result: null, error: { message: MALFORMED } });
+    const error = await failure;
+    expect(error.constructor).toBe(Error);
+    expect(error.message).toBe(MALFORMED);
+  });
+
+  it.each([
+    ["an id that is a number", () => ({ kind: "rpc.response", id: 5, success: true, result: 1 })],
+    ["no id", () => ({ kind: "rpc.response", success: true, result: 1 })],
+    ["no kind", (id: string) => ({ id, success: true, result: 1 })],
+    ["the request kind", (id: string) => ({ kind: "rpc.request", id, success: true, result: 1 })],
+    ["the cancel kind", (id: string) => ({ kind: "rpc.cancel", id, success: true, result: 1 })],
+    [
+      "an unknown notification with the same id",
+      (id: string) => ({ kind: "rpc.notify", id, name: "x", message: null })
+    ],
+    [
+      "a known notification with the same id",
+      (id: string) => ({ kind: "rpc.notify", id, name: "view.refresh", message: null })
+    ],
+    ["a string", () => "rpc.response"],
+    ["null", () => null],
+    ["a number", () => 3],
+    ["an array", () => []],
+    ["undefined", () => undefined]
+  ])("is not seen in %s", (_, message) => {
+    const { settle, request } = start();
+
+    expect(() => deliver(message(request.id))).not.toThrow();
+
+    expect(settle).not.toHaveBeenCalled();
+    expect(escaped).toEqual([]);
+    answer(request, true);
+    expect(settle).toHaveBeenCalledOnce();
+  });
+
+  it("is over with before the callback runs, which may send and receive more", () => {
+    const order: string[] = [];
+    const r = start();
+    const s = start();
+    s.settle.mockImplementation(() => order.push("s"));
+    r.settle.mockImplementation(() => {
+      answer(r.request, false);
+      r.call.cancel();
+      answer(s.request, true);
+      order.push("r");
+    });
+
+    answer(r.request, true);
+
+    expect(r.settle).toHaveBeenCalledExactlyOnceWith({ result: true, error: null });
+    expect(isCancelled(r.request)).toBe(false);
+    expect(order).toEqual(["s", "r"]);
+  });
+
+  it("is handled even after the callback of another threw", () => {
+    const failure = new Error("callback failed");
+    const throwing = start();
+    throwing.settle.mockImplementation(() => {
+      throw failure;
+    });
+    const next = start();
+
+    expect(() => answer(throwing.request, true)).not.toThrow();
+    // The exception is reported like any other page error, not swallowed.
+    expect(escaped).toEqual([failure]);
+
+    answer(throwing.request, true);
+    expect(throwing.settle).toHaveBeenCalledOnce();
+    refuse(next.request, "next");
+    expect(next.settle).toHaveBeenCalledWith({ result: null, error: { message: "next" } });
+  });
+});
+
+describe("an answer that comes while the message is being posted", () => {
+  beforeEach(() => {
+    vscodeApi.postMessage.mockImplementationOnce((message: Sent<"settings.open">) => {
+      answer(message, false);
+    });
+  });
+
+  it("settles a call before `call` returns", () => {
+    const { call, settle, request } = start("settings.open");
+
+    expect(settle).toHaveBeenCalledExactlyOnceWith({ result: false, error: null });
+    call.drop();
+    expect(isCancelled(request)).toBe(false);
+  });
+
+  it("settles a request", async () => {
+    const outcome = watch(rpcClient.request("settings.open", null));
+
     await oneMicrotask();
     expect(outcome).toEqual({ settled: "fulfilled", value: false });
   });
 
-  it("reaches a newly loaded client that was never started, from its first request", async () => {
-    vi.resetModules();
-    const fresh = await import("@/webview/lib/rpc/rpc-client");
-    vi.useFakeTimers();
-
-    const outcome = watch(fresh.rpcClient.request("docs.open", null));
-    answer(lastPosted().id, true);
+  it("leaves no deadline behind", () => {
+    watch(rpcClient.request("settings.open", null));
 
     expect(vi.getTimerCount()).toBe(0);
-    await oneMicrotask();
-    expect(outcome).toEqual({ settled: "fulfilled", value: true });
+  });
+});
+
+describe("stopping a call", () => {
+  it("has the host stop, and still delivers the answer when it is cancelled", () => {
+    const { call, settle, request } = start();
+
+    call.cancel();
+    expect(posted()).toEqual([request, { kind: "rpc.cancel", id: request.id }]);
+    expect(settle).not.toHaveBeenCalled();
+
+    refuse(request, "Stopped.", "cancelled");
+    expect(settle).toHaveBeenCalledExactlyOnceWith({
+      result: null,
+      error: { message: "Stopped.", code: "cancelled" }
+    });
+  });
+
+  it("still delivers the result of work that had finished when it was cancelled", () => {
+    const { call, settle, request } = start();
+
+    call.cancel();
+    answer(request, true);
+
+    expect(settle).toHaveBeenCalledExactlyOnceWith({ result: true, error: null });
+  });
+
+  it("has the host stop, and ignores the answer when it is dropped", () => {
+    const { call, settle, request } = start();
+    const other = start();
+
+    call.drop();
+    expect(isCancelled(request)).toBe(true);
+    expect(isCancelled(other.request)).toBe(false);
+
+    answer(request, true);
+    expect(settle).not.toHaveBeenCalled();
+    answer(other.request, true);
+    expect(other.settle).toHaveBeenCalledOnce();
+  });
+
+  it("posts nothing more once it was answered or dropped", () => {
+    const answered = start();
+    answer(answered.request, true);
+    const dropped = start();
+    dropped.call.drop();
+    vscodeApi.postMessage.mockClear();
+
+    for (const { call } of [answered, dropped]) {
+      call.cancel();
+      call.drop();
+    }
+
+    expect(posted()).toEqual([]);
   });
 });
 
 describe("the deadline", () => {
-  beforeEach(() => {
-    setTimeoutText(TIMEOUT_TEXT);
-  });
-
   it("rejects with the page's own text for a timeout, in the page's language", async () => {
     setTimeoutText("La extensión no respondió: {0}");
-    vi.useFakeTimers();
     const failure = rejectionOf(rpcClient.request("clipboard.copy", "9e8d7c"));
 
     await vi.runAllTimersAsync();
 
-    const error = await failure;
-    expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toBe("La extensión no respondió: clipboard.copy");
+    expect((await failure).message).toBe("La extensión no respondió: clipboard.copy");
   });
 
   it("falls exactly 30 seconds after the request, and a late answer does not undo it", async () => {
-    vi.useFakeTimers();
     const outcome = watch(rpcClient.request("docs.open", null));
-    const { id } = lastPosted();
+    const request = lastSent<"docs.open">();
 
     await vi.advanceTimersByTimeAsync(DEADLINE - 1);
     expect(outcome.settled).toBe("pending");
+    expect(isCancelled(request)).toBe(false);
 
     await vi.advanceTimersByTimeAsync(1);
     expect(outcome.settled).toBe("rejected");
     expect(outcome.value).toBeInstanceOf(Error);
     expect(vi.getTimerCount()).toBe(0);
+    // Nobody waits for the work any more.
+    expect(isCancelled(request)).toBe(true);
     const expired = outcome.value;
 
-    answer(id, true);
+    answer(request, true);
     await oneMicrotask();
     expect(outcome.settled).toBe("rejected");
     expect(outcome.value).toBe(expired);
     expect(escaped).toEqual([]);
+  });
+
+  it("is cancelled by an answer that comes just before it", async () => {
+    const outcome = watch(rpcClient.request("clipboard.copy", "x"));
+
+    await vi.advanceTimersByTimeAsync(DEADLINE - 1);
+    answer(lastSent<"clipboard.copy">(), true);
+
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(DEADLINE * 2);
+    expect(outcome).toEqual({ settled: "fulfilled", value: true });
+  });
+
+  it("is not set for a call, which waits however long the answer takes", async () => {
+    const { settle, request } = start();
+    expect(vi.getTimerCount()).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(DEADLINE * 20);
+    expect(settle).not.toHaveBeenCalled();
+    expect(isCancelled(request)).toBe(false);
+
+    answer(request, true);
+    expect(settle).toHaveBeenCalledExactlyOnceWith({ result: true, error: null });
   });
 
   it.each([
@@ -237,60 +611,49 @@ describe("the deadline", () => {
     // VS Code asks before it opens a site it does not trust, and answers with the choice.
     ["url.open", () => rpcClient.request("url.open", "https://example.test/issues/1")]
   ] as const)(
-    "sets no deadline for %s, which takes as long as the person it asks",
-    async (_, request) => {
-      vi.useFakeTimers();
+    "is not set for %s, which takes as long as the person it asks",
+    async (method, request) => {
       const outcome = watch(request());
-      const { id } = lastPosted();
       // Choosing an address and a folder, and then the clone itself, can take many minutes.
       expect(vi.getTimerCount()).toBe(0);
       await vi.advanceTimersByTimeAsync(DEADLINE * 20);
       expect(outcome.settled).toBe("pending");
 
-      answer(id, true);
+      answer(lastSent<typeof method>(), true);
       await oneMicrotask();
-      expect(outcome.settled).toBe("fulfilled");
-      expect(outcome.value).toBe(true);
+      expect(outcome).toEqual({ settled: "fulfilled", value: true });
       expect(escaped).toEqual([]);
     }
   );
 
   it("rejects with a plain Error that names the method", async () => {
-    vi.useFakeTimers();
     const failure = rejectionOf(rpcClient.request("docs.open", null));
 
     await vi.advanceTimersByTimeAsync(DEADLINE);
 
-    const error = await failure;
-    expect(error).toBeInstanceOf(Error);
-    expect(error).toMatchObject({ name: "Error", message: "Unanswered: docs.open" });
+    expect(await failure).toMatchObject({ name: "Error", message: "Unanswered: docs.open" });
   });
 
   it("rejects with an empty message when the page carries no text for it", async () => {
     setTimeoutText(undefined);
-    vi.useFakeTimers();
     const failure = rejectionOf(rpcClient.request("clipboard.copy", "0c0ffee"));
 
     await vi.advanceTimersByTimeAsync(DEADLINE);
 
-    const error = await failure;
-    expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toBe("");
+    expect((await failure).message).toBe("");
   });
 
   it("uses the text the page carries when the deadline falls, not when the request was sent", async () => {
     setTimeoutText("sent under {0}");
-    vi.useFakeTimers();
     const failure = rejectionOf(rpcClient.request("docs.open", null));
 
     setTimeoutText("expired under {0}");
     await vi.advanceTimersByTimeAsync(DEADLINE);
 
-    expect(((await failure) as Error).message).toBe("expired under docs.open");
+    expect((await failure).message).toBe("expired under docs.open");
   });
 
   it("gives every request a deadline of its own", async () => {
-    vi.useFakeTimers();
     const first = watch(rpcClient.request("docs.open", null));
     await vi.advanceTimersByTimeAsync(12_000);
     const second = watch(rpcClient.request("settings.open", null));
@@ -318,22 +681,40 @@ describe("the deadline", () => {
     ["{0}", "$'$`$$", "$'$`$$"]
   ])("fills %j for method %j as %j", async (text, method, message) => {
     setTimeoutText(text);
-    vi.useFakeTimers();
     const failure = rejectionOf(rpcClient.request(method as "docs.open", null));
 
     await vi.advanceTimersByTimeAsync(DEADLINE);
 
-    expect(((await failure) as Error).message).toBe(message);
+    expect((await failure).message).toBe(message);
   });
 });
 
 describe("a message that cannot be posted", () => {
-  it("rejects with the error from posting, without throwing, and without a deadline", async () => {
-    vi.useFakeTimers();
-    const cloneFailure = new Error("could not clone the message");
+  /** Have the next message fail to go out. The mock records it although it throws. */
+  function failToPost(thrown: unknown) {
     vscodeApi.postMessage.mockImplementationOnce(() => {
-      throw cloneFailure;
+      throw thrown;
     });
+  }
+
+  it("settles its call with the error, once, without throwing", () => {
+    failToPost(new Error("could not clone the message"));
+
+    const { call, settle, request } = start();
+    expect(settle).toHaveBeenCalledExactlyOnceWith({
+      result: null,
+      error: { message: "could not clone the message" }
+    });
+
+    answer(request, true);
+    call.drop();
+    expect(settle).toHaveBeenCalledOnce();
+    expect(isCancelled(request)).toBe(false);
+  });
+
+  it("rejects with the error from posting, without throwing, and for good", async () => {
+    const cloneFailure = new Error("could not clone the message");
+    failToPost(cloneFailure);
 
     let outcome: Outcome | undefined;
     expect(() => {
@@ -342,28 +723,29 @@ describe("a message that cannot be posted", () => {
     await oneMicrotask();
 
     expect(outcome).toEqual({ settled: "rejected", value: cloneFailure });
-    expect(outcome?.value).toBe(cloneFailure);
-    expect(vi.getTimerCount()).toBe(0);
+    const reason = outcome?.value;
 
-    // The mock recorded the message although it threw; an answer to it must change nothing.
-    answer(lastPosted().id, true);
+    // An answer to a message that never went out must change nothing.
+    answer(lastSent<"clipboard.copy">(), true);
     await oneMicrotask();
     expect(outcome?.settled).toBe("rejected");
-    expect(outcome?.value).toBe(cloneFailure);
+    expect(outcome?.value).toBe(reason);
     expect(escaped).toEqual([]);
   });
 
-  it("wraps something thrown that is not an Error, keeping it as the cause", async () => {
-    vi.useFakeTimers();
-    const thrown = "the channel is closed";
-    vscodeApi.postMessage.mockImplementationOnce(() => {
-      throw thrown;
-    });
+  it("leaves no deadline behind", () => {
+    failToPost(new Error("could not clone the message"));
+
+    watch(rpcClient.request("clipboard.copy", "5b5b5b"));
+
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("wraps something thrown that is not an Error", async () => {
+    failToPost("the channel is closed");
 
     const error = await rejectionOf(rpcClient.request("clipboard.copy", "5b5b5b"));
 
-    expect(error).toBeInstanceOf(Error);
-    expect(error).toMatchObject({ message: thrown, cause: thrown });
-    expect(vi.getTimerCount()).toBe(0);
+    expect(error.message).toBe("the channel is closed");
   });
 });

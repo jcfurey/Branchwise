@@ -13,18 +13,16 @@ import {
 import { repositoryRevision } from "@/webview/lib/repository-actions";
 import * as stores from "@/webview/lib/stores";
 
+import { answerQuery, latestQuery, sentQueries } from "@tests/webview/protocol";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
 import { reconfigure } from "./commit-view-fixtures";
 import {
   entry,
   hideGraphView,
-  lastQuery,
   relationOf,
-  reply,
   replyWithPage,
   resetGraphView,
-  sentQueries,
   showGraphView,
   view
 } from "./graph-view-harness";
@@ -92,9 +90,14 @@ function previewed() {
 
 /** Answer the latest focus-membership query. */
 function answer(direct: string[], merged: string[] = []) {
-  reply(lastQuery("branchFocus"), {
-    data: { kind: "branchFocus", tip: direct[0] ?? "", direct, merged }
-  });
+  act(() =>
+    answerQuery(latestQuery("branchFocus"), {
+      kind: "branchFocus",
+      tip: direct[0] ?? "",
+      direct,
+      merged
+    })
+  );
 }
 
 describe("the branch preview", () => {
@@ -107,7 +110,7 @@ describe("the branch preview", () => {
     expect(previewTarget.value).toBeNull();
 
     wait(1);
-    expect(lastQuery("branchFocus").query).toEqual({
+    expect(latestQuery("branchFocus").params.query).toEqual({
       kind: "branchFocus",
       branch: "topic",
       hashes: ["tip", "work", "base"]
@@ -194,7 +197,7 @@ describe("the branch preview", () => {
 
     enter(refLabel("v1"));
     wait(PREVIEW_DELAY_MS);
-    expect(lastQuery("branchFocus").query).toMatchObject({ branch: "v1", tag: true });
+    expect(latestQuery("branchFocus").params.query).toMatchObject({ branch: "v1", tag: true });
     answer(["base"]);
     expect(previewed()).toEqual([["base", "v1"]]);
     leave(refLabel("v1"));

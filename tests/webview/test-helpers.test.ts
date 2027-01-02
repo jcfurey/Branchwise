@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-// Pins the parts of the two shared modules that other webview tests lean on without saying so.
+// Pins the parts of the shared modules that other webview tests lean on without saying so.
 import {
   afterEach,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   expectTypeOf,
@@ -11,16 +12,18 @@ import {
   vi
 } from "vitest";
 
-import type { QueryRequest } from "@/backend/types";
-import type { WebviewConfig } from "@/types";
+import type { RpcMethodMap, WebviewConfig } from "@/types";
+import { refresh } from "@/webview/lib/actions";
+import { rpcClient, type RpcAnswer } from "@/webview/lib/rpc-client";
+import { selectedBranch, selectedRepo } from "@/webview/lib/stores";
 import * as settingsHolder from "@/webview/lib/webview-config";
 
+import * as protocol from "@tests/webview/protocol";
 import * as setup from "@tests/webview/setup";
 import * as helpers from "@tests/webview/test-utils";
 
 type SettingsModule = typeof import("@/webview/lib/webview-config");
-type RpcClientModule = typeof import("@/webview/lib/rpc/rpc-client");
-type DispatcherModule = typeof import("@/webview/lib/dispatcher");
+type RpcClientModule = typeof import("@/webview/lib/rpc-client");
 
 /** The settings the helper must hand over; other tests assert on each of these values. */
 const expectedSettings: WebviewConfig = {
@@ -60,8 +63,7 @@ beforeAll(() => {
 
 afterEach(() => {
   vi.doUnmock("@/webview/lib/webview-config");
-  vi.doUnmock("@/webview/lib/rpc/rpc-client");
-  vi.doUnmock("@/webview/lib/dispatcher");
+  vi.doUnmock("@/webview/lib/rpc-client");
   if (installedGlobal !== undefined) {
     Object.defineProperty(globalThis, "acquireVsCodeApi", installedGlobal);
   }
@@ -103,7 +105,7 @@ describe("the setup module", () => {
   it("has the mocks answer undefined, not null, until a test decides otherwise", () => {
     expect(setup.vscodeApi.getState()).toBe(undefined);
     expect(setup.vscodeApi.setState({ scroll: 12 })).toBe(undefined);
-    expect(setup.vscodeApi.postMessage({ command: "ping" })).toBe(undefined);
+    expect(setup.vscodeApi.postMessage({ kind: "ping" })).toBe(undefined);
   });
 
   it("installs acquireVsCodeApi as a hidden, read-only but replaceable mock", () => {
@@ -147,7 +149,7 @@ describe("the setup module", () => {
 });
 
 describe("the mocks from one test to the next", () => {
-  const posted = { command: "carried-over" };
+  const posted = { kind: "carried-over" };
   const saved = { kept: "between tests" };
 
   it("are used by a first test", () => {
@@ -168,9 +170,9 @@ describe("the mocks from one test to the next", () => {
 
 describe("setupWebviewTest", () => {
   it("is one of exactly two exports", () => {
-    expect(Object.keys(helpers)).toEqual(["latestGraphRequest", "setupWebviewTest"]);
-    expect(typeof helpers.latestGraphRequest).toBe("function");
-    expect(typeof helpers.setupWebviewTest).toBe("function");
+    expect(Object.keys(helpers).toSorted()).toEqual(["dropReads", "setupWebviewTest"]);
+    expectTypeOf(helpers.setupWebviewTest).parameters.toEqualTypeOf<[]>();
+    expectTypeOf(helpers.setupWebviewTest).returns.toEqualTypeOf<void>();
   });
 
   it("returns nothing, and leaves the page with the shared settings", () => {
@@ -216,7 +218,7 @@ describe("setupWebviewTest", () => {
 
     const added = countMessageListeners();
 
-    expect(() => fresh.setupWebviewTest({ dispatchMessages: true })).toThrowError(
+    expect(() => fresh.setupWebviewTest()).toThrowError(
       /^Webview configuration is already initialized$/
     );
     expect(window.l10n).toBe(earlierStrings);
@@ -247,118 +249,135 @@ describe("setupWebviewTest", () => {
     expect(window.l10n).toBe(other);
   });
 
-  it.each([
-    ["no options", undefined],
-    ["empty options", {}],
-    ["dispatchMessages: false", { dispatchMessages: false }]
-  ])("adds no message listener with %s", async (_label, options) => {
-    const fresh = await freshHelpers();
-    const added = countMessageListeners();
-
-    fresh.setupWebviewTest(options);
-
-    expect(added()).toBe(0);
-  });
-
-  it("adds the RPC and dispatcher listeners with dispatchMessages: true", async () => {
-    const fresh = await freshHelpers();
-    const added = countMessageListeners();
-
-    fresh.setupWebviewTest({ dispatchMessages: true });
-
-    expect(added()).toBe(2);
-  });
-
-  it("starts the RPC client before the dispatcher, and neither by default", async () => {
-    const init = vi.fn();
-    const initDispatcher = vi.fn();
-    vi.doMock("@/webview/lib/rpc/rpc-client", async (importOriginal) => {
+  it("adds one message listener, which hands notifications to the page", async () => {
+    const init = vi.fn<RpcClientModule["rpcClient"]["init"]>();
+    vi.doMock("@/webview/lib/rpc-client", async (importOriginal) => {
       const original = await importOriginal<RpcClientModule>();
-      return { rpcClient: { ...original.rpcClient, init } };
+      init.mockImplementation(original.rpcClient.init);
+      return { ...original, rpcClient: { ...original.rpcClient, init } };
     });
-    vi.doMock("@/webview/lib/dispatcher", async (importOriginal) => ({
-      ...(await importOriginal<DispatcherModule>()),
-      initDispatcher
-    }));
+    const fresh = await freshHelpers();
+    const added = countMessageListeners();
 
-    const quiet = await freshHelpers();
-    quiet.setupWebviewTest();
-    expect(init).not.toHaveBeenCalled();
-    expect(initDispatcher).not.toHaveBeenCalled();
+    fresh.setupWebviewTest();
 
-    const listening = await freshHelpers();
-    listening.setupWebviewTest({ dispatchMessages: true });
-    expect(init).toHaveBeenCalledOnce();
-    expect(initDispatcher).toHaveBeenCalledOnce();
-    expect(init.mock.invocationCallOrder[0]).toBeLessThan(
-      initDispatcher.mock.invocationCallOrder[0] ?? 0
-    );
+    expect(added()).toBe(1);
+    const { receiveNotification } = await import("@/webview/lib/notifications");
+    expect(init).toHaveBeenCalledExactlyOnceWith(receiveNotification);
   });
 });
 
-/** A graph query as the page would post it. */
-function query(command: string, requestId: string) {
-  return { command, repo: "/srv/checkouts/orchard", requestId };
-}
+describe("dropReads", () => {
+  it("leaves the page with nothing to stop", () => {
+    selectedRepo.value = "/work/orchard";
+    selectedBranch.value = "main";
+    refresh();
 
-describe("latestGraphRequest", () => {
-  it("returns the newest posted query of the kind asked for, as the object posted", () => {
+    helpers.dropReads();
+
+    expect(selectedRepo.value).toBeUndefined();
     setup.vscodeApi.postMessage.mockClear();
-    const olderCommits = query("loadCommits", "q-1");
-    const branches = query("loadBranches", "q-2");
-    const details = query("commitDetails", "q-3");
-    const newerCommits = query("loadCommits", "q-4");
-    for (const message of [
-      olderCommits,
-      { kind: "rpc.request", id: "r-9", method: "docs.open", params: null },
-      branches,
-      details,
-      newerCommits,
-      { command: "saveRepoState", repo: "/srv/checkouts/orchard" }
-    ]) {
-      setup.vscodeApi.postMessage(message);
+    selectedRepo.value = "/work/orchard";
+    selectedBranch.value = "main";
+    refresh();
+    expect(protocol.posted().map((message) => message.kind)).toEqual([
+      "rpc.request",
+      "rpc.request",
+      "rpc.request"
+    ]);
+  });
+});
+
+describe("the protocol helpers", () => {
+  const repo = "/srv/checkouts/orchard";
+  const settle = vi.fn<(answer: RpcAnswer<"git.query">) => void>();
+
+  beforeEach(() => {
+    setup.vscodeApi.postMessage.mockClear();
+    settle.mockClear();
+  });
+
+  it("list what was posted in order, as the objects posted, and read it only", () => {
+    rpcClient.call("git.commitDetails", { repo, commitHash: "a" });
+    const scan = rpcClient.call("repo.scan", null);
+    rpcClient.call("git.commitDetails", { repo, commitHash: "b" });
+    scan.cancel();
+    const messages = setup.vscodeApi.postMessage.mock.calls.map(([message]) => message);
+
+    expect(protocol.posted()).toEqual(messages);
+    expect(protocol.methods()).toEqual(["git.commitDetails", "repo.scan", "git.commitDetails"]);
+    expect(protocol.paramsOf("git.commitDetails")).toEqual([
+      { repo, commitHash: "a" },
+      { repo, commitHash: "b" }
+    ]);
+    expect(protocol.sent("git.commitDetails")[0]).toBe(messages[0]);
+    expect(protocol.latest("git.commitDetails")).toBe(messages[2]);
+    expect(protocol.latest("git.commitDetails")).toBe(messages[2]);
+    expect(protocol.isCancelled(protocol.latest("repo.scan"))).toBe(true);
+    expect(protocol.isCancelled(protocol.latest("git.commitDetails"))).toBe(false);
+    expect(setup.vscodeApi.postMessage).toHaveBeenCalledTimes(4);
+  });
+
+  it("find queries and actions by what they ask for", () => {
+    rpcClient.call("git.query", { repo, query: { kind: "state" } });
+    rpcClient.call("git.query", { repo, query: { kind: "stashes" } });
+    rpcClient.call("git.action", { repo, action: { kind: "deleteTag", tagName: "v1" } });
+
+    expect(protocol.sentQueries("state")).toEqual([protocol.sent("git.query")[0]]);
+    expect(protocol.latestQuery("stashes")).toBe(protocol.latest("git.query"));
+    expect(protocol.actions()).toEqual([{ repo, action: { kind: "deleteTag", tagName: "v1" } }]);
+  });
+
+  it("throw, naming what is missing, when nothing of the kind was posted", () => {
+    rpcClient.call("git.query", { repo, query: { kind: "state" } });
+
+    expect(() => protocol.latest("git.commits")).toThrowError(/^The page has sent no git.commits$/);
+    expect(() => protocol.latestQuery("stashes")).toThrowError(
+      /^The page has sent no stashes query$/
+    );
+    setup.vscodeApi.postMessage.mockClear();
+    expect(() => protocol.latest("git.query")).toThrowError(/^The page has sent no git.query$/);
+  });
+
+  it("answer a request as the host does, before they return", () => {
+    const stashes = { kind: "stashes", stashes: [] } as const;
+    const ask = () => {
+      rpcClient.call("git.query", { repo, query: { kind: "stashes" } }, settle);
+      return protocol.latestQuery("stashes");
+    };
+
+    protocol.answerQuery(ask(), { ...stashes, stashes: [] });
+    expect(settle).toHaveBeenLastCalledWith({ result: stashes, error: null });
+    protocol.refuse(ask(), "no");
+    expect(settle).toHaveBeenLastCalledWith({ result: null, error: { message: "no" } });
+    protocol.refuse(ask(), "stopped", "cancelled");
+    expect(settle).toHaveBeenLastCalledWith({
+      result: null,
+      error: { message: "stopped", code: "cancelled" }
+    });
+    expect(settle).toHaveBeenCalledTimes(3);
+  });
+
+  it("settle an action with an error's text, or with none", () => {
+    const heard = vi.fn<(answer: RpcAnswer<"git.action">) => void>();
+    for (const error of ["refused", null]) {
+      rpcClient.call("git.action", { repo, action: { kind: "deleteTag", tagName: "v1" } }, heard);
+      protocol.settle(protocol.latest("git.action"), error);
     }
-
-    expect(helpers.latestGraphRequest("loadCommits")).toBe(newerCommits);
-    expect(helpers.latestGraphRequest("loadBranches")).toBe(branches);
-    expect(helpers.latestGraphRequest("commitDetails")).toBe(details);
+    expect(heard.mock.calls).toEqual([
+      [{ result: null, error: { message: "refused" } }],
+      [{ result: null, error: null }]
+    ]);
   });
 
-  it("throws, naming the kind, when no query of that kind was posted", () => {
-    setup.vscodeApi.postMessage.mockClear();
-    setup.vscodeApi.postMessage(query("loadBranches", "q-5"));
-    setup.vscodeApi.postMessage({ kind: "rpc.request", id: "r-10", method: "repo.scan" });
-
-    expect(() => helpers.latestGraphRequest("commitDetails")).toThrowError(
-      /^No commitDetails request was sent$/
-    );
-    expect(() => helpers.latestGraphRequest("loadCommits")).toThrowError(
-      /^No loadCommits request was sent$/
-    );
-
-    setup.vscodeApi.postMessage.mockClear();
-    expect(() => helpers.latestGraphRequest("loadBranches")).toThrowError(
-      /^No loadBranches request was sent$/
-    );
-  });
-
-  it("only reads the recorded calls", () => {
-    setup.vscodeApi.postMessage.mockClear();
-    const details = query("commitDetails", "q-6");
-    setup.vscodeApi.postMessage(details);
-
-    expect(helpers.latestGraphRequest("commitDetails")).toBe(details);
-    expect(helpers.latestGraphRequest("commitDetails")).toBe(details);
-    expect(setup.vscodeApi.postMessage.mock.calls).toEqual([[details]]);
-  });
-
-  it("is typed with the fields of the query asked for", () => {
-    expectTypeOf(helpers.latestGraphRequest<"commitDetails">).returns.toEqualTypeOf<
-      Extract<QueryRequest, { command: "commitDetails" }>
-    >();
-    expectTypeOf(helpers.setupWebviewTest).parameters.toEqualTypeOf<
-      [options?: { dispatchMessages?: boolean } | undefined]
-    >();
-    expectTypeOf(helpers.setupWebviewTest).returns.toEqualTypeOf<void>();
+  it("are typed with what each method takes", () => {
+    expectTypeOf(protocol.latest<"git.commits">)
+      .returns.toHaveProperty("params")
+      .toEqualTypeOf<RpcMethodMap["git.commits"]["params"]>();
+    expectTypeOf(protocol.paramsOf<"repo.open">).returns.toEqualTypeOf<{ repo: string }[]>();
+    expectTypeOf(protocol.latestQuery<"lease">)
+      .returns.toHaveProperty("params")
+      .toHaveProperty("query")
+      .toEqualTypeOf<{ kind: "lease"; remote: string; branch: string }>();
   });
 });

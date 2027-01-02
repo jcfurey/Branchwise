@@ -4,16 +4,16 @@ import { act } from "preact/test-utils";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GitFileChange, HistoryEntry } from "@/backend/types";
-import type { LocalizedStrings } from "@/old-extension/l10n/webviewL10n";
+import type { LocalizedStrings } from "@/strings/webview";
 import { CommitTable } from "@/webview/components/commit/CommitTable";
 import { FileTree } from "@/webview/components/commit/FileTree";
-import { handleCommitDetails } from "@/webview/lib/handler/commit-details";
 import { historyFilter } from "@/webview/lib/navigation";
 import { contextMenu, dialog, expandedCommit, selectedRepo } from "@/webview/lib/stores";
 import { buildFileTree } from "@/webview/utils/fileTree";
 
+import { actions, answer, latest, paramsOf, posted } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
-import { latestGraphRequest, setupWebviewTest } from "@tests/webview/test-utils";
+import { setupWebviewTest } from "@tests/webview/test-utils";
 
 /** A change at `path`. Counts default to one line added; pass null for a binary file. */
 function changed(
@@ -73,10 +73,7 @@ const clickTimes = (target: Element, ...counts: Array<number>) =>
       target.dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
     }
   });
-const diffs = () =>
-  vscodeApi.postMessage.mock.calls
-    .map(([message]) => message as { command: string })
-    .filter((message) => message.command === "viewDiff");
+const diffs = () => paramsOf("diff.open");
 
 /** A right-click at the given point of the window. */
 const rightClick = (clientX: number, clientY: number) =>
@@ -206,17 +203,19 @@ describe("files", () => {
 
     act(() => entry("new.ts").click());
 
-    expect(vscodeApi.postMessage.mock.calls).toEqual([
-      [
-        {
-          command: "viewDiff",
+    expect(posted()).toEqual([
+      {
+        kind: "rpc.request",
+        id: expect.any(String),
+        method: "diff.open",
+        params: {
           repo: "/repo",
           commitHash: "H",
           oldFilePath: "old.ts",
           newFilePath: "lib/new.ts",
           type: "R"
         }
-      ]
+      }
     ]);
   });
 
@@ -458,13 +457,10 @@ describe("file menu", () => {
 
     open();
     act(() => contextMenu.value!.entries[1]!.onClick());
-    expect(vscodeApi.postMessage).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        command: "repositoryAction",
-        repo: "/repo",
-        action: { kind: "viewHistoricalFile", hash: "H^", path: "gone.txt" }
-      })
-    );
+    expect(actions().at(-1)).toEqual({
+      repo: "/repo",
+      action: { kind: "viewHistoricalFile", hash: "H^", path: "gone.txt" }
+    });
   });
 
   it("offers to restore a renamed file to its new path", () => {
@@ -720,12 +716,8 @@ describe("inside the commit table", () => {
       host.querySelector<HTMLTableRowElement>(`tr[data-commit-hash="${commit.hash}"]`)!;
 
     act(() => commitRow().click());
-    const pending = latestGraphRequest("commitDetails");
     act(() =>
-      handleCommitDetails({
-        command: "commitDetails",
-        repo: pending.repo,
-        requestId: pending.requestId,
+      answer(latest("git.commitDetails"), {
         commitDetails: {
           hash: commit.hash,
           parents: [],

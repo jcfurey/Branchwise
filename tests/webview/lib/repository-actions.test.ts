@@ -2,18 +2,17 @@
 
 import { h, render } from "preact";
 import { act } from "preact/test-utils";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import type { RepositoryQueryData, RepositoryState } from "@/backend/types";
+import type { RemoteSettings, RepositoryQueryData, RepositoryState } from "@/backend/types";
 import { RebaseEditor } from "@/webview/components/repository/RebaseEditor";
 import { openRemotes, openTracking } from "@/webview/components/repository/RemoteManager";
 import { RepositoryStatus } from "@/webview/components/repository/RepositoryStatus";
 import { openStashes } from "@/webview/components/repository/StashManager";
 import { Dialog } from "@/webview/components/ui/Dialog";
 import { openErrorDialog } from "@/webview/lib/actions";
-import { handleLoadRemotes, openRemoteAction } from "@/webview/lib/remote-actions";
+import { openRemoteAction } from "@/webview/lib/remote-actions";
 import {
-  handleRepositoryQuery,
   repositoryRevision,
   repositoryState,
   requestRepositoryState,
@@ -21,12 +20,17 @@ import {
 } from "@/webview/lib/repository-actions";
 import { dialog, selectedRepo } from "@/webview/lib/stores";
 
+import {
+  answer,
+  answerQuery,
+  latest,
+  latestQuery,
+  refuse,
+  sent,
+  sentQueries
+} from "@tests/webview/protocol";
+import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
-
-const mocks = vi.hoisted(() => ({ postMessage: vi.fn() }));
-vi.mock("@/webview/lib/vscode", () => ({
-  vscode: { postMessage: mocks.postMessage, getState: vi.fn(), setState: vi.fn() }
-}));
 
 let container: HTMLDivElement;
 const state: RepositoryState = {
@@ -52,13 +56,14 @@ const state: RepositoryState = {
   conflicts: [],
   staged: 0
 };
-function lastRequest() {
-  return mocks.postMessage.mock.lastCall![0];
+/** The action asked for last. */
+const lastAction = () => latest("git.action").params.action;
+function respond(data: RepositoryQueryData, request = latest("git.query")) {
+  act(() => answerQuery(request, data));
 }
-function respond(data: RepositoryQueryData, request = lastRequest()) {
-  act(() =>
-    handleRepositoryQuery({ repo: request.repo, requestId: request.requestId, data, status: null })
-  );
+/** Name the remotes there are to the dialog that waits for them. */
+function answerRemotes(remotes: string[], pushRemote: RemoteSettings["pushRemote"] = null) {
+  answer(latest("git.remotes"), { remotes, upstream: null, pushRemote });
 }
 function form() {
   const current = dialog.value;
@@ -80,7 +85,7 @@ function click(label: string) {
 // Running dialogs format their elapsed time in the configured locale.
 beforeAll(() => setupWebviewTest());
 beforeEach(() => {
-  mocks.postMessage.mockClear();
+  vscodeApi.postMessage.mockClear();
   selectedRepo.value = "/repo";
   dialog.value = null;
   resetRepositoryState();
@@ -99,8 +104,7 @@ describe("repository dialogs", () => {
     act(() => render(h(Dialog, {}), container));
     click("addRemote");
     form().onSubmit(["upstream", "https://example.com/project.git", false]);
-    expect(lastRequest()).toMatchObject({
-      command: "repositoryAction",
+    expect(latest("git.action").params).toEqual({
       repo: "/repo",
       action: {
         kind: "addRemote",
@@ -124,7 +128,7 @@ describe("repository dialogs", () => {
       ]
     });
     form().onSubmit(["refs/remotes/team/origin/release"]);
-    expect(lastRequest().action).toEqual({
+    expect(lastAction()).toEqual({
       kind: "setTracking",
       branch: "main",
       upstream: "refs/remotes/team/origin/release"
@@ -133,21 +137,12 @@ describe("repository dialogs", () => {
 
   it("pushes a tag to a chosen remote when origin does not exist", () => {
     openRemoteAction("tagPush", "v2");
-    const request = lastRequest();
-    handleLoadRemotes({
-      ...request,
-      remotes: ["backup", "upstream"],
-      upstream: null,
-      pushRemote: "upstream",
-      status: null
-    });
+    answerRemotes(["backup", "upstream"], "upstream");
     expect(form().inputs[0]?.value).toBe("upstream");
     form().onSubmit(["backup"]);
-    expect(lastRequest()).toMatchObject({
-      command: "pushTag",
+    expect(latest("git.action").params).toEqual({
       repo: "/repo",
-      remote: "backup",
-      tagName: "v2"
+      action: { kind: "pushTag", remote: "backup", tagName: "v2" }
     });
     // The push is titled by its own label; no separate running text is passed for it.
     expect(dialog.value).toMatchObject({ kind: "running", message: "pushTag" });
@@ -155,16 +150,9 @@ describe("repository dialogs", () => {
 
   it("requires confirmation after resolving a remote branch with a slash-containing remote name", () => {
     openRemoteAction("branchDelete", "", "team/origin/feature/nav");
-    const request = lastRequest();
-    handleLoadRemotes({
-      ...request,
-      remotes: ["team", "team/origin"],
-      upstream: null,
-      pushRemote: null,
-      status: null
-    });
+    answerRemotes(["team", "team/origin"]);
     form().onSubmit(["team/origin"]);
-    expect(lastRequest().query).toEqual({
+    expect(latest("git.query").params.query).toEqual({
       kind: "lease",
       remote: "team/origin",
       branch: "feature/nav"
@@ -172,7 +160,7 @@ describe("repository dialogs", () => {
     const expectedRemoteHash = "a".repeat(40);
     respond({ kind: "lease", hash: expectedRemoteHash });
     form().onSubmit([]);
-    expect(lastRequest().action).toEqual({
+    expect(lastAction()).toEqual({
       kind: "deleteRemoteRef",
       remote: "team/origin",
       name: "feature/nav",
@@ -183,18 +171,12 @@ describe("repository dialogs", () => {
 
   it("reviews a lease and sends only the accepted history-rewrite plan", () => {
     openRemoteAction("push", "feature");
-    handleLoadRemotes({
-      ...lastRequest(),
-      remotes: ["backup"],
-      upstream: null,
-      pushRemote: null,
-      status: null
-    });
+    answerRemotes(["backup"]);
     act(() => {
       form().onSubmit(["backup", "review", false, true]);
       render(h(Dialog, {}), container);
     });
-    expect(lastRequest().query).toEqual({
+    expect(latest("git.query").params.query).toEqual({
       kind: "syncPlan",
       branch: "feature",
       remote: "backup",
@@ -213,10 +195,9 @@ describe("repository dialogs", () => {
       canFastForward: false
     };
     respond({ kind: "syncPlan", plan });
-    expect(lastRequest().command).toBe("repositoryQuery");
+    expect(sent("git.action")).toEqual([]);
     click("pushBranch");
-    expect(lastRequest()).toMatchObject({
-      command: "repositoryAction",
+    expect(latest("git.action").params).toEqual({
       repo: "/repo",
       action: { kind: "sync", operation: "push", force: true, setUpstream: false, plan }
     });
@@ -224,21 +205,11 @@ describe("repository dialogs", () => {
 
   it("keeps the sync review and its focus through background refreshes", () => {
     openRemoteAction("push", "feature");
-    handleLoadRemotes({
-      ...lastRequest(),
-      remotes: ["origin"],
-      upstream: null,
-      pushRemote: null,
-      status: null
-    });
+    answerRemotes(["origin"]);
     act(() => {
       form().onSubmit(["origin", "feature", false, false]);
       render(h(Dialog, {}), container);
     });
-    const planRequest = () =>
-      mocks.postMessage.mock.calls
-        .map(([message]) => message)
-        .findLast((message) => message.query?.kind === "syncPlan");
     const plan = {
       branch: "feature",
       remote: "origin",
@@ -251,7 +222,7 @@ describe("repository dialogs", () => {
       behind: 0,
       canFastForward: true
     };
-    respond({ kind: "syncPlan", plan }, planRequest());
+    respond({ kind: "syncPlan", plan }, latestQuery("syncPlan"));
     const push = () =>
       [...container.querySelectorAll("button")].find(
         (element) => element.textContent === "pushBranch"
@@ -260,15 +231,15 @@ describe("repository dialogs", () => {
     act(() => first.focus());
 
     // The watcher refreshes the repository while the review is open.
-    const before = planRequest();
+    const before = latestQuery("syncPlan");
     act(() => {
       repositoryRevision.value++;
     });
-    expect(planRequest()).not.toBe(before);
+    expect(latestQuery("syncPlan")).not.toBe(before);
     expect(push()).toBe(first);
     expect(first.closest("[aria-busy]")?.getAttribute("aria-busy")).toBe("true");
     expect(document.activeElement).toBe(first);
-    respond({ kind: "syncPlan", plan }, planRequest());
+    respond({ kind: "syncPlan", plan }, latestQuery("syncPlan"));
     expect(push()).toBe(first);
     expect(document.activeElement).toBe(first);
 
@@ -278,7 +249,7 @@ describe("repository dialogs", () => {
     });
     respond(
       { kind: "syncPlan", plan: { ...plan, local: "c".repeat(40), ahead: 2 } },
-      planRequest()
+      latestQuery("syncPlan")
     );
     expect(push()).not.toBe(first);
     expect(document.activeElement).not.toBe(document.body);
@@ -287,7 +258,7 @@ describe("repository dialogs", () => {
 
   it("keeps a newer dialog when a repository query completes late", () => {
     openRemotes();
-    const request = lastRequest();
+    const request = latest("git.query");
     openErrorDialog("newer dialog");
     const current = dialog.value;
     respond({ kind: "state", state }, request);
@@ -296,7 +267,7 @@ describe("repository dialogs", () => {
 
   it("ignores status responses for a previous selection and superseded refreshes", () => {
     requestRepositoryState();
-    const first = lastRequest();
+    const first = latest("git.query");
     requestRepositoryState();
     respond({ kind: "state", state }, first);
     expect(repositoryState.value).toBeNull();
@@ -311,9 +282,9 @@ describe("repository dialogs", () => {
     respond({ kind: "stashes", stashes: [stash] });
     act(() => render(h(Dialog, {}), container));
     click("dropStash");
-    expect(lastRequest().command).toBe("repositoryQuery");
+    expect(sent("git.action")).toEqual([]);
     form().onSubmit([]);
-    expect(lastRequest().action).toEqual({
+    expect(lastAction()).toEqual({
       kind: "stash",
       operation: "drop",
       stash,
@@ -328,9 +299,9 @@ describe("repository dialogs", () => {
     click("addRemote");
     const pending = form();
     selectedRepo.value = "/other";
-    mocks.postMessage.mockClear();
+    vscodeApi.postMessage.mockClear();
     pending.onSubmit(["backup", "/bare", true]);
-    expect(mocks.postMessage).not.toHaveBeenCalled();
+    expect(vscodeApi.postMessage).not.toHaveBeenCalled();
   });
 });
 
@@ -349,7 +320,7 @@ describe("operation and rebase UI", () => {
     ).toBe(true);
     click("abortOperation");
     form().onSubmit([]);
-    expect(lastRequest().action).toEqual({
+    expect(lastAction()).toEqual({
       kind: "recover",
       operation: { kind: "merge", id: "operation-1" },
       resolution: "abort"
@@ -360,22 +331,17 @@ describe("operation and rebase UI", () => {
     repositoryState.value = state;
     act(() => render(h(RepositoryStatus, {}), container));
     requestRepositoryState();
-    const request = lastRequest();
     act(() =>
-      handleRepositoryQuery({
-        repo: request.repo,
-        requestId: request.requestId,
-        data: null,
-        status: "fatal: Unable to create '.git/index.lock': File exists."
-      })
+      refuse(latestQuery("state"), "fatal: Unable to create '.git/index.lock': File exists.")
     );
     // The reason is on the page, not only in a tooltip, and the branch line is still there.
     expect(container.textContent).toContain("unableToLoadRepository");
     expect(container.textContent).toContain("index.lock");
     expect(container.querySelector("b")?.textContent).toBe(state.head);
 
+    vscodeApi.postMessage.mockClear();
     click("refresh");
-    expect(lastRequest()).toMatchObject({ command: "repositoryQuery", query: { kind: "state" } });
+    expect(sentQueries("state")).toHaveLength(1);
   });
 
   it("edits and reorders an interactive plan while preserving its original branch and revision", () => {
@@ -405,7 +371,7 @@ describe("operation and rebase UI", () => {
         .querySelector("form")!
         .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
-    expect(lastRequest().action).toEqual({
+    expect(lastAction()).toEqual({
       kind: "interactiveRebase",
       plan: {
         ...plan,

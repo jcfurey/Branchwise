@@ -7,14 +7,10 @@ import { lineFileState, lineOrigin, type LineSpan } from "@/backend/queries/line
 import { workTreeRoot } from "@/backend/utils/git";
 import { resolveCommit } from "@/backend/utils/validation";
 import { extConfig } from "@/extension/config";
+import { decodeDiffDocUri, DiffDocProvider, encodeDiffDocUri } from "@/extension/diff-doc-provider";
+import { locateRepoFile } from "@/extension/file-history-command";
 import { previewKind } from "@/extension/file-preview";
 import type { ViewCommand } from "@/extension/view-command";
-import {
-  decodeDiffDocUri,
-  DiffDocProvider,
-  encodeDiffDocUri
-} from "@/old-extension/diffDocProvider";
-import { locateRepoFile } from "@/old-extension/fileHistoryCommand";
 
 /**
  * The file an editor shows, as Git knows it: its repository, its path from the top level, and,

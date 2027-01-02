@@ -1,12 +1,11 @@
 import { signal } from "@preact/signals";
 
-import type { ActionResponse } from "@/backend/types";
-import type { LocalizedStrings } from "@/old-extension/l10n/webviewL10n";
+import type { RepositoryAction } from "@/backend/types";
+import type { LocalizedStrings } from "@/strings/webview";
 import { revealFolderTitle } from "@/webview/lib/platform";
-import type { ActionCommand } from "@/webview/types";
 
 export type ActivityEntry = {
-  id: string;
+  id: number;
   repo: string;
   title: string;
   detail: string;
@@ -19,8 +18,10 @@ export type ActivityEntry = {
   onCancel?: () => void;
 };
 export const activity = signal<ActivityEntry[]>([]);
+/** How many actions this page has started, which numbers them. */
+let started = 0;
 
-const titles: Record<string, keyof LocalizedStrings> = {
+const titles: Partial<Record<RepositoryAction["kind"], keyof LocalizedStrings>> = {
   addTag: "addTag",
   deleteTag: "deleteTag",
   pushTag: "pushTag",
@@ -78,51 +79,45 @@ const titles: Record<string, keyof LocalizedStrings> = {
 };
 
 export function beginActivity(
-  command: ActionCommand & { requestId: string },
+  action: RepositoryAction,
   repo: string,
-  fallback: string,
   stop: Pick<ActivityEntry, "onCancel"> = {}
 ) {
-  const payload = command.command === "repositoryAction" ? command.action : command;
-  const kind = "kind" in payload ? payload.kind : command.command;
   const details = ["branchName", "remote", "remoteBranch", "commitHash", "path", "name", "tagName"]
     .flatMap((key) =>
-      key in payload ? [String((payload as unknown as Record<string, unknown>)[key] ?? "")] : []
+      key in action ? [String((action as unknown as Record<string, unknown>)[key] ?? "")] : []
     )
     .filter(Boolean)
     .join(" · ");
-  let title = window.l10n[titles[kind] ?? "runningGitAction"] || fallback;
-  if (command.command === "repositoryAction") {
-    const action = command.action;
-    if (action.kind === "revealWorktree") {
-      title = revealFolderTitle();
-    }
-    if (action.kind === "batch") {
-      title = action.operation === "revert" ? window.l10n.batchRevert : window.l10n.batchCherryPick;
-    }
-    if (action.kind === "submodule") {
-      title =
-        window.l10n[
-          action.operation === "sync"
-            ? "syncSubmodule"
-            : action.operation === "initialize"
-              ? "initializeSubmodule"
-              : "updateSubmodule"
-        ];
-    }
-    if (action.kind === "recover") {
-      title =
-        window.l10n[
-          action.resolution === "abort"
-            ? "abortOperation"
-            : action.resolution === "skip"
-              ? "skipOperation"
-              : "continueOperation"
-        ];
-    }
+  let title = window.l10n[titles[action.kind] ?? "runningGitAction"];
+  if (action.kind === "revealWorktree") {
+    title = revealFolderTitle();
+  }
+  if (action.kind === "batch") {
+    title = action.operation === "revert" ? window.l10n.batchRevert : window.l10n.batchCherryPick;
+  }
+  if (action.kind === "submodule") {
+    title =
+      window.l10n[
+        action.operation === "sync"
+          ? "syncSubmodule"
+          : action.operation === "initialize"
+            ? "initializeSubmodule"
+            : "updateSubmodule"
+      ];
+  }
+  if (action.kind === "recover") {
+    title =
+      window.l10n[
+        action.resolution === "abort"
+          ? "abortOperation"
+          : action.resolution === "skip"
+            ? "skipOperation"
+            : "continueOperation"
+      ];
   }
   const entry: ActivityEntry = {
-    id: command.requestId,
+    id: ++started,
     repo,
     title,
     detail: details,
@@ -135,16 +130,15 @@ export function beginActivity(
   return entry;
 }
 
-/** Keep a failure that no dialog showed visible until the user opens Git Activity. */
-export function reportUnseenFailure(message: ActionResponse) {
-  if (message.status === null) {
-    return;
-  }
-  activity.value = activity.value.map((entry) =>
-    entry.id === message.requestId && entry.repo === message.repo
-      ? Object.assign({}, entry, { unseen: true })
-      : entry
+function change(entry: ActivityEntry, fields: Partial<ActivityEntry>) {
+  activity.value = activity.value.map((other) =>
+    other.id === entry.id ? Object.assign({}, other, fields) : other
   );
+}
+
+/** Keep a failure that no dialog showed visible until the user opens Git Activity. */
+export function reportUnseenFailure(entry: ActivityEntry) {
+  change(entry, { unseen: true });
 }
 
 export function markFailuresSeen() {
@@ -155,10 +149,6 @@ export function markFailuresSeen() {
   }
 }
 
-export function finishActivity(message: ActionResponse) {
-  activity.value = activity.value.map((entry) =>
-    entry.id === message.requestId && entry.repo === message.repo
-      ? Object.assign({}, entry, { finished: Date.now(), error: message.status })
-      : entry
-  );
+export function finishActivity(entry: ActivityEntry, error: string | null) {
+  change(entry, { finished: Date.now(), error });
 }

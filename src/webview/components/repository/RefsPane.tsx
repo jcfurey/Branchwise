@@ -40,7 +40,6 @@ import { SHOW_ALL_BRANCHES } from "@/webview/constants";
 import {
   openContextMenu,
   openFormDialog,
-  runAction,
   selectBranch,
   setBranchPinned,
   setBranchSort,
@@ -63,7 +62,8 @@ import { openRemoteAction } from "@/webview/lib/remote-actions";
 import {
   repositoryState,
   repositoryStateError,
-  requestRepositoryState
+  requestRepositoryState,
+  sendRepositoryAction
 } from "@/webview/lib/repository-actions";
 import {
   activeSource,
@@ -123,7 +123,8 @@ function newBranch(head: string) {
     inputs: [{ kind: "ref", value: "" }],
     action: window.l10n.dialogCreateBranchSubmit,
     source: null,
-    onSubmit: ([branchName]) => runAction({ command: "createBranch", branchName, commitHash: head })
+    onSubmit: ([branchName]) =>
+      sendRepositoryAction({ kind: "createBranch", branchName, commitHash: head })
   });
 }
 

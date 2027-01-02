@@ -4,7 +4,6 @@ import { expect, vi } from "vitest";
 
 import type { GitRepo } from "@/types";
 import { MainHeader } from "@/webview/layout/MainHeader";
-import { resetGraphRequests } from "@/webview/lib/graph-requests";
 import {
   emptyFilter,
   historyFilter,
@@ -46,7 +45,6 @@ let host: HTMLDivElement | undefined;
 
 /** Two repositories, the first selected with its branches loaded, only the Branches pane open. */
 export function resetHeader() {
-  resetGraphRequests();
   stores.selectedRepo.value = "/r/a";
   stores.branchList.value = ["main", "remotes/origin/x"];
   stores.selectedBranch.value = "*";

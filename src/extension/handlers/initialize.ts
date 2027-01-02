@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 
 import { extConfig } from "@/extension/config";
-import { getWebviewLocalizedStrings } from "@/old-extension/l10n/webviewL10n";
+import { getWebviewLocalizedStrings } from "@/strings/webview";
 import type { WebviewConfig, WebviewInitialize } from "@/types";
 
 /** The settings the page displays with, read now. Sent again whenever one of them changes. */

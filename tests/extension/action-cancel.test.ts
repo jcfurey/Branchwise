@@ -3,20 +3,15 @@ import * as path from "node:path";
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { registerMessageHandlers } from "@/old-extension/messageHandler";
-
 import { git, gitOutput, makeRepo } from "@tests/backend/helpers";
+import { hostPage } from "@tests/extension/host-page";
 
 // Deleting the tag is recorded in the Safety Net, which offers its Undo in a notification.
 vi.mock("vscode", () => ({
   l10n: { t: (message: string) => message },
   window: { showInformationMessage: vi.fn() }
 }));
-vi.mock("@/extension/watchers/git-repo.watcher", () => ({
-  selectWatchedRepo: vi.fn(),
-  muteGitRepoWatcher: vi.fn(),
-  unmuteGitRepoWatcher: vi.fn()
-}));
+vi.mock("@/extension/watchers/git-repo.watcher");
 
 let repo: string;
 let marker: string;
@@ -34,51 +29,29 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(repo, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }));
 
 it("stops a stalled push on request and releases the repository", async () => {
-  const handlers = new Map<string, (message: unknown) => Promise<void> | void>();
-  const post = vi.fn();
-  registerMessageHandlers(
-    {
-      post,
-      onMessage: (command: string, handler: (message: unknown) => Promise<void>) =>
-        handlers.set(command, handler)
-    } as unknown as Parameters<typeof registerMessageHandlers>[0],
-    {
-      config: { gitPath: () => "git" },
-      repoManager: { getRepos: () => ({}), updateHiddenRemotes: vi.fn() }
-    } as unknown as Parameters<typeof registerMessageHandlers>[1]
-  );
-  const send = (message: Record<string, unknown>) =>
-    handlers.get(message.command as string)!({ repo, ...message });
+  const page = hostPage();
+  const dropTag = () => page.act(repo, { kind: "deleteTag", tagName: "v1" });
 
-  const push = send({
-    command: "pushTag",
-    requestId: "push",
-    tagName: "v1",
-    remote: "origin"
-  });
+  const push = page.request(
+    "git.action",
+    { repo, action: { kind: "pushTag", tagName: "v1", remote: "origin" } },
+    "push"
+  );
   await vi.waitFor(() => expect(fs.existsSync(marker)).toBe(true), { timeout: 5000 });
 
   // Another request for a different action does not stop it.
-  await send({ command: "cancelAction", requestId: "other" });
-  await send({ command: "deleteTag", requestId: "busy", tagName: "v1" });
-  expect(post).toHaveBeenLastCalledWith(
-    expect.objectContaining({ requestId: "busy", status: expect.stringMatching(/Another Git/) })
-  );
+  await page.cancel("other");
+  expect(await dropTag()).toMatch(/Another Git/);
+  expect(page.answerTo("push")).toBeUndefined();
 
   const stoppedAt = Date.now();
-  await send({ command: "cancelAction", requestId: "push" });
-  await push;
-  expect(Date.now() - stoppedAt).toBeLessThan(5000);
-  expect(post).toHaveBeenLastCalledWith({
-    command: "pushTag",
-    requestId: "push",
-    repo,
-    status: "The Git operation was cancelled."
+  await page.cancel("push");
+  expect(await push).toEqual({
+    result: null,
+    error: { message: "The Git operation was cancelled.", code: "cancelled" }
   });
+  expect(Date.now() - stoppedAt).toBeLessThan(5000);
 
-  await send({ command: "deleteTag", requestId: "after", tagName: "v1" });
-  expect(post).toHaveBeenLastCalledWith(
-    expect.objectContaining({ requestId: "after", status: null })
-  );
+  expect(await dropTag()).toBeNull();
   expect(gitOutput(["tag"], repo)).toBe("");
 }, 20_000);

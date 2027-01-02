@@ -30,8 +30,8 @@ import {
   shortRef
 } from "@/backend/queries/safetyNet";
 import type {
-  ActionRequest,
   OperationKind,
+  RepositoryAction,
   SafetyActionKind,
   SafetyRecord,
   SafetyRefChange
@@ -343,11 +343,11 @@ function onHead(kind: SafetyActionKind, operation?: OperationKind): SafetyPlan {
   return { kind, refs: [], movesHead: true, ...(operation === undefined ? {} : { operation }) };
 }
 
-/** What `request` would change that Undo must be able to put back, or `null` for a safe action. */
-function safetyPlan(request: ActionRequest): SafetyPlan | null {
-  switch (request.command) {
+/** What `action` would change that Undo must be able to put back, or `null` for a safe action. */
+function safetyPlan(action: RepositoryAction): SafetyPlan | null {
+  switch (action.kind) {
     case "resetToCommit": {
-      const mode = request.resetMode;
+      const mode = action.resetMode;
       if (mode === "hard") {
         return {
           ...onHead("hardReset"),
@@ -358,7 +358,7 @@ function safetyPlan(request: ActionRequest): SafetyPlan | null {
             if ((await loadOperation(git))?.kind === "merge") {
               throw new Error(l10n.t("Finish or abort the operation already in progress first."));
             }
-            await requireNothingInTheWay(git, request.commitHash);
+            await requireNothingInTheWay(git, action.commitHash);
           }
         };
       }
@@ -376,30 +376,23 @@ function safetyPlan(request: ActionRequest): SafetyPlan | null {
     case "deleteBranch":
       return {
         kind: "deleteBranch",
-        subject: request.branchName,
-        refs: [`refs/heads/${request.branchName}`],
-        deletedBranches: [request.branchName]
+        subject: action.branchName,
+        refs: [`refs/heads/${action.branchName}`],
+        deletedBranches: [action.branchName]
       };
     case "deleteTag":
       return {
         kind: "deleteTag",
-        subject: request.tagName,
-        refs: [`refs/tags/${request.tagName}`]
+        subject: action.tagName,
+        refs: [`refs/tags/${action.tagName}`]
       };
     case "renameBranch":
       return {
         kind: "renameBranch",
-        subject: request.oldName,
-        detail: request.newName,
-        refs: [`refs/heads/${request.oldName}`, `refs/heads/${request.newName}`]
+        subject: action.oldName,
+        detail: action.newName,
+        refs: [`refs/heads/${action.oldName}`, `refs/heads/${action.newName}`]
       };
-    case "repositoryAction":
-      break;
-    default:
-      return null;
-  }
-  const { action } = request;
-  switch (action.kind) {
     case "rebase":
       return onHead("rebase", "rebase");
     case "interactiveRebase":
@@ -868,17 +861,17 @@ async function settlePending(git: SimpleGit, kind: OperationKind, start: string 
 }
 
 /**
- * Run `work`, the backend side of `request`, inside the Safety Net: a destructive action is
+ * Run `work`, the backend side of `action`, inside the Safety Net: a destructive action is
  * recorded before it starts and refused if that fails, and the record is completed after it.
  * `git` must not be cancellable, so that a cancelled action is still written down.
  */
 export async function recordedAction<T>(
   git: SimpleGit,
-  request: ActionRequest,
+  action: RepositoryAction,
   work: () => Promise<T>
 ): Promise<{ result: T; record: SafetyRecord | null }> {
-  if (request.command === "repositoryAction" && request.action.kind === "recover") {
-    const kind = request.action.operation.kind;
+  if (action.kind === "recover") {
+    const kind = action.operation.kind;
     const start = await operationStart(git, kind).catch(() => null);
     try {
       return { result: await work(), record: null };
@@ -886,13 +879,13 @@ export async function recordedAction<T>(
       await withJournalLock(git, () => settlePending(git, kind, start)).catch(() => {});
     }
   }
-  const plan = safetyPlan(request);
+  const plan = safetyPlan(action);
   if (plan === null) {
     return { result: await work(), record: null };
   }
   await plan.guard?.(git);
-  if (request.command === "resetToCommit") {
-    plan.resetTarget = await resolveCommit(git, request.commitHash);
+  if (action.kind === "resetToCommit") {
+    plan.resetTarget = await resolveCommit(git, action.commitHash);
   }
   let record: SafetyRecord;
   let busy: boolean;

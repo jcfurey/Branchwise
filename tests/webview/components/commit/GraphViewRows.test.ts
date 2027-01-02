@@ -5,22 +5,14 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import type { DateFormat } from "@/types";
 import { refresh, toggleCommitDetails } from "@/webview/lib/actions";
 import { startClock } from "@/webview/lib/clock";
-import { handleLoadCommits } from "@/webview/lib/handler/load-commits";
 import { emptyFilter, selectedCommits, setHistoryFilter } from "@/webview/lib/navigation";
 import * as stores from "@/webview/lib/stores";
 
 import { reconfigure } from "@tests/webview/components/commit/commit-view-fixtures";
-import { latestGraphRequest, setupWebviewTest } from "@tests/webview/test-utils";
+import { answer, answerQuery, latest, latestQuery } from "@tests/webview/protocol";
+import { setupWebviewTest } from "@tests/webview/test-utils";
 
-import {
-  chain,
-  hideGraphView,
-  lastQuery,
-  reply,
-  resetGraphView,
-  showGraphView,
-  view
-} from "./graph-view-harness";
+import { chain, hideGraphView, resetGraphView, showGraphView, view } from "./graph-view-harness";
 
 beforeAll(() => setupWebviewTest());
 beforeEach(() => {
@@ -38,15 +30,13 @@ const shownRows = () =>
 /** The graph's rows after a reload, as the extension answers a refresh. */
 function reload(...hashes: string[]) {
   act(() => refresh());
-  const request = latestGraphRequest("loadCommits");
   act(() =>
-    handleLoadCommits({
-      ...request,
+    answer(latest("git.commits"), {
       commits: chain(...hashes),
       head: hashes[0]!,
       moreCommitsAvailable: false,
       uncommittedChanges: 0
-    } as Parameters<typeof handleLoadCommits>[0])
+    })
   );
 }
 
@@ -78,12 +68,12 @@ describe("open details of a search result", () => {
   it("stay open through a refresh of the graph behind the results", () => {
     showGraphView();
     act(() => setHistoryFilter({ ...emptyFilter(), text: "old" }));
-    reply(lastQuery("history"), {
-      data: {
+    act(() =>
+      answerQuery(latestQuery("history"), {
         kind: "history",
         page: { entries: chain("old2", "old1"), more: false, refs: [] }
-      }
-    });
+      })
+    );
     expect(shownRows()).toStrictEqual(["old2", "old1"]);
     act(() => toggleCommitDetails("old1"));
     expect(stores.expandedCommit.value).toBe("old1");
@@ -97,9 +87,12 @@ describe("open details of a search result", () => {
   it("close when the results no longer hold the commit", () => {
     showGraphView();
     act(() => setHistoryFilter({ ...emptyFilter(), text: "old" }));
-    reply(lastQuery("history"), {
-      data: { kind: "history", page: { entries: chain("old2", "old1"), more: false, refs: [] } }
-    });
+    act(() =>
+      answerQuery(latestQuery("history"), {
+        kind: "history",
+        page: { entries: chain("old2", "old1"), more: false, refs: [] }
+      })
+    );
     act(() => toggleCommitDetails("old1"));
 
     // Back to the graph, which does not show that commit.
@@ -152,16 +145,14 @@ describe("the age of a commit", () => {
 
     vi.setSystemTime(NOW + 3 * HOUR);
     act(() => refresh());
-    const request = latestGraphRequest("loadCommits");
     const before = stores.commitList.value;
     act(() =>
-      handleLoadCommits({
-        ...request,
+      answer(latest("git.commits"), {
         commits: aged(),
         head: "c3",
         moreCommitsAvailable: false,
         uncommittedChanges: 0
-      } as Parameters<typeof handleLoadCommits>[0])
+      })
     );
     expect(stores.commitList.value).toBe(before);
     expect(cells()).toStrictEqual(["3 hours ago", "4 hours ago", "2 days ago"]);

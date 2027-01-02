@@ -3,7 +3,7 @@ import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { rpcClient } from "@/webview/lib/rpc/rpc-client";
+import { rpcClient } from "@/webview/lib/rpc-client";
 import { NoRepoPage } from "@/webview/pages/NoRepoPage";
 
 import { setupWebviewTest } from "@tests/webview/test-utils";

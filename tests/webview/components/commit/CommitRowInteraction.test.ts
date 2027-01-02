@@ -29,6 +29,7 @@ import {
   speak,
   tableOf
 } from "@tests/webview/components/commit/commit-view-fixtures";
+import { actions } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -306,13 +307,12 @@ describe("pointer", () => {
       expect(entries.map((item) => item?.title ?? "—").slice(-2)).toEqual(["—", "lineChanges"]);
       vscodeApi.postMessage.mockClear();
       act(() => entries.at(-1)!.onClick());
-      const [message] = vscodeApi.postMessage.mock.calls.at(-1)! as [
-        { command: string; action: unknown }
-      ];
-      expect(message).toMatchObject({
-        command: "repositoryAction",
-        action: { kind: "viewLineChanges", hash, path: "src/a.ts", lines: "3,9", revision: "abc" }
-      });
+      expect(actions()).toEqual([
+        {
+          repo: "/repo",
+          action: { kind: "viewLineChanges", hash, path: "src/a.ts", lines: "3,9", revision: "abc" }
+        }
+      ]);
     } finally {
       historyFilter.value = emptyFilter();
       selectedRepo.value = undefined;

@@ -25,6 +25,7 @@ import {
   speak,
   stubResizeObserver
 } from "@tests/webview/components/commit/commit-view-fixtures";
+import { paramsOf } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -53,11 +54,7 @@ const cellsOf = (hash: string) =>
 const colWidths = () =>
   [...host.querySelectorAll("colgroup col")].map((col) => col.getAttribute("style"));
 const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menu"] > [role]')];
-const saved = () =>
-  vscodeApi.postMessage.mock.calls
-    .map(([message]) => message as { command: string; state?: Partial<GitRepoState> })
-    .filter((message) => message.command === "saveRepoState")
-    .map((message) => message.state);
+const saved = () => paramsOf("repo.save").map(({ state }) => state);
 
 /** Right-click the table's headings, as the user does to choose the columns. */
 function openHeadingMenu() {

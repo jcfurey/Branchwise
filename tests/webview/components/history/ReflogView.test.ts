@@ -8,12 +8,8 @@ import { ReflogView } from "@/webview/components/history/ReflogView";
 import { activeTab, historyFilter, showTab } from "@/webview/lib/navigation";
 import * as stores from "@/webview/lib/stores";
 
-import {
-  lastQuery,
-  reply,
-  resetGraphView,
-  sentQueries
-} from "@tests/webview/components/commit/graph-view-harness";
+import { resetGraphView } from "@tests/webview/components/commit/graph-view-harness";
+import { actions, answerQuery, latestQuery, refuse, sentQueries } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -35,15 +31,15 @@ function entry(hash: string, patch: Partial<ReflogEntry> = {}): ReflogEntry {
 }
 
 function answer(entries: ReflogEntry[], more = false) {
-  reply(lastQuery("reflog"), {
-    data: {
+  act(() =>
+    answerQuery(latestQuery("reflog"), {
       kind: "reflog",
       entries,
       more,
       refs: ["HEAD", "refs/heads/main", "refs/heads/topic"],
       actions: ["checkout", "commit", "reset"]
-    }
-  });
+    })
+  );
 }
 
 const rows = () => [...host.querySelectorAll<HTMLTableRowElement>("tbody tr")];
@@ -67,7 +63,7 @@ afterEach(() => {
 
 describe("the reflog view", () => {
   it("asks for every ref's reflog, then lists each entry's time, ref, operation and commit", () => {
-    expect(lastQuery("reflog").query).toStrictEqual({ kind: "reflog", offset: 0 });
+    expect(latestQuery("reflog").params.query).toStrictEqual({ kind: "reflog", offset: 0 });
     answer([
       entry("a", { action: "commit", detail: "amend", message: "commit (amend): fix it" }),
       entry("b", { ref: "refs/heads/topic", lost: true })
@@ -108,7 +104,7 @@ describe("the reflog view", () => {
       vi.advanceTimersByTime(250);
     });
     act(() => host.querySelector<HTMLInputElement>("label input[type=checkbox]")!.click());
-    expect(lastQuery("reflog").query).toStrictEqual({
+    expect(latestQuery("reflog").params.query).toStrictEqual({
       kind: "reflog",
       offset: 0,
       ref: "refs/heads/topic",
@@ -144,12 +140,12 @@ describe("the reflog view", () => {
     expect(form.kind).toBe("form");
     vscodeApi.postMessage.mockClear();
     act(() => (form as { onSubmit: (values: unknown[]) => void }).onSubmit(["keep/it"]));
-    expect(vscodeApi.postMessage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        command: "repositoryAction",
+    expect(actions()).toStrictEqual([
+      {
+        repo: "/work/repo",
         action: { kind: "recoverBranch", name: "keep/it", hash: "d".repeat(40) }
-      })
-    );
+      }
+    ]);
   });
 
   it("says when nothing matches", () => {
@@ -173,7 +169,7 @@ describe("turning the page of the reflog", () => {
   it("keeps the keyboard on Next while the page loads and once it is there", () => {
     answer(page(0), true);
     turn("nextPage");
-    expect(lastQuery("reflog").query).toMatchObject({ offset: 100 });
+    expect(latestQuery("reflog").params.query).toMatchObject({ offset: 100 });
     // The old entries go at once, so the new page starts at its top.
     expect(rows()).toHaveLength(0);
     expect(host.querySelector("[role=status]")).not.toBeNull();
@@ -192,7 +188,7 @@ describe("turning the page of the reflog", () => {
     expect(document.activeElement).toBe(button("previousPage"));
 
     turn("previousPage");
-    expect(lastQuery("reflog").query).toMatchObject({ offset: 0 });
+    expect(latestQuery("reflog").params.query).toMatchObject({ offset: 0 });
     expect(document.activeElement).toBe(button("nextPage"));
     answer(page(0), true);
     expect(document.activeElement).toBe(button("nextPage"));
@@ -201,10 +197,10 @@ describe("turning the page of the reflog", () => {
   it("offers the way back from a page that could not be read", () => {
     answer(page(0), true);
     turn("nextPage");
-    reply(lastQuery("reflog"), { error: "fatal: bad reflog" });
+    act(() => refuse(latestQuery("reflog"), "fatal: bad reflog"));
     expect(host.querySelector("[role=alert]")!.textContent).toBe("fatal: bad reflog");
     turn("previousPage");
-    expect(lastQuery("reflog").query).toMatchObject({ offset: 0 });
+    expect(latestQuery("reflog").params.query).toMatchObject({ offset: 0 });
   });
 
   it("shows no page buttons before the first page, nor while a changed filter loads", () => {
@@ -213,7 +209,7 @@ describe("turning the page of the reflog", () => {
     turn("nextPage");
     answer(page(100), true);
     act(() => host.querySelector<HTMLInputElement>("label input[type=checkbox]")!.click());
-    expect(lastQuery("reflog").query).toMatchObject({ offset: 0, lostOnly: true });
+    expect(latestQuery("reflog").params.query).toMatchObject({ offset: 0, lostOnly: true });
     expect(button("nextPage")).toBeUndefined();
   });
 });

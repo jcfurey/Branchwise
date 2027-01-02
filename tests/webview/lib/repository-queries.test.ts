@@ -16,7 +16,6 @@ import { Dialog } from "@/webview/components/ui/Dialog";
 import { closeDialog, openErrorDialog } from "@/webview/lib/actions";
 import {
   confirmRepositoryAction,
-  handleRepositoryQuery,
   openRepositoryManager,
   repositoryState,
   repositoryStateError,
@@ -28,22 +27,31 @@ import {
 } from "@/webview/lib/repository-actions";
 import { dialog, selectedRepo } from "@/webview/lib/stores";
 
+import {
+  answerQuery,
+  deliver,
+  isCancelled,
+  latest,
+  posted,
+  refuse,
+  sent,
+  type Sent
+} from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
-/** A message the page posted, loosely typed so each test reads only the fields it needs. */
-type Posted = { command: string; repo?: string; requestId?: string; [field: string]: unknown };
+const newest = () => latest("git.query");
+const cancels = () => posted().filter((message) => message.kind === "rpc.cancel");
+const cancelOf = (request: Sent) => ({ kind: "rpc.cancel", id: request.id });
 
-const outbox = (): Array<Posted> => vscodeApi.postMessage.mock.calls.map(([sent]) => sent);
-const newest = () => outbox().at(-1)!;
-const cancels = () => outbox().filter(({ command }) => command === "cancelRepositoryQuery");
-
-/** Play the extension's reply to `request`: data on success, or `null` and a reason. */
-function reply(request: Posted, data: RepositoryQueryData | null, status: string | null = null) {
-  act(() =>
-    handleRepositoryQuery({ repo: request.repo!, requestId: request.requestId!, data, status })
-  );
-}
+/** Play the extension's reply to `request`: its data, or why there is none. */
+const reply = (request: Sent<"git.query">, data: RepositoryQueryData) =>
+  act(() => answerQuery(request, data));
+const fail = (request: Sent, reason: string) => act(() => refuse(request, reason));
+/** A failure that does not say why, which no extension of this build sends. */
+const garble = (request: Sent) =>
+  act(() => deliver({ kind: "rpc.response", id: request.id, success: false }));
+const MALFORMED = "Malformed response to an RPC request";
 
 const loaded: RepositoryState = {
   head: "trunk",
@@ -83,10 +91,10 @@ describe("the repository state", () => {
   it("shows a loaded state without an error", () => {
     requestRepositoryState();
     expect(newest()).toEqual({
-      command: "repositoryQuery",
-      repo: "/work",
-      requestId: expect.stringMatching(/^repository-state-\d+$/),
-      query: { kind: "state" }
+      kind: "rpc.request",
+      id: expect.any(String),
+      method: "git.query",
+      params: { repo: "/work", query: { kind: "state" } }
     });
     reply(newest(), stateOf(loaded));
     expect(repositoryState.value).toBe(loaded);
@@ -96,7 +104,7 @@ describe("the repository state", () => {
   it("keeps a shown state under the failure of a later read", () => {
     repositoryState.value = loaded;
     requestRepositoryState();
-    reply(newest(), null, "index.lock exists");
+    fail(newest(), "index.lock exists");
     // One passing failure must not empty the Branches pane.
     expect(repositoryState.value).toBe(loaded);
     expect(repositoryStateError.value).toBe("index.lock exists");
@@ -104,7 +112,7 @@ describe("the repository state", () => {
 
   it("has nothing to keep when the first read of a repository fails", () => {
     requestRepositoryState();
-    reply(newest(), null, "not a repository");
+    fail(newest(), "not a repository");
     expect(repositoryState.value).toBeNull();
     expect(repositoryStateError.value).toBe("not a repository");
   });
@@ -148,21 +156,16 @@ describe("the repository state", () => {
     requestRepositoryState();
     const first = newest();
     requestRepositoryState();
-    const [cancel, read] = outbox().slice(-2);
-    expect(cancel).toEqual({
-      command: "cancelRepositoryQuery",
-      repo: "/work",
-      requestId: first.requestId
-    });
-    expect(read).toMatchObject({ command: "repositoryQuery", query: { kind: "state" } });
-    expect(read!.requestId).not.toBe(first.requestId);
+    expect(posted().slice(-2)).toEqual([cancelOf(first), newest()]);
+    expect(newest().params.query).toEqual({ kind: "state" });
+    expect(newest().id).not.toBe(first.id);
     reply(first, stateOf(loaded));
     expect(repositoryState.value).toBeNull();
   });
 
   it("does not cancel a read that has already been answered", () => {
     requestRepositoryState();
-    reply(newest(), null, "failed once");
+    fail(newest(), "failed once");
     requestRepositoryState();
     resetRepositoryState();
     requestRepositoryState();
@@ -175,9 +178,7 @@ describe("the repository state", () => {
     repositoryState.value = loaded;
     repositoryStateError.value = "stale";
     resetRepositoryState();
-    expect(cancels()).toEqual([
-      { command: "cancelRepositoryQuery", repo: "/work", requestId: pending.requestId }
-    ]);
+    expect(cancels()).toEqual([cancelOf(pending)]);
     expect(repositoryState.value).toBeNull();
     expect(repositoryStateError.value).toBeNull();
     resetRepositoryState();
@@ -187,7 +188,7 @@ describe("the repository state", () => {
   it("ignores its arguments when used as a click handler", () => {
     const onClick: (event: MouseEvent) => void = requestRepositoryState;
     onClick(new MouseEvent("click"));
-    expect(newest()).toMatchObject({ repo: "/work", query: { kind: "state" } });
+    expect(newest().params).toEqual({ repo: "/work", query: { kind: "state" } });
   });
 
   it("ends the read on an answer for a repository no longer shown, without showing it", () => {
@@ -200,10 +201,7 @@ describe("the repository state", () => {
     vscodeApi.postMessage.mockClear();
     requestRepositoryState();
     resetRepositoryState();
-    expect(outbox().map(({ command }) => command)).toEqual([
-      "repositoryQuery",
-      "cancelRepositoryQuery"
-    ]);
+    expect(posted()).toEqual([newest(), cancelOf(newest())]);
   });
 
   it("updates the state and its error in one notification", () => {
@@ -213,7 +211,7 @@ describe("the repository state", () => {
       seen.push([repositoryState.value, repositoryStateError.value]);
     });
     requestRepositoryState();
-    reply(newest(), null, "gone");
+    fail(newest(), "gone");
     requestRepositoryState();
     reply(newest(), stateOf(loaded));
     stop();
@@ -231,12 +229,7 @@ describe("reads behind a loading dialog", () => {
     requestRepositoryQuery({ kind: "stashes" }, received);
     expect(dialog.value).toMatchObject({ kind: "running", message: "loadingRepository" });
     expect(dialog.value).not.toHaveProperty("onCancel");
-    expect(newest()).toEqual({
-      command: "repositoryQuery",
-      repo: "/work",
-      requestId: expect.stringMatching(/^repository-query-\d+$/),
-      query: { kind: "stashes" }
-    });
+    expect(newest().params).toEqual({ repo: "/work", query: { kind: "stashes" } });
   });
 
   it("closes the loading dialog, then hands over the data", () => {
@@ -255,11 +248,7 @@ describe("reads behind a loading dialog", () => {
     requestRepositoryQuery({ kind: "stashes" }, received);
     const read = newest();
     closeDialog();
-    expect(newest()).toEqual({
-      command: "cancelRepositoryQuery",
-      repo: "/work",
-      requestId: read.requestId
-    });
+    expect(posted().at(-1)).toEqual(cancelOf(read));
     reply(read, noStashes);
     expect(received).not.toHaveBeenCalled();
     expect(dialog.value).toBeNull();
@@ -269,9 +258,7 @@ describe("reads behind a loading dialog", () => {
     requestRepositoryQuery({ kind: "stashes" }, vi.fn());
     const read = newest();
     selectedRepo.value = "/other";
-    expect(cancels()).toEqual([
-      { command: "cancelRepositoryQuery", repo: "/work", requestId: read.requestId }
-    ]);
+    expect(cancels()).toEqual([cancelOf(read)]);
   });
 
   it("cancels an earlier read before posting the next, even inside a batch", () => {
@@ -280,31 +267,30 @@ describe("reads behind a loading dialog", () => {
     requestRepositoryQuery({ kind: "stashes" }, first);
     const earlier = newest();
     batch(() => requestRepositoryQuery({ kind: "state" }, second));
-    const [cancel, read] = outbox().slice(-2);
-    expect(cancel).toEqual({
-      command: "cancelRepositoryQuery",
-      repo: "/work",
-      requestId: earlier.requestId
-    });
-    expect(read).toMatchObject({ command: "repositoryQuery", query: { kind: "state" } });
+    expect(posted().slice(-2)).toEqual([cancelOf(earlier), newest()]);
+    expect(newest().params.query).toEqual({ kind: "state" });
     expect(cancels()).toHaveLength(1);
-    reply(read!, stateOf(loaded));
+    reply(newest(), stateOf(loaded));
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledWith(stateOf(loaded));
   });
 
-  it("turns a failure into an error dialog, with or without a reason", () => {
+  it("turns a failure into an error dialog, also when it does not say why", () => {
     const received = vi.fn();
     requestRepositoryQuery({ kind: "stashes" }, received);
-    reply(newest(), null, "boom");
+    fail(newest(), "boom");
     expect(dialog.value).toMatchObject({
       kind: "error",
       message: "unableToLoadRepository",
       reason: "boom"
     });
     requestRepositoryQuery({ kind: "stashes" }, received);
-    reply(newest(), null, null);
-    expect(dialog.value).toMatchObject({ kind: "error", reason: null });
+    garble(newest());
+    expect(dialog.value).toMatchObject({
+      kind: "error",
+      message: "unableToLoadRepository",
+      reason: MALFORMED
+    });
     expect(received).not.toHaveBeenCalled();
   });
 
@@ -312,27 +298,27 @@ describe("reads behind a loading dialog", () => {
     const received = vi.fn();
     // A read that plans an action names the dialog it would open.
     requestRepositoryQuery({ kind: "splitPlan", target: "abc" }, received, "/work", "Split Commit");
-    reply(newest(), null, "A merge commit cannot be split.");
+    fail(newest(), "A merge commit cannot be split.");
     expect(dialog.value).toMatchObject({
       kind: "error",
       message: "Split Commit",
       reason: "A merge commit cannot be split."
     });
 
-    // With no reason to show under it, that name would say nothing of what went wrong.
+    // There is always a reason to show under it: that name alone would say nothing.
     requestRepositoryQuery({ kind: "splitPlan", target: "abc" }, received, "/work", "Split Commit");
-    reply(newest(), null, null);
+    garble(newest());
     expect(dialog.value).toMatchObject({
       kind: "error",
-      message: "unableToLoadRepository",
-      reason: null
+      message: "Split Commit",
+      reason: MALFORMED
     });
     expect(received).not.toHaveBeenCalled();
   });
 
   it("reads only the selected repository", () => {
     requestRepositoryQuery({ kind: "stashes" }, vi.fn(), "/elsewhere");
-    expect(outbox()).toEqual([]);
+    expect(posted()).toEqual([]);
     expect(dialog.value).toBeNull();
   });
 
@@ -353,8 +339,7 @@ describe("panel reads", () => {
     const receive = vi.fn();
     const dispose = requestPanelQuery({ kind: "stashes" }, receive);
     const read = newest();
-    expect(read.requestId).toMatch(/^repository-panel-\d+$/);
-    reply(read, null, "err");
+    fail(read, "err");
     reply(read, noStashes);
     dispose();
     dispose();
@@ -369,9 +354,7 @@ describe("panel reads", () => {
     const read = newest();
     dispose();
     dispose();
-    expect(cancels()).toEqual([
-      { command: "cancelRepositoryQuery", repo: "/work", requestId: read.requestId }
-    ]);
+    expect(cancels()).toEqual([cancelOf(read)]);
     reply(read, { kind: "workingTree", files: [] });
     expect(receive).not.toHaveBeenCalled();
   });
@@ -387,22 +370,20 @@ describe("panel reads", () => {
     expect(receive).toHaveBeenCalledOnce();
   });
 
-  it("keeps waiting when an answer names another repository", () => {
+  it("keeps waiting when an answer names another request", () => {
     const receive = vi.fn();
     const dispose = requestPanelQuery({ kind: "stashes" }, receive);
     const read = newest();
-    reply({ ...read, repo: "/impostor" }, noStashes);
+    reply({ ...read, id: "impostor" }, noStashes);
     expect(receive).not.toHaveBeenCalled();
     dispose();
-    expect(cancels()).toEqual([
-      { command: "cancelRepositoryQuery", repo: "/work", requestId: read.requestId }
-    ]);
-    const again = requestPanelQuery({ kind: "stashes" }, receive);
-    const second = newest();
-    reply({ ...second, repo: "/impostor" }, noStashes);
-    reply(second, noStashes);
+    expect(cancels()).toEqual([cancelOf(read)]);
+    requestPanelQuery({ kind: "stashes" }, receive);
+    // The answer to the read that was given up is not taken for that of the next.
+    reply(read, noStashes);
+    expect(receive).not.toHaveBeenCalled();
+    reply(newest(), noStashes);
     expect(receive).toHaveBeenCalledExactlyOnceWith(noStashes, null);
-    again();
   });
 
   it("reads another repository for the one shown, until the view moves", () => {
@@ -449,27 +430,20 @@ describe("without a selected repository", () => {
     sendRepositoryAction({ kind: "fetch", remote: null });
     openRepositoryManager("title", draw);
     requestRepositoryQuery({ kind: "stashes" }, vi.fn());
-    expect(outbox()).toEqual([]);
+    expect(posted()).toEqual([]);
     expect(dialog.value).toBeNull();
     expect(draw).not.toHaveBeenCalled();
   });
 });
 
 describe("request ids", () => {
-  it("name their kind and are never reused", () => {
+  it("are never reused, whatever is asked", () => {
     requestPanelQuery({ kind: "stashes" }, vi.fn());
     requestRepositoryState();
     requestRepositoryQuery({ kind: "stashes" }, vi.fn());
     sendRepositoryAction({ kind: "viewWorkingTreeFile", path: "a.txt", group: "unstaged" });
-    const ids = outbox()
-      .filter(({ command }) => command !== "cancelRepositoryQuery")
-      .map(({ requestId }) => requestId);
-    expect(ids).toEqual([
-      expect.stringMatching(/^repository-panel-\d+$/),
-      expect.stringMatching(/^repository-state-\d+$/),
-      expect.stringMatching(/^repository-query-\d+$/),
-      expect.stringMatching(/^repository-action-\d+$/)
-    ]);
+    const ids = [...sent("git.query"), ...sent("git.action")].map(({ id }) => id);
+    expect(ids).toHaveLength(4);
     expect(new Set(ids).size).toBe(4);
   });
 });
@@ -501,23 +475,26 @@ describe("managers", () => {
 describe("actions", () => {
   it("shows progress for a network action, with a way to stop it", () => {
     sendRepositoryAction({ kind: "fetch", remote: null });
-    expect(newest()).toEqual({
-      command: "repositoryAction",
-      requestId: expect.stringMatching(/^repository-action-\d+$/),
-      action: { kind: "fetch", remote: null },
-      repo: "/work"
+    expect(latest("git.action")).toEqual({
+      kind: "rpc.request",
+      id: expect.any(String),
+      method: "git.action",
+      params: { repo: "/work", action: { kind: "fetch", remote: null } }
     });
     const shown = dialog.value;
     expect(shown).toMatchObject({ kind: "running", message: "fetch", detail: "/work" });
-    expect(shown?.kind === "running" && typeof shown.onCancel).toBe("function");
+    if (shown?.kind !== "running") {
+      throw new Error("no running dialog");
+    }
+    shown.onCancel!();
+    expect(isCancelled(latest("git.action"))).toBe(true);
   });
 
   it("runs a file view in another repository without touching the dialog", () => {
     sendRepositoryAction({ kind: "viewHistoricalFile", hash: "h", path: "p" }, "/other");
-    expect(newest()).toMatchObject({
-      command: "repositoryAction",
-      action: { kind: "viewHistoricalFile", hash: "h", path: "p" },
-      repo: "/other"
+    expect(latest("git.action").params).toEqual({
+      repo: "/other",
+      action: { kind: "viewHistoricalFile", hash: "h", path: "p" }
     });
     expect(dialog.value).toBeNull();
   });
@@ -526,14 +503,14 @@ describe("actions", () => {
     openErrorDialog("keep me");
     const open = dialog.value;
     sendRepositoryAction({ kind: "viewWorkingTreeFile", path: "a.txt", group: "staged" });
-    expect(newest()).toMatchObject({ command: "repositoryAction", repo: "/work" });
+    expect(latest("git.action").params.repo).toBe("/work");
     expect(dialog.value).toBe(open);
   });
 
   it("refuses an action meant for the shown repository when another is named", () => {
     openErrorDialog("for /work");
     sendRepositoryAction({ kind: "removeRemote", name: "x" }, "/other");
-    expect(outbox()).toEqual([]);
+    expect(posted()).toEqual([]);
     expect(dialog.value).toBeNull();
   });
 });
@@ -577,10 +554,9 @@ describe("confirmations", () => {
     }
     expect(form).toMatchObject({ message: question, action: "Remove Remote", destructive: true });
     form.onSubmit([]);
-    expect(newest()).toMatchObject({
-      command: "repositoryAction",
-      action: { kind: "removeRemote", name: "origin" },
-      repo: "/work"
+    expect(latest("git.action").params).toEqual({
+      repo: "/work",
+      action: { kind: "removeRemote", name: "origin" }
     });
   });
 
@@ -592,6 +568,6 @@ describe("confirmations", () => {
     if (form?.kind === "form") {
       form.onSubmit([]);
     }
-    expect(outbox()).toEqual([]);
+    expect(posted()).toEqual([]);
   });
 });

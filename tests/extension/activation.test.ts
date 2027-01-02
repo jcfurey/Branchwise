@@ -4,8 +4,8 @@ import path from "node:path";
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { DiffDocProvider } from "@/old-extension/diffDocProvider";
-import { DiffFileProvider } from "@/old-extension/diffFileProvider";
+import { DiffDocProvider } from "@/extension/diff-doc-provider";
+import { DiffFileProvider } from "@/extension/diff-file-provider";
 
 const mocks = vi.hoisted(() => ({
   disposable: () => ({ dispose: () => {} }),

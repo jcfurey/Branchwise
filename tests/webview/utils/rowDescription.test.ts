@@ -8,7 +8,7 @@ import type {
   GitRef,
   RepositoryState
 } from "@/backend/types";
-import type { LocalizedStrings } from "@/old-extension/l10n/webviewL10n";
+import type { LocalizedStrings } from "@/strings/webview";
 import { CommitRow } from "@/webview/components/commit/CommitRow";
 import { repositoryState } from "@/webview/lib/repository-actions";
 import { uncommittedChanges } from "@/webview/lib/stores";

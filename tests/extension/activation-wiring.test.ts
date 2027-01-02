@@ -98,7 +98,7 @@ vi.mock("@/extension/handlers/onboarding", () => ({
     return fake.walkthrough;
   }
 }));
-vi.mock("@/old-extension/fileHistoryCommand", () => ({
+vi.mock("@/extension/file-history-command", () => ({
   registerFileHistoryCommand: (ctx: unknown, open: (repo: string, file: string) => void) => {
     fake.note(`registerFileHistoryCommand ${ctx === context ? "ctx" : "?"}`);
     fake.openFileHistory = open;

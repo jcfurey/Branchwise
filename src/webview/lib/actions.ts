@@ -1,30 +1,26 @@
 import { batch } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 
-import type { GitFileChange, GraphQueryCommand } from "@/backend/types";
+import type { GitFileChange } from "@/backend/types";
 import { cleanPatterns } from "@/shared/branchPatterns";
 import { remoteForRef } from "@/shared/remotes";
 import type {
   BranchSort,
   GitRepoState,
   OptionalColumn,
-  ResponseMessage,
+  RpcMethodMap,
   WebviewConfig
 } from "@/types";
 import { SHOW_ALL_BRANCHES, UNCOMMITTED_CHANGES } from "@/webview/constants";
 import { captureFocus, restoreFocus } from "@/webview/lib/focus";
-import {
-  invalidateGraphRequest,
-  resetGraphRequests,
-  startGraphRequest
-} from "@/webview/lib/graph-requests";
 import {
   enterNavigation,
   historyOffset,
   leaveNavigation,
   restoreGraphPreferences
 } from "@/webview/lib/navigation";
-import { sendRemoteAction } from "@/webview/lib/remote-actions";
+import { receiveBranches } from "@/webview/lib/receive-branches";
+import { receiveCommits } from "@/webview/lib/receive-commits";
 import {
   repositoryRevision,
   repositoryState,
@@ -35,6 +31,7 @@ import {
   sendRepositoryAction,
   workTreeRevision
 } from "@/webview/lib/repository-actions";
+import { rpcClient, type RpcCall } from "@/webview/lib/rpc-client";
 import {
   branchDisplay,
   branchFocusTarget,
@@ -65,10 +62,8 @@ import {
 } from "@/webview/lib/stores";
 import { branchPatternScope, graphVisibilityKey } from "@/webview/lib/stores/hidden-branches.store";
 import { refsReadFailed } from "@/webview/lib/use-repository-query";
-import { vscode } from "@/webview/lib/vscode";
 import { getWebviewConfig, updateWebviewConfig } from "@/webview/lib/webview-config";
 import type {
-  ActionCommand,
   BranchDisplay,
   CommitBranchType,
   ContextMenuEntry,
@@ -84,62 +79,121 @@ import { hiddenColumnsOf } from "@/webview/utils/columns";
 
 /** Last token handed to a dialog. The Dialog keys its panel by it, so each opening is fresh. */
 let dialogCount = 0;
-/** Last number used in an `action-<n>` request id. */
-let actionCount = 0;
 
-/* Graph requests */
+/* Graph reads */
 
-function clearGraphError(query: Exclude<GraphQueryCommand, "commitDetails">) {
-  if (graphErrors.value[query] !== undefined) {
-    graphErrors.value = { ...graphErrors.value, [query]: undefined };
+/**
+ * The reads behind the graph that still wait for an answer. A newer one takes the place of the
+ * older, as does choosing another repository.
+ */
+type GraphRead = "git.branches" | "git.commits" | "git.commitDetails";
+const graphReads = new Map<GraphRead, RpcCall>();
+
+function dropGraphRead(method: GraphRead) {
+  graphReads.get(method)?.drop();
+  graphReads.delete(method);
+}
+
+/** Read `method` for the selected repository, instead of any earlier read of the same kind. */
+function readGraph<M extends GraphRead>(
+  method: M,
+  params: RpcMethodMap[M]["params"],
+  receive: (result: RpcMethodMap[M]["result"]) => void,
+  fail: (reason: string) => void
+) {
+  dropGraphRead(method);
+  const call = rpcClient.call(method, params, ({ result, error }) => {
+    graphReads.delete(method);
+    if (params.repo !== selectedRepo.value) {
+      return;
+    }
+    if (error === null) {
+      receive(result);
+    } else {
+      fail(error.message);
+    }
+  });
+  graphReads.set(method, call);
+}
+
+function setGraphError(read: keyof typeof graphErrors.value, error: string | undefined) {
+  if (graphErrors.value[read] !== error) {
+    graphErrors.value = { ...graphErrors.value, [read]: error };
   }
 }
 
 function requestBranches(repo: string) {
-  clearGraphError("loadBranches");
-  vscode.postMessage({
-    command: "loadBranches",
-    requestId: startGraphRequest("loadBranches", repo),
-    repo,
-    showRemoteBranches: showRemoteBranch.value,
-    hiddenRemotes: hiddenRemotes.value,
-    visibilityKey: remoteVisibilityKey(),
-    hard: true
-  });
+  setGraphError("branches", undefined);
+  const key = remoteVisibilityKey();
+  readGraph(
+    "git.branches",
+    {
+      repo,
+      showRemoteBranches: showRemoteBranch.value,
+      hiddenRemotes: hiddenRemotes.value
+    },
+    (list) => {
+      // A list made for other remotes than those chosen now would bring hidden ones back.
+      if (key === remoteVisibilityKey()) {
+        receiveBranches(repo, list);
+      }
+    },
+    (reason) => setGraphError("branches", reason)
+  );
 }
 
 /** Ask for the rows of the displayed branch, as many as `maxCommits` allows. */
 function requestCommits(repo: string) {
-  clearGraphError("loadCommits");
-  vscode.postMessage({
-    command: "loadCommits",
-    requestId: startGraphRequest("loadCommits", repo),
-    repo,
-    branchName: displayedBranch(),
-    maxCommits: maxCommits.value,
-    showRemoteBranches: showRemoteBranch.value,
-    hiddenRemotes: hiddenRemotes.value,
-    ...branchPatternScope(),
-    visibilityKey: graphVisibilityKey(),
-    hard: true
-  });
+  setGraphError("commits", undefined);
+  const branchName = displayedBranch();
+  const key = graphVisibilityKey();
+  readGraph(
+    "git.commits",
+    {
+      repo,
+      branchName,
+      maxCommits: maxCommits.value,
+      showRemoteBranches: showRemoteBranch.value,
+      hiddenRemotes: hiddenRemotes.value,
+      ...branchPatternScope()
+    },
+    (page) => {
+      // Rows for another branch, or another choice of remotes or hidden branches, are not these.
+      if (branchName === displayedBranch() && key === graphVisibilityKey()) {
+        receiveCommits(page);
+      }
+    },
+    (reason) => setGraphError("commits", reason)
+  );
+}
+
+function detailsFailed(reason: string | null) {
+  closeCommitDetails();
+  openErrorDialog(window.l10n.unableToLoadCommitDetails, reason);
 }
 
 /** Ask for the details of a commit. Those shown stay until the answer. */
-function requestDetails(repo: string, hash: string) {
-  vscode.postMessage({
-    command: "commitDetails",
-    requestId: startGraphRequest("commitDetails", repo),
-    repo,
-    commitHash: hash
-  });
+function requestDetails(repo: string, commitHash: string) {
+  // Opening another row or closing the details drops this read, so its answer is the open row's.
+  readGraph(
+    "git.commitDetails",
+    { repo, commitHash },
+    ({ commitDetails: details }) => {
+      if (details === null) {
+        detailsFailed(null);
+      } else {
+        commitDetails.value = details;
+      }
+    },
+    detailsFailed
+  );
 }
 
 /** Drop the loaded rows and anything waiting for them, back to a first page. */
 function forgetHistory() {
-  invalidateGraphRequest("loadCommits");
+  dropGraphRead("git.commits");
   batch(() => {
-    clearGraphError("loadCommits");
+    setGraphError("commits", undefined);
     commitList.value = undefined;
     commitHead.value = null;
     moreCommitsAvailable.value = false;
@@ -191,10 +245,15 @@ function patchRepoState(repo: string, fields: Partial<GitRepoState>) {
   repoStates.value = { ...states, [repo]: { columnWidths: null, ...states[repo], ...fields } };
 }
 
+/** Write fields of one repository's record, and have the host remember them. */
+function saveRepoState(repo: string, state: Partial<GitRepoState>) {
+  patchRepoState(repo, state);
+  rpcClient.call("repo.save", { repo, state });
+}
+
 function saveHiddenRemotes(repo: string, names: ReadonlyArray<string>) {
   const hidden = asRemoteSet(names);
-  patchRepoState(repo, { hiddenRemotes: hidden });
-  vscode.postMessage({ command: "saveRepoState", repo, state: { hiddenRemotes: hidden } });
+  saveRepoState(repo, { hiddenRemotes: hidden });
 }
 
 /**
@@ -272,7 +331,6 @@ export function selectRepo(repo: string): void {
   }
   leaveNavigation(previous);
   batch(() => {
-    resetGraphRequests();
     selectedRepo.value = repo;
     enterNavigation(repo);
     branchList.value = undefined;
@@ -285,7 +343,11 @@ export function selectRepo(repo: string): void {
     dialog.value = null;
   });
   restoreFocus();
-  vscode.postMessage({ command: "selectRepo", repo });
+  rpcClient.call("repo.open", { repo }, ({ result }) => {
+    if (result !== null) {
+      receiveRepoState(repo, result);
+    }
+  });
   requestBranches(repo);
   requestRepositoryState();
 }
@@ -385,8 +447,7 @@ export function saveColumnWidths(widths: Array<number>): void {
   if (repo === undefined) {
     return;
   }
-  patchRepoState(repo, { columnWidths: widths });
-  vscode.postMessage({ command: "saveRepoState", repo, state: { columnWidths: widths } });
+  saveRepoState(repo, { columnWidths: widths });
 }
 
 /**
@@ -399,8 +460,7 @@ export function setHiddenColumns(columns: ReadonlyArray<OptionalColumn>): void {
   if (repo === undefined || hidden.join() === hiddenColumns.value.join()) {
     return;
   }
-  patchRepoState(repo, { hiddenColumns: hidden });
-  vscode.postMessage({ command: "saveRepoState", repo, state: { hiddenColumns: hidden } });
+  saveRepoState(repo, { hiddenColumns: hidden });
 }
 
 /** Show or hide one column of the commit table, keeping the others as they are. */
@@ -422,14 +482,11 @@ export function setShowRemoteBranch(value: boolean): void {
 }
 
 /**
- * Take the extension's stored record for a repository. Choices made on the page since it was
+ * Take the host's stored record for a repository. Choices made on the page since it was
  * sent win, apart from the hidden remotes. Stored hidden-branch patterns apply when the page has
  * set none of its own.
  */
-export function receiveRepoState(
-  message: Extract<ResponseMessage, { command: "repoState" }>
-): void {
-  const { repo, state } = message;
+export function receiveRepoState(repo: string, state: GitRepoState): void {
   const current = repoStates.value[repo];
   const hidden = asRemoteSet(state.hiddenRemotes ?? []);
   const newPreferences =
@@ -459,7 +516,6 @@ export function receiveRepoState(
   }
 }
 
-/** Show or hide one remote's branches in the selected repository. */
 /** Pin a local branch to the top of the Branches pane, or unpin it. */
 export function setBranchPinned(branch: string, pinned: boolean): void {
   const repo = selectedRepo.value;
@@ -468,8 +524,7 @@ export function setBranchPinned(branch: string, pinned: boolean): void {
   }
   const others = pinnedBranches.value.filter((name) => name !== branch);
   const names = pinned ? [...others, branch] : others;
-  patchRepoState(repo, { pinnedBranches: names });
-  vscode.postMessage({ command: "saveRepoState", repo, state: { pinnedBranches: names } });
+  saveRepoState(repo, { pinnedBranches: names });
 }
 
 /** Order the Branches pane's local branches by name or by most recent commit. */
@@ -478,10 +533,10 @@ export function setBranchSort(sort: BranchSort): void {
   if (repo === undefined) {
     return;
   }
-  patchRepoState(repo, { branchSort: sort });
-  vscode.postMessage({ command: "saveRepoState", repo, state: { branchSort: sort } });
+  saveRepoState(repo, { branchSort: sort });
 }
 
+/** Show or hide one remote's branches in the selected repository. */
 export function setRemoteVisible(remote: string, visible: boolean): void {
   const hidden = hiddenRemotes.value;
   const isHidden = hidden.includes(remote);
@@ -516,10 +571,9 @@ export function setHiddenBranchPatterns(patterns: ReadonlyArray<string>): void {
     return;
   }
   batch(() => {
-    patchRepoState(repo, { hiddenBranchPatterns: clean });
+    saveRepoState(repo, { hiddenBranchPatterns: clean });
     historyOffset.value = 0;
   });
-  vscode.postMessage({ command: "saveRepoState", repo, state: { hiddenBranchPatterns: clean } });
   if (selectedBranch.value !== undefined) {
     requestCommits(repo);
   }
@@ -578,8 +632,8 @@ export function refreshFiles(): void {
   if (
     selectedBranch.value === undefined ||
     commitList.value === undefined ||
-    errors.loadBranches !== undefined ||
-    errors.loadCommits !== undefined ||
+    errors.branches !== undefined ||
+    errors.commits !== undefined ||
     repositoryState.value === null ||
     repositoryStateError.value !== null ||
     refsReadFailed()
@@ -593,7 +647,7 @@ export function refreshFiles(): void {
 }
 
 export function closeCommitDetails(): void {
-  invalidateGraphRequest("commitDetails");
+  dropGraphRead("git.commitDetails");
   batch(() => {
     expandedCommit.value = null;
     commitDetails.value = null;
@@ -610,7 +664,7 @@ export function toggleCommitDetails(hash: string): void {
     closeCommitDetails();
     return;
   }
-  invalidateGraphRequest("commitDetails");
+  dropGraphRead("git.commitDetails");
   batch(() => {
     expandedCommit.value = hash;
     commitDetails.value = null;
@@ -708,19 +762,6 @@ export function openRunningDialog(
   showDialog({ kind: "running", message, ...context });
 }
 
-/** Have the extension run a Git command in the selected repository. */
-export function runAction(command: ActionCommand): void {
-  const repo = selectedRepo.value;
-  if (repo === undefined) {
-    return;
-  }
-  sendRemoteAction(
-    { ...command, requestId: `action-${++actionCount}` },
-    repo,
-    window.l10n.runningGitAction
-  );
-}
-
 /** Open every file the commit changes, against its first parent, in one multi-file diff editor. */
 export function openAllCommitChanges(commitHash: string): void {
   sendRepositoryAction({ kind: "viewCommitChanges", hash: commitHash });
@@ -731,12 +772,10 @@ export function viewDiff(commitHash: string, file: GitFileChange): void {
   if (repo === undefined) {
     return;
   }
-  vscode.postMessage({
-    command: "viewDiff",
-    repo,
-    commitHash,
-    oldFilePath: file.oldFilePath,
-    newFilePath: file.newFilePath,
-    type: file.type
+  const { oldFilePath, newFilePath, type } = file;
+  rpcClient.call("diff.open", { repo, commitHash, oldFilePath, newFilePath, type }, ({ error }) => {
+    if (error !== null) {
+      openErrorDialog(window.l10n.unableToViewDiff);
+    }
   });
 }

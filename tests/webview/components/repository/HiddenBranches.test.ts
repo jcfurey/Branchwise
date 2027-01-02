@@ -6,8 +6,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import type { RepositoryState } from "@/backend/types";
 
-import { vscodeApi } from "@tests/webview/setup";
-import { latestGraphRequest, setupWebviewTest } from "@tests/webview/test-utils";
+import { latest, paramsOf, sent } from "@tests/webview/protocol";
+import { setupWebviewTest } from "@tests/webview/test-utils";
 
 let HiddenBranches: typeof import("@/webview/components/repository/HiddenBranches");
 let RefsPane: typeof import("@/webview/components/repository/RefsPane").RefsPane;
@@ -157,12 +157,13 @@ describe("the Hidden Branches dialog", () => {
     act(() => save.click());
     expect(stores.dialog.value).toBeNull();
     expect(stores.hiddenBranchPatterns.value).toEqual(["bot/*", "feature", "main", "nothing/*"]);
-    expect(vscodeApi.postMessage).toHaveBeenCalledWith({
-      command: "saveRepoState",
-      repo: "/repo",
-      state: { hiddenBranchPatterns: ["bot/*", "feature", "main", "nothing/*"] }
-    });
-    expect(latestGraphRequest("loadCommits").hiddenBranchPatterns).toEqual([
+    expect(paramsOf("repo.save")).toEqual([
+      {
+        repo: "/repo",
+        state: { hiddenBranchPatterns: ["bot/*", "feature", "main", "nothing/*"] }
+      }
+    ]);
+    expect(latest("git.commits").params.hiddenBranchPatterns).toEqual([
       "bot/*",
       "feature",
       "main",
@@ -199,9 +200,7 @@ describe("the Hidden Branches dialog", () => {
     act(() => close.click());
     expect(stores.dialog.value).toBeNull();
     expect(stores.hiddenBranchPatterns.value).toEqual([]);
-    expect(vscodeApi.postMessage).not.toHaveBeenCalledWith(
-      expect.objectContaining({ command: "saveRepoState" })
-    );
+    expect(sent("repo.save")).toEqual([]);
   });
 });
 

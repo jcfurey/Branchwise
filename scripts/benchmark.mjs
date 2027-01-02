@@ -141,7 +141,6 @@ export {computeGraphLayout} from "./src/webview/graph/layout";`,
     maxCommits: 300,
     showRemoteBranches: true,
     hiddenRemotes: [],
-    hard: true,
     dateType: "Author Date",
     showUncommittedChanges: false
   };

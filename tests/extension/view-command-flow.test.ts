@@ -3,14 +3,12 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { createViewCommand } from "@/extension/view-command";
 import { listRepos } from "@/extension/workspace-scan";
 
-type PageListener = (message: unknown) => void;
-
 const world = vi.hoisted(() => {
   const log: string[] = [];
   return {
     /** Wiring and disposal, in the order they happened. */
     log,
-    /** What reached the page: notifications and posted messages, in order. */
+    /** The notifications sent to the page, in order: the name and the payload of each. */
     sent: [] as unknown[][],
     editorColumn: 2 as number | undefined,
     iconTheme: "colour",
@@ -22,8 +20,7 @@ const world = vi.hoisted(() => {
     findGitRepos: vi.fn(),
     notify: vi.fn(),
     createHtml: vi.fn(),
-    createMessageProtocol: vi.fn(),
-    createRpcServer: vi.fn(),
+    createGraphPages: vi.fn(),
     service(name: string) {
       log.push(`attach ${name}`);
       return { dispose: () => log.push(`dispose ${name}`) };
@@ -52,8 +49,7 @@ vi.mock("@/extension/workspace-scan", async (importOriginal) => ({
   addSessionRepo: world.addSessionRepo
 }));
 vi.mock("@/extension/html", () => ({ createWebviewHtml: world.createHtml }));
-vi.mock("@/extension/legacy", () => ({ createMessageProtocol: world.createMessageProtocol }));
-vi.mock("@/extension/rpc/rpc-server", () => ({ createRpcServer: world.createRpcServer }));
+vi.mock("@/extension/graph-page", () => ({ createGraphPages: world.createGraphPages }));
 vi.mock("@/extension/rpc/rpc-notify", () => ({
   initRpcNotify: () => world.service("notifications"),
   rpcNotify: { notify: world.notify }
@@ -73,11 +69,12 @@ vi.mock("@/extension/watchers/git-repo.watcher", () => ({
 
 /** A webview panel whose page can report ready and which the user can close. */
 function fakePanel() {
-  const listeners = new Set<PageListener>();
   let closed: (() => void) | undefined;
   let html = "";
   const panel = {
     iconPath: undefined as unknown,
+    /** What the page calls to say that it listens, once it is served. */
+    ready: undefined as undefined | (() => void),
     reveal: vi.fn((column?: number) => world.log.push(`reveal ${column}`)),
     onDidDispose: vi.fn((handler: () => void) => {
       closed = handler;
@@ -90,35 +87,16 @@ function fakePanel() {
       set html(value: string) {
         world.log.push("html");
         html = value;
-      },
-      onDidReceiveMessage: vi.fn((listener: PageListener) => {
-        world.log.push("page listener");
-        listeners.add(listener);
-        return {
-          dispose() {
-            world.log.push("dispose page listener");
-            listeners.delete(listener);
-          }
-        };
-      }),
-      postMessage: vi.fn(async (message: unknown) => {
-        world.sent.push(["post", message]);
-        return true;
-      })
+      }
     }
   };
-  return {
-    panel,
-    pageReady: () => [...listeners].forEach((listener) => listener({ command: "viewReady" })),
-    close: () => closed?.()
-  };
+  return { panel, pageReady: () => panel.ready!(), close: () => closed?.() };
 }
 
 let panels: ReturnType<typeof fakePanel>[];
 const newest = () => panels.at(-1)!;
 
 beforeEach(() => {
-  vi.clearAllMocks();
   world.log.length = 0;
   world.sent.length = 0;
   world.editorColumn = 2;
@@ -133,13 +111,15 @@ beforeEach(() => {
     return folder;
   });
   world.notify.mockImplementation(async (name: string, message: unknown) => {
-    world.sent.push(["notify", name, message]);
+    world.sent.push([name, message]);
   });
   world.createHtml.mockReturnValue("<html>graph</html>");
-  world.createMessageProtocol.mockImplementation(() => ({
-    attach: () => world.service("protocol")
+  world.createGraphPages.mockImplementation(() => ({
+    attach(panel: ReturnType<typeof fakePanel>["panel"], onReady: () => void) {
+      panel.ready = onReady;
+      return world.service("graph page");
+    }
   }));
-  world.createRpcServer.mockImplementation(() => ({ attach: () => world.service("rpc server") }));
 });
 
 const ctx = { extensionUri: "EXT" } as unknown as import("vscode").ExtensionContext;
@@ -155,15 +135,14 @@ function slowLookup() {
   return lookup;
 }
 
-const selected = (name: string, path: string) => ["notify", "repo.select", { name, path }];
-const history = (repo: string, path: string) => ["post", { command: "fileHistory", repo, path }];
-const pane = (name: string) => ["notify", "view.showPane", { pane: name }];
+const selected = (name: string, path: string) => ["repo.select", { name, path }];
+const history = (repo: string, path: string) => ["view.history", { repo, path }];
+const pane = (name: string) => ["view.showPane", { pane: name }];
 
 describe("creating the command", () => {
   test("prepares the shared services without opening a panel or running Git", () => {
     const view = createViewCommand(ctx);
-    expect(world.createMessageProtocol).toHaveBeenCalledExactlyOnceWith(ctx);
-    expect(world.createRpcServer).toHaveBeenCalledOnce();
+    expect(world.createGraphPages).toHaveBeenCalledExactlyOnceWith(ctx);
     expect(world.createPanel).not.toHaveBeenCalled();
     expect(world.workTreeRoot).not.toHaveBeenCalled();
     expect(view).toHaveLength(2);
@@ -228,13 +207,11 @@ describe("the graph panel", () => {
   test("wires every service before the page is loaded", () => {
     createViewCommand(ctx)();
     expect(world.log).toEqual([
-      "attach protocol",
-      "attach rpc server",
+      "attach graph page",
       "attach notifications",
       "attach config watcher",
       "attach .git watcher",
       "attach repo watcher",
-      "page listener",
       "html"
     ]);
     expect(world.createHtml).toHaveBeenCalledExactlyOnceWith(ctx, newest().panel.webview);
@@ -249,20 +226,17 @@ describe("the graph panel", () => {
     newest().close();
     expect(world.log.toSorted()).toEqual(
       [
-        "dispose protocol",
-        "dispose rpc server",
+        "dispose graph page",
         "dispose notifications",
         "dispose config watcher",
         "dispose .git watcher",
-        "dispose repo watcher",
-        "dispose page listener"
+        "dispose repo watcher"
       ].toSorted()
     );
     view();
     expect(world.createPanel).toHaveBeenCalledTimes(2);
     expect(panels[0]!.panel.reveal).not.toHaveBeenCalled();
-    expect(world.createMessageProtocol).toHaveBeenCalledOnce();
-    expect(world.createRpcServer).toHaveBeenCalledOnce();
+    expect(world.createGraphPages).toHaveBeenCalledOnce();
   });
 
   test("forgets the repository scan on reopening and keeps it on reveal", async () => {
@@ -450,11 +424,7 @@ describe("a pending file history", () => {
 });
 
 describe("an editor's line commands", () => {
-  const reveal = (repo: string, hash: string) => [
-    "notify",
-    "view.reveal",
-    { repo, hash, details: true }
-  ];
+  const reveal = (repo: string, hash: string) => ["view.reveal", { repo, hash, details: true }];
 
   test("open the graph on the history of lines once the page selected their repository", async () => {
     const view = createViewCommand(ctx);
@@ -466,14 +436,8 @@ describe("an editor's line commands", () => {
     expect(world.sent).toEqual([
       selected("a", "/w/a"),
       [
-        "post",
-        {
-          command: "fileHistory",
-          repo: "/w/a",
-          path: "src/f.ts",
-          lines: { start: 10, end: 20 },
-          revision: "abc"
-        }
+        "view.history",
+        { repo: "/w/a", path: "src/f.ts", lines: { start: 10, end: 20 }, revision: "abc" }
       ]
     ]);
   });
@@ -512,7 +476,7 @@ describe("an editor's line commands", () => {
 });
 
 describe("the Go to picker", () => {
-  const goTo = ["notify", "view.goTo", null];
+  const goTo = ["view.goTo", null];
 
   test("is asked for once the page is ready, after any pane", () => {
     const view = createViewCommand(ctx);

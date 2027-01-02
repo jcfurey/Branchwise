@@ -1,7 +1,7 @@
 import type { SimpleGit } from "simple-git";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-import { DiffDocProvider, encodeDiffDocUri } from "@/old-extension/diffDocProvider";
+import { DiffDocProvider, encodeDiffDocUri } from "@/extension/diff-doc-provider";
 
 /** What the provider did with the VS Code API. */
 const api = vi.hoisted(() => ({

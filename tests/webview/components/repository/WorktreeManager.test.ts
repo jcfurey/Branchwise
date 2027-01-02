@@ -7,6 +7,7 @@ import type { RepositoryState, WorktreeDetails } from "@/backend/types";
 import { WorktreeManager } from "@/webview/components/repository/WorktreeManager";
 import { selectedRepo } from "@/webview/lib/stores";
 
+import { actions } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -59,11 +60,7 @@ it("offers to open another worktree in a new window, but not the one shown", () 
   expect(buttons(LINKED).get("openWorktree")!.disabled).toBe(false);
 
   act(() => buttons(LINKED).get("openWorktree")!.click());
-  expect(vscodeApi.postMessage.mock.lastCall![0]).toMatchObject({
-    command: "repositoryAction",
-    repo: MAIN,
-    action: { kind: "openWorktree", path: LINKED }
-  });
+  expect(actions()).toEqual([{ repo: MAIN, action: { kind: "openWorktree", path: LINKED } }]);
 });
 
 it("follows the worktree shown: from a linked one, the main worktree can be opened", () => {

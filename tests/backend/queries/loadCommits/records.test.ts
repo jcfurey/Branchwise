@@ -15,7 +15,6 @@ const input = {
   branchName: "",
   maxCommits: 300,
   showRemoteBranches: true,
-  hard: true,
   dateType: "Author Date" as const,
   showUncommittedChanges: false
 };

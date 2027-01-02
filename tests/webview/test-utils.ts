@@ -1,11 +1,13 @@
-import type { GraphQueryCommand, QueryRequest } from "@/backend/types";
-import type { LocalizedStrings } from "@/old-extension/l10n/webviewL10n";
+import type { LocalizedStrings } from "@/strings/webview";
 import type { WebviewConfig } from "@/types";
-import { initDispatcher } from "@/webview/lib/dispatcher";
-import { rpcClient } from "@/webview/lib/rpc/rpc-client";
+import { selectRepo } from "@/webview/lib/actions";
+import { receiveNotification } from "@/webview/lib/notifications";
+import { resetRepositoryState } from "@/webview/lib/repository-actions";
+import { rpcClient } from "@/webview/lib/rpc-client";
+import { selectedRepo } from "@/webview/lib/stores";
 import { initializeWebviewConfig } from "@/webview/lib/webview-config";
 
-import { vscodeApi } from "@tests/webview/setup";
+import { latest, refuse } from "@tests/webview/protocol";
 
 /**
  * The settings every page under test starts with. One object for the whole module graph, left
@@ -45,31 +47,11 @@ const keyNames = new Proxy(
 ) as LocalizedStrings;
 
 /**
- * The most recent graph query of kind `command` that the page posted, as the very object it
- * posted. Throws when the page has posted none since the mock's record was last cleared.
+ * Prepare the page for a test: give it its settings and its strings, and start handling what its
+ * host sends. The settings can be given only once per module graph, so a file calls this once, at
+ * its top level or in `beforeAll`. `protocol.ts` has what a test needs to play the host.
  */
-export function latestGraphRequest<K extends GraphQueryCommand>(
-  command: K
-): Extract<QueryRequest, { command: K }> {
-  const posted: Array<{ command?: unknown }> = vscodeApi.postMessage.mock.calls.map(
-    (call) => call[0]
-  );
-  const matching = posted.filter((message) => message.command === command);
-  const latest = matching.at(-1);
-  if (latest === undefined) {
-    throw new Error(`No ${command} request was sent`);
-  }
-  return latest as Extract<QueryRequest, { command: K }>;
-}
-
-/**
- * Prepare the page for a test: give it its settings and its strings and, when asked, start
- * handling the messages the extension sends. The settings can be given only once per module graph,
- * so a file calls this once, at its top level or in `beforeAll`.
- */
-export function setupWebviewTest({
-  dispatchMessages = false
-}: { dispatchMessages?: boolean } = {}): void {
+export function setupWebviewTest(): void {
   initializeWebviewConfig(settings);
   Object.defineProperty(window, "l10n", {
     value: keyNames,
@@ -77,8 +59,18 @@ export function setupWebviewTest({
     enumerable: false,
     writable: false
   });
-  if (dispatchMessages) {
-    rpcClient.init();
-    initDispatcher();
-  }
+  rpcClient.init(receiveNotification);
+}
+
+/**
+ * Give up the graph's reads that an earlier test left unanswered, so that the page does not stop
+ * them in the next. Call it before the stores are set and the record of messages is cleared.
+ */
+export function dropReads(): void {
+  selectedRepo.value = undefined;
+  // Choosing a repository stops the reads for the one before, and starts two of its own.
+  selectRepo("/between-tests");
+  selectedRepo.value = undefined;
+  refuse(latest("git.branches"), "given up");
+  resetRepositoryState();
 }

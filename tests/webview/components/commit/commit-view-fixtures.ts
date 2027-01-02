@@ -1,7 +1,7 @@
 import { vi } from "vitest";
 
 import type { HistoryEntry } from "@/backend/types";
-import type { LocalizedStrings } from "@/old-extension/l10n/webviewL10n";
+import type { LocalizedStrings } from "@/strings/webview";
 import type { WebviewConfig } from "@/types";
 import type { TableRows } from "@/webview/components/commit/CommitRow";
 import { getWebviewConfig, updateWebviewConfig } from "@/webview/lib/webview-config";

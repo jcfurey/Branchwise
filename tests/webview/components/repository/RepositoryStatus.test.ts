@@ -8,6 +8,7 @@ import { RepositoryStatus } from "@/webview/components/repository/RepositoryStat
 import { repositoryState, repositoryStateError } from "@/webview/lib/repository-actions";
 import { selectedRepo } from "@/webview/lib/stores";
 
+import { paramsOf } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -118,16 +119,10 @@ describe("the actions beside the checked-out branch", () => {
     show(state({ name: "topic", ahead: 1, behind: 1 }, { head: "topic" }));
 
     click("pullBranch…");
-    expect(vscodeApi.postMessage.mock.lastCall![0]).toMatchObject({
-      command: "loadRemotes",
-      repo: REPO
-    });
+    expect(paramsOf("git.remotes")).toEqual([{ repo: REPO, branchName: "topic" }]);
     vscodeApi.postMessage.mockClear();
     click("pushBranch…");
-    expect(vscodeApi.postMessage.mock.lastCall![0]).toMatchObject({
-      command: "loadRemotes",
-      repo: REPO
-    });
+    expect(paramsOf("git.remotes")).toEqual([{ repo: REPO, branchName: "topic" }]);
   });
 });
 

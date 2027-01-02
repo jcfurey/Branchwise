@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 
 import { Button } from "@/webview/components/ui/Button";
 import { Icon } from "@/webview/components/ui/Icons";
-import { rpcClient } from "@/webview/lib/rpc/rpc-client";
+import { rpcClient } from "@/webview/lib/rpc-client";
 
 /** `template` with its `{0}` replaced by `reason` as it is: a function replacement expands no `$`. */
 function fill(template: string, reason: string) {

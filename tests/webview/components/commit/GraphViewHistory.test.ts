@@ -14,6 +14,7 @@ import { repositoryRevision } from "@/webview/lib/repository-actions";
 import * as stores from "@/webview/lib/stores";
 import type { BranchDisplay } from "@/webview/types";
 
+import { answerQuery, latestQuery, refuse, sentQueries } from "@tests/webview/protocol";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
 import {
@@ -21,11 +22,8 @@ import {
   chain,
   click,
   hideGraphView,
-  lastQuery,
-  reply,
   replyWithPage,
   resetGraphView,
-  sentQueries,
   showGraphView,
   view,
   withEnglish
@@ -60,11 +58,11 @@ describe("the history status view", () => {
 
     expect(spinnerOnly()).toBe(true);
     expect(sentQueries("history")).toHaveLength(1);
-    expect(lastQuery("history").query.filter.text).toBe("x");
+    expect(latestQuery("history").params.query.filter.text).toBe("x");
     // Nothing to retry while the page is still on its way.
     expect(buttonNamed("retry")).toBeUndefined();
 
-    reply(lastQuery("history"), { error: "boom" });
+    act(() => refuse(latestQuery("history"), "boom"));
     expect(view().querySelector("main [role=alert]")?.textContent).toBe("boom");
     expect(view().querySelector("[data-graph-error]")).toBeNull();
     const main = view().querySelector("main")!;
@@ -96,14 +94,14 @@ describe("the history status view", () => {
     expect(view().querySelectorAll("tr[data-commit-hash]")).toHaveLength(2);
     expect(buttonNamed("retry")).toBeUndefined();
 
-    reply(lastQuery("history"), { error: "bad revision" });
+    act(() => refuse(latestQuery("history"), "bad revision"));
     expect(view().querySelector("table")).toBeNull();
     expect(view().querySelector("[role=alert]")?.textContent).toBe("bad revision");
   });
 
   it("ignores graph errors while a search is shown", () => {
     search({ text: "needle" });
-    stores.graphErrors.value = { loadCommits: "graph broke" };
+    stores.graphErrors.value = { commits: "graph broke" };
     showGraphView();
     replyWithPage(chain("hit"));
     expect(view().querySelector("[data-graph-error]")).toBeNull();
@@ -125,7 +123,7 @@ describe("the history query", () => {
     stores.selectedBranch.value = "feature";
     search({ text: "needle" });
     showGraphView();
-    expect(lastQuery("history").query).toEqual({
+    expect(latestQuery("history").params.query).toEqual({
       kind: "history",
       showRemoteBranches: true,
       hiddenRemotes: [],
@@ -145,7 +143,7 @@ describe("the history query", () => {
     stores.selectedBranch.value = branch;
     search({ text: "t", revision });
     showGraphView();
-    expect(lastQuery("history").query.filter.revision).toBe(expected);
+    expect(latestQuery("history").params.query.filter.revision).toBe(expected);
   });
 
   it("starts a line history where its lines were counted, whatever branch is shown", () => {
@@ -153,7 +151,10 @@ describe("the history query", () => {
     stores.selectedBranch.value = "feature";
     search({ path: "a.ts", lines: "2,4" });
     showGraphView();
-    expect(lastQuery("history").query.filter).toMatchObject({ lines: "2,4", revision: "" });
+    expect(latestQuery("history").params.query.filter).toMatchObject({
+      lines: "2,4",
+      revision: ""
+    });
   });
 });
 
@@ -219,7 +220,7 @@ describe("history pages", () => {
     click("nextPage");
     expect(historyOffset.value).toBe(100);
     expect(selectedCommits.value).toEqual([]);
-    expect(lastQuery("history").query.offset).toBe(100);
+    expect(latestQuery("history").params.query.offset).toBe(100);
     expect(spinnerOnly()).toBe(true);
 
     replyWithPage(chain("third"));
@@ -251,7 +252,7 @@ describe("history pages", () => {
     stores.selectedBranch.value = "feature";
     search({ text: "fix.*parser", author: "ann", path: "src", regex: true });
     showGraphView();
-    expect(lastQuery("history").query.filter.revision).toBe("refs/heads/feature");
+    expect(latestQuery("history").params.query.filter.revision).toBe("refs/heads/feature");
     replyWithPage([]);
     const offered = () =>
       [...view().querySelectorAll<HTMLButtonElement>("[data-no-matches] button")].map(
@@ -280,7 +281,7 @@ describe("history pages", () => {
 
     click("searchAllBranches");
     expect(stores.selectedBranch.value).toBe("*");
-    expect(lastQuery("history").query.filter).toMatchObject({
+    expect(latestQuery("history").params.query.filter).toMatchObject({
       revision: "",
       changes: "fix.*parser"
     });
@@ -303,16 +304,16 @@ describe("branches and tags matching the search", () => {
   it("lists them above the results, each opening the history at it", () => {
     search({ text: "rel", author: "ann" });
     showGraphView();
-    reply(lastQuery("history"), {
-      data: {
+    act(() =>
+      answerQuery(latestQuery("history"), {
         kind: "history",
         page: {
           entries: chain("found"),
           more: false,
           refs: ["refs/tags/release-1", "refs/remotes/origin/release"]
         }
-      }
-    });
+      })
+    );
     const chips = [...view().querySelectorAll<HTMLButtonElement>("button[title^='refs/']")];
     expect(chips.map((chip) => [chip.textContent, chip.title])).toStrictEqual([
       ["release-1", "refs/tags/release-1"],

@@ -2,7 +2,6 @@ import { batch, effect, signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 
 import type {
-  QueryResult,
   RepositoryAction,
   RepositoryQuery,
   RepositoryQueryData,
@@ -16,14 +15,14 @@ import {
   openRunningDialog,
   refresh
 } from "@/webview/lib/actions";
-import { sendRemoteAction } from "@/webview/lib/remote-actions";
+import { startAction } from "@/webview/lib/remote-actions";
+import { rpcClient, type RpcCall } from "@/webview/lib/rpc-client";
 import { dialog, headBranch, selectedRepo } from "@/webview/lib/stores";
-import { vscode } from "@/webview/lib/vscode";
 import { requestWorktreeChanges } from "@/webview/lib/worktrees";
 import type { DialogState } from "@/webview/types";
 import { sameData } from "@/webview/utils/sameData";
 
-// Every `repositoryQuery` the page makes starts and ends here. There are three kinds of read:
+// Every `git.query` the page makes starts and ends here. There are three kinds of read:
 // panel reads, owned by a component that disposes them; the one read of the repository state
 // shown around the graph; and the one read a loading dialog waits for. This module is in import
 // cycles with `actions.ts` and `remote-actions.tsx`, so its top level only creates stores and
@@ -63,63 +62,25 @@ export function readFailedSinceRefresh(): boolean {
   return failedAt === repositoryRevision.peek();
 }
 
-type Answer = QueryResult<"repositoryQuery">;
+/** The read of `repositoryState` under way. */
+let stateRead:
+  | {
+      call: RpcCall;
+      /** Only files in the work tree are said to have changed since the state shown. */
+      filesOnly: boolean;
+    }
+  | undefined;
+/** The read that the loading dialog `owner` waits for. Anything else showing abandons it. */
+let dialogRead: { call: RpcCall; repo: string; owner: DialogState | null } | undefined;
 
-type PanelRead = {
-  repo: string;
-  /** Delivered even after the user moves to another repository. */
-  detached: boolean;
-  /** The repository on screen when the read was made, which may not be `repo`. */
-  shownRepo: string | undefined;
-  receive: (data: RepositoryQueryData | null, error: string | null) => void;
-};
-
-type OpenRead = { repo: string; requestId: string };
-
-type StateRead = OpenRead & {
-  /** Only files in the work tree are said to have changed since the state shown. */
-  filesOnly: boolean;
-};
-
-type DialogRead = OpenRead & {
-  /** The loading dialog; the read is abandoned once anything else is showing. */
-  owner: DialogState | null;
-  callback: (data: RepositoryQueryData) => void;
-  /** The title of the dialog the read opens, which a refusal is shown under. */
-  opening: string | undefined;
-};
-
-/** One sequence for every prefix, so no number is used twice. */
-let requestCount = 0;
-const panelReads = new Map<string, PanelRead>();
-let stateRead: StateRead | undefined;
-let dialogRead: DialogRead | undefined;
-
-function newRequestId(kind: "panel" | "state" | "query" | "action") {
-  requestCount += 1;
-  return `repository-${kind}-${requestCount}`;
+function dropStateRead() {
+  stateRead?.call.drop();
+  stateRead = undefined;
 }
 
-function postRead(repo: string, requestId: string, query: RepositoryQuery) {
-  vscode.postMessage({ command: "repositoryQuery", repo, requestId, query });
-}
-
-function postCancel({ repo, requestId }: OpenRead) {
-  vscode.postMessage({ command: "cancelRepositoryQuery", repo, requestId });
-}
-
-function cancelStateRead() {
-  if (stateRead !== undefined) {
-    postCancel(stateRead);
-    stateRead = undefined;
-  }
-}
-
-function cancelDialogRead() {
-  if (dialogRead !== undefined) {
-    postCancel(dialogRead);
-    dialogRead = undefined;
-  }
+function dropDialogRead() {
+  dialogRead?.call.drop();
+  dialogRead = undefined;
 }
 
 // Closing or replacing the loading dialog, or moving to another repository, gives up its read.
@@ -128,7 +89,7 @@ effect(() => {
   const shown = dialog.value;
   const repo = selectedRepo.value;
   if (dialogRead !== undefined && (dialogRead.owner !== shown || dialogRead.repo !== repo)) {
-    cancelDialogRead();
+    dropDialogRead();
   }
 });
 
@@ -197,14 +158,14 @@ export function requestPanelQuery(
   if (repo === undefined) {
     return () => {};
   }
-  const requestId = newRequestId("panel");
-  panelReads.set(requestId, { repo, detached, shownRepo: selectedRepo.value, receive });
-  postRead(repo, requestId, query);
-  return () => {
-    if (panelReads.delete(requestId)) {
-      postCancel({ repo, requestId });
+  const shownRepo = selectedRepo.value;
+  const read = rpcClient.call("git.query", { repo, query }, ({ result, error }) => {
+    // `repo` may not be the one on screen; what matters is whether the user has moved on.
+    if (detached || selectedRepo.value === shownRepo) {
+      receive(result, error?.message ?? null);
     }
-  };
+  });
+  return read.drop;
 }
 
 /**
@@ -219,7 +180,7 @@ export function checkedOutName(): string {
 
 /** Forget the loaded state, as when another repository is selected. */
 export function resetRepositoryState(): void {
-  cancelStateRead();
+  dropStateRead();
   batch(() => {
     repositoryStateError.value = null;
     repositoryState.value = null;
@@ -231,9 +192,18 @@ function readState(filesOnly: boolean) {
   if (repo === undefined) {
     return;
   }
-  cancelStateRead();
-  stateRead = { repo, requestId: newRequestId("state"), filesOnly };
-  postRead(repo, stateRead.requestId, { kind: "state" });
+  dropStateRead();
+  const call = rpcClient.call(
+    "git.query",
+    { repo, query: { kind: "state" } },
+    ({ result, error }) => {
+      stateRead = undefined;
+      if (repo === selectedRepo.value) {
+        receiveState(result, error?.message ?? null, filesOnly);
+      }
+    }
+  );
+  stateRead = { call, filesOnly };
 }
 
 /** Load the selected repository's state again. What is shown stays until the answer. */
@@ -274,38 +244,35 @@ export function requestRepositoryQuery(
   }
   // Only one loading dialog can show, so an earlier read is over. Cancelling it here, and not
   // only through the watch, keeps the cancel even when the caller is inside a batch.
-  cancelDialogRead();
+  dropDialogRead();
   openRunningDialog(window.l10n.loadingRepository);
-  const requestId = newRequestId("query");
-  dialogRead = { repo, requestId, owner: dialog.value, callback, opening };
-  postRead(repo, requestId, query);
+  const owner = dialog.value;
+  const call = rpcClient.call("git.query", { repo, query }, ({ result, error }) => {
+    dialogRead = undefined;
+    // The watch gives the read up in both cases, but not before the end of a batch.
+    if (repo !== selectedRepo.value || owner !== dialog.value) {
+      return;
+    }
+    if (error !== null) {
+      openErrorDialog(opening ?? window.l10n.unableToLoadRepository, error.message);
+      return;
+    }
+    closeDialog();
+    callback(result);
+  });
+  dialogRead = { call, repo, owner };
 }
 
-function answerPanel(read: PanelRead, message: Answer) {
-  // An answer naming another repository is not this read's; keep waiting for the real one.
-  if (message.repo !== read.repo) {
-    return;
-  }
-  panelReads.delete(message.requestId);
-  if (read.detached || selectedRepo.value === read.shownRepo) {
-    read.receive(message.data, message.status);
-  }
-}
-
-function answerState(message: Answer, filesOnly: boolean) {
-  stateRead = undefined;
-  if (message.repo !== selectedRepo.value) {
-    return;
-  }
-  const { data, status } = message;
+/** Show the state that was read, or why it could not be. */
+function receiveState(data: RepositoryQueryData | null, error: string | null, filesOnly: boolean) {
   const state = data?.kind === "state" ? data.state : null;
   const shown = repositoryState.peek();
   batch(() => {
-    repositoryStateError.value = status;
+    repositoryStateError.value = error;
     if (state === null) {
       // A read that failed leaves what was read before on show, under the error: one passing
       // failure must not empty the Branches pane. A new repository starts from nothing anyway.
-      if (status === null) {
+      if (error === null) {
         repositoryState.value = null;
       }
     } else if (shown === null || !sameData(shown, state)) {
@@ -322,41 +289,6 @@ function answerState(message: Answer, filesOnly: boolean) {
   requestWorktreeChanges(repositoryState.peek());
 }
 
-function answerDialog(read: DialogRead, message: Answer) {
-  if (message.repo !== selectedRepo.value) {
-    dialogRead = undefined;
-    return;
-  }
-  if (message.repo !== read.repo || dialog.value !== read.owner) {
-    return;
-  }
-  dialogRead = undefined;
-  if (message.status !== null || message.data === null) {
-    // Without a reason to show, only the general title says what went wrong.
-    const title =
-      message.status !== null && read.opening !== undefined
-        ? read.opening
-        : window.l10n.unableToLoadRepository;
-    openErrorDialog(title, message.status);
-    return;
-  }
-  closeDialog();
-  read.callback(message.data);
-}
-
-/** Route an answer from the extension to the read that asked for it. */
-export function handleRepositoryQuery(message: Answer): void {
-  const { requestId } = message;
-  const panel = panelReads.get(requestId);
-  if (panel !== undefined) {
-    answerPanel(panel, message);
-  } else if (stateRead?.requestId === requestId) {
-    answerState(message, stateRead.filesOnly);
-  } else if (dialogRead?.requestId === requestId) {
-    answerDialog(dialogRead, message);
-  }
-}
-
 /**
  * Run a Git action through Git Activity, in the selected repository unless `repo` says.
  * `onComplete` hears how it ended before the running dialog closes; a dialog it opens stays.
@@ -369,16 +301,11 @@ export function sendRepositoryAction(
   if (repo === undefined) {
     return;
   }
-  sendRemoteAction(
-    { command: "repositoryAction", requestId: newRequestId("action"), action },
-    repo,
-    window.l10n.runningGitAction,
-    {
-      background: runsInBackground(action),
-      otherRepo: reachesOtherRepo(action),
-      ...(onComplete === undefined ? {} : { onComplete })
-    }
-  );
+  startAction(action, repo, {
+    background: runsInBackground(action),
+    otherRepo: reachesOtherRepo(action),
+    ...(onComplete === undefined ? {} : { onComplete })
+  });
 }
 
 /** Ask before running `action`. The repository is fixed now, not when the user confirms. */

@@ -1,140 +1,166 @@
 // @vitest-environment jsdom
-
 import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import type { FileRestorePlan, RepositoryAction } from "@/backend/types";
 import { openActivity } from "@/webview/components/history/ActivityView";
+import { Dialog } from "@/webview/components/ui/Dialog";
 import { closeDialog, openErrorDialog } from "@/webview/lib/actions";
 import { activity } from "@/webview/lib/activity";
-import { handleActionResult } from "@/webview/lib/handler/action-result";
+import { openRemoteAction, startAction } from "@/webview/lib/remote-actions";
+import { dialog, selectedRepo } from "@/webview/lib/stores";
 import { backgroundAction } from "@/webview/lib/workspace-actions";
 
+import { answer, isCancelled, latest, posted, refuse, settle } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
-let remote: typeof import("@/webview/lib/remote-actions");
-let stores: typeof import("@/webview/lib/stores");
-let Dialog: typeof import("@/webview/components/ui/Dialog").Dialog;
+const STOPPED = "The Git operation was cancelled.";
 
-beforeAll(async () => {
-  setupWebviewTest();
-  remote = await import("@/webview/lib/remote-actions");
-  stores = await import("@/webview/lib/stores");
-  Dialog = (await import("@/webview/components/ui/Dialog")).Dialog;
-});
+beforeAll(setupWebviewTest);
 
 beforeEach(() => {
   vscodeApi.postMessage.mockClear();
-  stores.dialog.value = null;
-  stores.selectedRepo.value = "/repo";
+  dialog.value = null;
+  selectedRepo.value = "/repo";
 });
 
+/** The running dialog on screen. Anything else there fails the test. */
 function running() {
-  const state = stores.dialog.value;
+  const state = dialog.value;
   if (state?.kind !== "running") {
     throw new Error("no running dialog");
   }
   return state;
 }
 
-it.each([
-  { command: "pushTag", tagName: "v1", remote: "origin" },
-  { command: "fetchRemote", remote: null, prune: false },
-  {
-    command: "repositoryAction",
-    action: {
+const sync = (operation: "pull" | "push"): RepositoryAction => ({
+  kind: "sync",
+  operation,
+  plan: {
+    branch: "main",
+    remote: "origin",
+    remoteBranch: "main",
+    local: "a".repeat(40),
+    remoteHead: "b".repeat(40),
+    ahead: 1,
+    behind: 0,
+    canFastForward: false
+  },
+  setUpstream: false,
+  force: false
+});
+const submodule = (operation: "initialize" | "update" | "sync"): RepositoryAction => ({
+  kind: "submodule",
+  operation,
+  path: "lib",
+  recorded: "a".repeat(40)
+});
+const addRemote = (fetch: boolean): RepositoryAction => ({
+  kind: "addRemote",
+  name: "fork",
+  url: "https://example.test/fork.git",
+  fetch
+});
+const fetchAll: RepositoryAction = { kind: "fetchRemote", remote: null, prune: false };
+const deleteTag: RepositoryAction = { kind: "deleteTag", tagName: "v1" };
+
+it.each<[string, RepositoryAction]>([
+  ["pushTag", { kind: "pushTag", tagName: "v1", remote: "origin" }],
+  ["fetchRemote", fetchAll],
+  ["fetch", { kind: "fetch", remote: "origin" }],
+  [
+    "deleteRemoteRef",
+    {
       kind: "deleteRemoteRef",
       remote: "origin",
       name: "x",
       refType: "branch",
       expectedRemoteHash: "a".repeat(40)
     }
-  },
-  ...(["initialize", "update"] as const).map((operation) => ({
-    command: "repositoryAction" as const,
-    action: { kind: "submodule", operation, path: "lib" }
-  }))
-] as const)("offers to stop the network action $command", (command) => {
-  remote.sendRemoteAction({ ...command, requestId: "network" } as never, "/repo", "Running");
+  ],
+  [
+    "checkoutBranch, which fetches first",
+    { kind: "checkoutBranch", branchName: "x", remoteBranch: "origin/x", fetch: true }
+  ],
+  ["addRemote, which then fetches", addRemote(true)],
+  ["sync, as a push", sync("push")],
+  ["submodule, to initialize", submodule("initialize")],
+  ["submodule, to update", submodule("update")]
+])("offers to stop the network action %s", (_, action) => {
+  startAction(action, "/repo");
+  const request = latest("git.action");
+  expect(isCancelled(request)).toBe(false);
+
   running().onCancel!();
-  expect(vscodeApi.postMessage).toHaveBeenLastCalledWith({
-    command: "cancelAction",
-    repo: "/repo",
-    requestId: "network"
-  });
+
+  expect(posted()).toEqual([request, { kind: "rpc.cancel", id: request.id }]);
+  // The dialog stays until the host says how the action ended.
+  expect(dialog.value?.kind).toBe("running");
+  refuse(request, STOPPED, "cancelled");
+  expect(dialog.value).toMatchObject({ kind: "error", reason: STOPPED });
+  expect(activity.value[0]).toMatchObject({ error: STOPPED });
 });
 
-it.each([
-  { command: "resetToCommit", commitHash: "c".repeat(40), resetMode: "hard" },
+it.each<[string, RepositoryAction]>([
+  ["resetToCommit", { kind: "resetToCommit", commitHash: "c".repeat(40), resetMode: "hard" }],
+  ["deleteTag", deleteTag],
+  ["checkoutBranch", { kind: "checkoutBranch", branchName: "x", remoteBranch: null }],
+  [
+    "checkoutBranch, without a fetch",
+    { kind: "checkoutBranch", branchName: "x", remoteBranch: "origin/x", fetch: false }
+  ],
+  ["addRemote", addRemote(false)],
+  ["sync, as a pull, which fetched before", sync("pull")],
   // This one only copies addresses from .gitmodules into the configuration.
-  { command: "repositoryAction", action: { kind: "submodule", operation: "sync", path: "lib" } }
-])("does not offer to stop the local action $command", (command) => {
-  remote.sendRemoteAction({ ...command, requestId: "local" } as never, "/repo", "Running");
+  ["submodule, to sync", submodule("sync")]
+])("does not offer to stop the local action %s", (_, action) => {
+  startAction(action, "/repo");
   expect(running().onCancel).toBeUndefined();
+  expect(activity.value[0]!.onCancel).toBeUndefined();
 });
 
 describe("the fetch of a pull", () => {
-  const STOPPED = "The Git operation was cancelled.";
-
   /** Choose what to pull, which fetches it; returns the fetch the page sent. */
   function pull() {
-    remote.openRemoteAction("pull", "main");
-    const asked = vscodeApi.postMessage.mock.lastCall![0];
-    remote.handleLoadRemotes({
-      repo: "/repo",
-      requestId: asked.requestId,
+    openRemoteAction("pull", "main");
+    answer(latest("git.remotes"), {
       remotes: ["origin"],
       upstream: { remote: "origin", branchName: "main" },
-      pushRemote: null,
-      status: null
+      pushRemote: null
     });
-    const form = stores.dialog.value;
+    const form = dialog.value;
     if (form?.kind !== "form") {
       throw new Error("no form");
     }
     form.onSubmit(["origin", "main"]);
-    const sent = vscodeApi.postMessage.mock.lastCall![0];
-    expect(sent).toMatchObject({
-      command: "repositoryAction",
-      repo: "/repo",
-      action: { kind: "fetch", remote: "origin" }
-    });
-    return sent;
+    const request = latest("git.action");
+    expect(request.params).toEqual({ repo: "/repo", action: { kind: "fetch", remote: "origin" } });
+    return request;
   }
-  const answer = (sent: { repo: string; requestId: string }, status: string | null) =>
-    handleActionResult({
-      command: "repositoryAction",
-      repo: sent.repo,
-      requestId: sent.requestId,
-      status
-    });
 
   it("can be stopped, and then shows why nothing is pulled", () => {
-    const sent = pull();
+    const request = pull();
     expect(running()).toMatchObject({ detail: "/repo\norigin", started: expect.any(Number) });
     running().onCancel!();
-    expect(vscodeApi.postMessage).toHaveBeenLastCalledWith({
-      command: "cancelAction",
-      repo: "/repo",
-      requestId: sent.requestId
-    });
+    expect(isCancelled(request)).toBe(true);
 
-    answer(sent, STOPPED);
-    expect(stores.dialog.value).toMatchObject({ kind: "error", reason: STOPPED });
+    refuse(request, STOPPED, "cancelled");
+    expect(dialog.value).toMatchObject({ kind: "error", reason: STOPPED });
   });
 
   it("opens no review once its dialog was hidden, and keeps a failure for later", () => {
     const done = pull();
     closeDialog();
-    answer(done, null);
-    expect(stores.dialog.value).toBeNull();
+    settle(done, null);
+    expect(dialog.value).toBeNull();
 
     const failed = pull();
     openErrorDialog("something newer");
-    const newer = stores.dialog.value;
-    answer(failed, "offline");
-    expect(stores.dialog.value).toBe(newer);
+    const newer = dialog.value;
+    settle(failed, "offline");
+    expect(dialog.value).toBe(newer);
     expect(activity.value[0]).toMatchObject({ error: "offline", unseen: true });
   });
 });
@@ -151,23 +177,6 @@ describe("Git Activity", () => {
     act(() => render(null, container));
     container.remove();
   });
-  const syncElsewhere = (operation: "pull" | "push") =>
-    backgroundAction("/elsewhere", {
-      kind: "sync",
-      operation,
-      plan: {
-        branch: "main",
-        remote: "origin",
-        remoteBranch: "main",
-        local: "a".repeat(40),
-        remoteHead: "b".repeat(40),
-        ahead: 1,
-        behind: 0,
-        canFastForward: false
-      },
-      setUpstream: false,
-      force: false
-    });
   const stopButtons = () =>
     [...container.querySelectorAll("button")].filter(
       (button) => button.textContent === "cancelOperation"
@@ -177,10 +186,7 @@ describe("Git Activity", () => {
     [
       "a fetch whose dialog was hidden",
       () => {
-        remote.sendRemoteAction(
-          { command: "fetchRemote", remote: null, prune: false, requestId: "hidden" },
-          "/repo"
-        );
+        startAction(fetchAll, "/repo");
         closeDialog();
       }
     ],
@@ -188,34 +194,26 @@ describe("Git Activity", () => {
       "a fetch without a dialog, as in Fetch All",
       () => void backgroundAction("/elsewhere", { kind: "fetch", remote: null })
     ],
-    ["a push without a dialog, as in Push All", () => void syncElsewhere("push")]
+    [
+      "a push without a dialog, as in Push All",
+      () => void backgroundAction("/elsewhere", sync("push"))
+    ]
   ])("stops %s while it runs", (_, start) => {
     act(start);
-    const sent = vscodeApi.postMessage.mock.lastCall![0];
+    const request = latest("git.action");
     act(() => openActivity());
     expect(stopButtons()).toHaveLength(1);
     act(() => stopButtons()[0]!.click());
-    expect(vscodeApi.postMessage).toHaveBeenLastCalledWith({
-      command: "cancelAction",
-      repo: sent.repo,
-      requestId: sent.requestId
-    });
+    expect(posted().at(-1)).toEqual({ kind: "rpc.cancel", id: request.id });
 
-    act(() =>
-      handleActionResult({
-        command: sent.command,
-        repo: sent.repo,
-        requestId: sent.requestId,
-        status: "stopped"
-      })
-    );
+    act(() => refuse(request, "stopped", "cancelled"));
     expect(container.textContent).toContain("stopped");
     expect(stopButtons()).toHaveLength(0);
   });
 
   it("does not offer to stop a local action", () => {
     act(() => {
-      remote.sendRemoteAction({ command: "deleteTag", tagName: "v1", requestId: "tag" }, "/repo");
+      startAction(deleteTag, "/repo");
       openActivity();
     });
     expect(container.textContent).toContain("activityRunning");
@@ -224,7 +222,7 @@ describe("Git Activity", () => {
 
   it("does not offer to stop the fast-forwards of Pull All, which fetch nothing", () => {
     act(() => {
-      void syncElsewhere("pull");
+      void backgroundAction("/elsewhere", sync("pull"));
       openActivity();
     });
     expect(container.textContent).toContain("activityRunning");
@@ -237,36 +235,32 @@ it("shows Stop Git beside Hide only while a network action runs", () => {
   document.body.append(container);
   const buttons = () =>
     [...container.querySelectorAll("button")].map((button) => button.textContent);
-  remote.sendRemoteAction(
-    { command: "fetchRemote", remote: "origin", prune: false, requestId: "fetch" },
-    "/repo",
-    "Running"
-  );
+  startAction(fetchAll, "/repo");
+  const fetch = latest("git.action");
   act(() => render(h(Dialog, null), container));
   expect(buttons()).toEqual(["cancelOperation", "hideOperation"]);
-  act(() => {
-    remote.sendRemoteAction(
-      { command: "deleteTag", tagName: "v1", requestId: "tag" },
-      "/repo",
-      "Running"
-    );
-  });
+  act(() => container.querySelector("button")!.click());
+  expect(posted()).toEqual([fetch, { kind: "rpc.cancel", id: fetch.id }]);
+  act(() => startAction(deleteTag, "/repo"));
   expect(buttons()).toEqual(["hideOperation"]);
   act(() => render(null, container));
   container.remove();
 });
 
-it.each([
-  ["viewWorkingTreeFile", "openFileChanges"],
-  ["viewRangeFile", "compareRevisions"],
-  ["viewHistoricalFile", "openHistoricalFile"],
-  ["previewFileRestore", "restorePreview"]
-])("logs %s under its own activity title", (kind, title) => {
-  remote.sendRemoteAction(
-    { command: "repositoryAction", requestId: kind, action: { kind } } as never,
-    "/repo",
-    "Running",
-    { background: true }
-  );
-  expect(activity.value[0]).toMatchObject({ id: kind, title });
+const restorePlan: FileRestorePlan = {
+  source: "a",
+  sourcePath: "f",
+  destination: "f",
+  snapshot: "b",
+  dirty: false
+};
+
+it.each<[RepositoryAction, string]>([
+  [{ kind: "viewWorkingTreeFile", path: "f", group: "staged" }, "openFileChanges"],
+  [{ kind: "viewRangeFile", left: "a", right: "b", before: "f", after: "f" }, "compareRevisions"],
+  [{ kind: "viewHistoricalFile", hash: "a", path: "f" }, "openHistoricalFile"],
+  [{ kind: "previewFileRestore", plan: restorePlan }, "restorePreview"]
+])("logs $0.kind under its own activity title", (action, title) => {
+  startAction(action, "/repo", { background: true });
+  expect(activity.value[0]).toMatchObject({ repo: "/repo", title });
 });

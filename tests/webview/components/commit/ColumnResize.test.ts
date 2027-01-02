@@ -4,13 +4,12 @@ import { act } from "preact/test-utils";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { HistoryEntry } from "@/backend/types";
-import type { GitRepoState } from "@/types";
 import { CommitTable } from "@/webview/components/commit/CommitTable";
 import type { ColumnResize } from "@/webview/components/commit/useColumnResize";
 import { useColumnResize } from "@/webview/components/commit/useColumnResize";
-import { receiveRepoState } from "@/webview/lib/actions";
 import { columnWidths, repoStates, selectedRepo } from "@/webview/lib/stores";
 
+import { notify, paramsOf } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -65,11 +64,8 @@ const shown = () =>
   );
 const px = (...widths: Array<number>) => widths.map((width) => `${width}px`);
 const stored = (repo = "/repo") => repoStates.value[repo]?.columnWidths ?? null;
-const saves = () =>
-  vscodeApi.postMessage.mock.calls
-    .map(([message]) => message as { command: string; state?: Partial<GitRepoState> })
-    .filter((message) => message.command === "saveRepoState");
-const savedWidths = () => saves().map((message) => message.state?.columnWidths);
+const saves = () => paramsOf("repo.save");
+const savedWidths = () => saves().map(({ state }) => state.columnWidths);
 const listened = (spy: { mock: { calls: Array<Array<unknown>> } }) =>
   spy.mock.calls
     .map(([type]) => type)
@@ -201,9 +197,7 @@ describe("dragging a boundary", () => {
     const removed = vi.spyOn(window, "removeEventListener");
     release();
     expect(resize.resizing).toBe(false);
-    expect(saves()).toEqual([
-      { command: "saveRepoState", repo: "/repo", state: { columnWidths: [50, 100, 90, 80] } }
-    ]);
+    expect(saves()).toEqual([{ repo: "/repo", state: { columnWidths: [50, 100, 90, 80] } }]);
     expect(listened(removed).toSorted()).toEqual(["blur", "mousemove", "mouseup"]);
     move(300);
     release();
@@ -359,13 +353,7 @@ describe("dragging a boundary", () => {
     move(40);
     mount({ graphColumn: 120 });
     expect(shown()).toEqual(px(180, 100, 90, 80));
-    act(() =>
-      receiveRepoState({
-        command: "repoState",
-        repo: "/repo",
-        state: { columnWidths: [60, 60, 60, 60] }
-      })
-    );
+    act(() => notify("repo.state", { repo: "/repo", state: { columnWidths: [60, 60, 60, 60] } }));
     expect(shown()).toEqual(px(180, 100, 90, 80));
     move(41);
     expect(shown()).toEqual(px(181, 100, 90, 80));

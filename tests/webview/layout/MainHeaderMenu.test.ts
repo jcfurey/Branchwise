@@ -11,7 +11,7 @@ import { emptyFilter, historyFilter } from "@/webview/lib/navigation";
 import { repositoryState, resetRepositoryState } from "@/webview/lib/repository-actions";
 import * as stores from "@/webview/lib/stores";
 
-import { vscodeApi } from "@tests/webview/setup";
+import { actions, methods, paramsOf, posted } from "@tests/webview/protocol";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
 import { REPOS, headerButton, mount, resetHeader, unmount } from "./header-harness";
@@ -171,8 +171,7 @@ describe("the Settings & Tools menu", () => {
     mount();
     runEntry("showRemoteBranches");
     expect(stores.showRemoteBranch.value).toBe(false);
-    const sent = vscodeApi.postMessage.mock.calls.map(([message]) => message.command);
-    expect(sent).toEqual(expect.arrayContaining(["loadBranches", "saveRepoState"]));
+    expect(methods()).toEqual(expect.arrayContaining(["git.branches", "repo.save"]));
 
     expect(openTools().entries).toContainEqual(
       expect.objectContaining({ title: "showRemoteBranches", checked: false })
@@ -188,7 +187,7 @@ describe("the Settings & Tools menu", () => {
   ])("asks the extension to open %s", (title, method) => {
     mount();
     runEntry(title);
-    expect(vscodeApi.postMessage).toHaveBeenLastCalledWith({
+    expect(posted().at(-1)).toEqual({
       kind: "rpc.request",
       method,
       params: null,
@@ -228,13 +227,9 @@ describe("Undo", () => {
       closeContextMenu();
       first!.onClick();
     });
-    expect(vscodeApi.postMessage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        command: "repositoryAction",
-        repo: "/r/a",
-        action: { kind: "undoSafetyNet", id: "1700000000000-0" }
-      })
-    );
+    expect(actions()).toEqual([
+      { repo: "/r/a", action: { kind: "undoSafetyNet", id: "1700000000000-0" } }
+    ]);
   });
 
   it("names the action it would undo", () => {
@@ -263,7 +258,7 @@ describe("Go to", () => {
   it("asks the extension for the picker of the selected repository", () => {
     mount();
     runEntry("goTo…");
-    expect(vscodeApi.postMessage).toHaveBeenLastCalledWith({
+    expect(posted().at(-1)).toEqual({
       kind: "rpc.request",
       method: "goTo.show",
       params: { repo: stores.selectedRepo.value },
@@ -358,11 +353,7 @@ describe("Columns", () => {
     });
 
     expect(stores.hiddenColumns.value).toEqual(["author"]);
-    expect(vscodeApi.postMessage).toHaveBeenCalledWith({
-      command: "saveRepoState",
-      repo: "/r/a",
-      state: { hiddenColumns: ["author"] }
-    });
+    expect(paramsOf("repo.save")).toEqual([{ repo: "/r/a", state: { hiddenColumns: ["author"] } }]);
     expect(stores.dialog.value).toBeNull();
   });
 });

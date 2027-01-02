@@ -2,13 +2,12 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { GitCommitNode, RepositoryQueryData } from "@/backend/types";
-import type { LocalizedStrings } from "@/old-extension/l10n/webviewL10n";
-import type { RequestMessage } from "@/types";
+import type { LocalizedStrings } from "@/strings/webview";
 import { commitMenu } from "@/webview/lib/menus";
 import { focusedCommit, historyFilter, pendingReveal } from "@/webview/lib/navigation";
-import { handleRepositoryQuery } from "@/webview/lib/repository-actions";
 import * as stores from "@/webview/lib/stores";
 
+import { answerQuery, latestQuery } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -74,16 +73,9 @@ describe("finding an equivalent commit", () => {
       .find((entry) => entry?.title === "findEquivalentCommit")!
       .onClick();
     expect(stores.dialog.value?.kind).toBe("running");
-    const sent = vscodeApi.postMessage.mock.calls
-      .map(([message]) => message as RequestMessage)
-      .find((message) => message.command === "repositoryQuery");
-    expect(sent).toMatchObject({ repo: REPO, query: { kind: "equivalentCommit", hash: OTHER } });
-    handleRepositoryQuery({
-      repo: REPO,
-      requestId: (sent as { requestId: string }).requestId,
-      data: { kind: "equivalentCommit", ...data },
-      status: null
-    });
+    const read = latestQuery("equivalentCommit");
+    expect(read.params).toMatchObject({ repo: REPO, query: { hash: OTHER } });
+    answerQuery(read, { kind: "equivalentCommit", ...data });
   }
 
   it("selects the commit of the checked-out branch that it finds", () => {

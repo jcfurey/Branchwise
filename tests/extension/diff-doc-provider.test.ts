@@ -9,7 +9,7 @@ import {
   DiffDocProvider,
   encodeDiffBlobUri,
   encodeDiffDocUri
-} from "@/old-extension/diffDocProvider";
+} from "@/extension/diff-doc-provider";
 
 import { git, makeRepo } from "@tests/backend/helpers";
 

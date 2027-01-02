@@ -1,9 +1,10 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
-import { runRepositoryAction } from "@/backend/actions/repository";
+import { type RepositoryEffect, runRepositoryAction } from "@/backend/actions/repository";
+import type { RepositoryAction } from "@/backend/types";
 import { muteGitRepoWatcher } from "@/extension/watchers/git-repo.watcher";
 
-import { legacyPage } from "@tests/extension/legacy-page";
+import { hostPage } from "@tests/extension/host-page";
 
 const editor = vi.hoisted(() => ({
   executeCommand: vi.fn(),
@@ -28,11 +29,7 @@ vi.mock("@/extension/workspace-scan", () => ({
   listRepos: vi.fn(),
   invalidateWorkspaceScan: vi.fn()
 }));
-vi.mock("@/extension/watchers/git-repo.watcher", () => ({
-  selectWatchedRepo: vi.fn(),
-  muteGitRepoWatcher: vi.fn(),
-  unmuteGitRepoWatcher: vi.fn()
-}));
+vi.mock("@/extension/watchers/git-repo.watcher");
 
 const HASH = "0123456789abcdef0123456789abcdef01234567";
 const BASE = "89abcdef0123456789abcdef0123456789abcdef";
@@ -45,23 +42,17 @@ const document = (path: string, commit: string) => ({
   query: `commit=${encodeURIComponent(commit)}&repo=%2Frepo`
 });
 
-/** Answer one repository action in /repo with `effect`, as its backend call would. */
+/** Run one action in /repo whose backend call produces `effect`, and say why it failed. */
 async function produce(
-  effect: unknown,
-  action: unknown = { kind: "viewCommitChanges", hash: HASH }
+  effect: RepositoryEffect,
+  action: RepositoryAction = { kind: "viewCommitChanges", hash: HASH }
 ) {
-  vi.mocked(runRepositoryAction).mockResolvedValueOnce(effect as never);
-  const page = legacyPage();
-  await page.send({ command: "repositoryAction", repo: "/repo", requestId: "all", action });
-  return page;
+  vi.mocked(runRepositoryAction).mockResolvedValueOnce(effect);
+  return hostPage().act("/repo", action);
 }
 
-beforeEach(() => {
-  vi.clearAllMocks();
-});
-
 it("opens a commit's files in one multi-file diff editor, with the documents single diffs use", async () => {
-  const page = await produce({
+  const failure = await produce({
     kind: "changes",
     title: "Changes in 01234567",
     files: [
@@ -85,9 +76,7 @@ it("opens a commit's files in one multi-file diff editor, with the documents sin
     ]
   );
   expect(editor.showInformationMessage).not.toHaveBeenCalled();
-  expect(page.received).toEqual([
-    { command: "repositoryAction", status: null, requestId: "all", repo: "/repo" }
-  ]);
+  expect(failure).toBeNull();
   // Opening editors holds no lock and leaves the repository watcher alone.
   expect(muteGitRepoWatcher).not.toHaveBeenCalled();
 });
@@ -125,7 +114,7 @@ it("falls back to the first file's diff, and says why, when VS Code cannot open 
       ? Promise.reject(new Error("command 'vscode.changes' not found"))
       : Promise.resolve()
   );
-  const page = await produce({
+  const failure = await produce({
     kind: "changes",
     title: "Changes in 01234567",
     files: [
@@ -144,28 +133,28 @@ it("falls back to the first file's diff, and says why, when VS Code cannot open 
   expect(editor.showInformationMessage).toHaveBeenCalledExactlyOnceWith(
     "VS Code could not show all the changes in one editor, so only the first file's changes are open: command 'vscode.changes' not found"
   );
-  expect(page.received).toEqual([expect.objectContaining({ status: null })]);
+  expect(failure).toBeNull();
   editor.executeCommand.mockReset();
 });
 
 it("says so when there is nothing to open", async () => {
-  const page = await produce({ kind: "changes", title: "Changes in 01234567", files: [] });
+  const failure = await produce({ kind: "changes", title: "Changes in 01234567", files: [] });
 
   expect(editor.executeCommand).not.toHaveBeenCalled();
   expect(editor.showInformationMessage).toHaveBeenCalledExactlyOnceWith(
     "There are no changed files to show."
   );
-  expect(page.received).toEqual([expect.objectContaining({ status: null })]);
+  expect(failure).toBeNull();
 });
 
 it("reports a failure when even the single diff cannot open", async () => {
   editor.executeCommand.mockRejectedValue(new Error("no editor"));
-  const page = await produce({
+  const failure = await produce({
     kind: "changes",
     title: "Changes in 01234567",
     files: [{ left: `${HASH}^`, right: HASH, before: "a.txt", after: "a.txt" }]
   });
 
-  expect(page.received).toEqual([expect.objectContaining({ status: "no editor" })]);
+  expect(failure).toBe("no editor");
   editor.executeCommand.mockReset();
 });

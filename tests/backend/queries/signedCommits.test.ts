@@ -125,7 +125,6 @@ describe("queries that read logs, in a repository whose logs show signatures", (
       branchName: "",
       maxCommits: 10,
       showRemoteBranches: true,
-      hard: false,
       dateType: "Author Date" as const,
       showUncommittedChanges: true
     };

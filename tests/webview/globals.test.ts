@@ -34,20 +34,20 @@ describe("the webview API", () => {
     expectTypeOf<keyof WebviewApi>().toEqualTypeOf<"getState" | "setState" | "postMessage">();
   });
 
-  it("posts requests of either protocol and nothing the extension sends", () => {
-    const ready = shaped<Outgoing>({ command: "viewReady" });
-    const init = shaped<Outgoing>({
-      kind: "rpc.request",
-      id: "1",
-      method: "git.init",
-      params: null
-    });
-    // @ts-expect-error: refresh travels the other way only.
-    shaped<Outgoing>({ command: "refresh" });
-    // @ts-expect-error: not a command at all.
-    shaped<Outgoing>({ command: "nope" });
+  it("posts requests and cancels, and nothing the extension sends", () => {
+    const request = { kind: "rpc.request", id: "1" } as const;
+    const init = shaped<Outgoing>({ ...request, method: "git.init", params: null });
+    const cancel = shaped<Outgoing>({ kind: "rpc.cancel", id: "1" });
+    // @ts-expect-error: a refresh travels the other way only.
+    shaped<Outgoing>({ kind: "rpc.notify", id: "1", name: "view.refresh", message: null });
+    // @ts-expect-error: an answer does too.
+    shaped<Outgoing>({ kind: "rpc.response", id: "1", success: true, result: null });
+    // @ts-expect-error: not a method at all.
+    shaped<Outgoing>({ ...request, method: "nope", params: null });
+    // @ts-expect-error: a method that needs no input is sent `null`.
+    shaped<Outgoing>({ ...request, method: "git.init" });
 
-    expect([ready, init]).toHaveLength(2);
+    expect([init, cancel]).toHaveLength(2);
   });
 
   it("returns saved state unchecked", () => {

@@ -3,11 +3,10 @@ import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { RepositoryQuery } from "@/backend/types";
 import { CommitTable } from "@/webview/components/commit/CommitTable";
 import { UNCOMMITTED_CHANGES } from "@/webview/constants";
 import { HOVER_CARD_DELAY, placeCard, pointerBox } from "@/webview/lib/hover-card";
-import { handleRepositoryQuery, repositoryRevision } from "@/webview/lib/repository-actions";
+import { repositoryRevision } from "@/webview/lib/repository-actions";
 import {
   contextMenu,
   dialog,
@@ -24,6 +23,7 @@ import {
   speak,
   stubResizeObserver
 } from "@tests/webview/components/commit/commit-view-fixtures";
+import { answerQuery, latestQuery } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -68,14 +68,6 @@ describe("placeCard", () => {
     expect(place).toMatchObject({ left: 8, top: 8 });
   });
 });
-
-type Posted = { command: string; repo: string; requestId: string; query?: RepositoryQuery };
-const reads = () =>
-  vscodeApi.postMessage.mock.calls
-    .map(([sent]) => sent as Posted)
-    .filter(
-      (message) => message.command === "repositoryQuery" && message.query?.kind === "commitStats"
-    );
 
 const FULL = "f".repeat(40);
 const COMMITS = [
@@ -167,22 +159,17 @@ describe("the commit card", () => {
   it("restarts a pending count when the repository changes while the card stays open", () => {
     mouse(message(FULL), "mouseover");
     wait(HOVER_CARD_DELAY);
-    const first = reads().at(-1)!;
+    const first = latestQuery("commitStats");
     act(() => {
       repositoryRevision.value++;
     });
-    const next = reads().at(-1)!;
-    expect(next.requestId).not.toBe(first.requestId);
-    expect(next.query).toEqual({ kind: "commitStats", hashes: [FULL] });
+    const next = latestQuery("commitStats");
+    expect(next.id).not.toBe(first.id);
+    expect(next.params).toEqual({ repo, query: { kind: "commitStats", hashes: [FULL] } });
     act(() =>
-      handleRepositoryQuery({
-        repo,
-        requestId: next.requestId,
-        data: {
-          kind: "commitStats",
-          stats: { [FULL]: { files: 2, additions: 1, deletions: 1, body: "", bodyCut: false } }
-        },
-        status: null
+      answerQuery(next, {
+        kind: "commitStats",
+        stats: { [FULL]: { files: 2, additions: 1, deletions: 1, body: "", bodyCut: false } }
       })
     );
     expect(field("changes")).toBe("+1 −1 2 files changed");
@@ -198,19 +185,14 @@ describe("the commit card", () => {
     expect(field("changes")).toBe("Counting changes…");
     expect(card()?.querySelector("[data-hover-body]")).toBeNull();
 
-    const read = reads().at(-1)!;
-    expect(read.query).toEqual({ kind: "commitStats", hashes: [FULL] });
+    const read = latestQuery("commitStats");
+    expect(read.params.query).toEqual({ kind: "commitStats", hashes: [FULL] });
     act(() =>
-      handleRepositoryQuery({
-        repo: read.repo,
-        requestId: read.requestId,
-        data: {
-          kind: "commitStats",
-          stats: {
-            [FULL]: { files: 4, additions: 12, deletions: 3, body: "Why\n\nHow", bodyCut: true }
-          }
-        },
-        status: null
+      answerQuery(read, {
+        kind: "commitStats",
+        stats: {
+          [FULL]: { files: 4, additions: 12, deletions: 3, body: "Why\n\nHow", bodyCut: true }
+        }
       })
     );
     expect(field("changes")).toBe("+12 −3 4 files changed");

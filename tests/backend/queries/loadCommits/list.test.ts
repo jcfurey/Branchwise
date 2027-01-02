@@ -18,7 +18,6 @@ const BASE: Request = {
   branchName: "",
   maxCommits: 300,
   showRemoteBranches: false,
-  hard: false,
   dateType: "Author Date",
   showUncommittedChanges: false
 };
@@ -137,17 +136,9 @@ describe("the graph of a clone with a side branch and a fetched remote commit", 
       commits: [sideEntry(), secondEntry(), initEntry()],
       head: ids.second,
       moreCommitsAvailable: false,
-      hard: false,
       uncommittedChanges: 0
     });
     expect(result.commits[2]!.date).toBeGreaterThan(0);
-  });
-
-  it("returns the request's hard flag unchanged", async () => {
-    const soft = await graph(repo);
-    const hard = await graph(repo, { hard: true });
-    expect(hard.hard).toBe(true);
-    expect({ ...hard, hard: false }).toStrictEqual(soft);
   });
 
   it("gives committer times for the commit date and author times otherwise", async () => {
@@ -243,7 +234,6 @@ describe("a detached HEAD that no branch or tag names", () => {
       ],
       head,
       moreCommitsAvailable: false,
-      hard: false,
       uncommittedChanges: 0
     });
   });
@@ -372,7 +362,6 @@ describe("a repository without commits", () => {
       commits: [],
       head: null,
       moreCommitsAvailable: false,
-      hard: false,
       uncommittedChanges: 0
     });
   });

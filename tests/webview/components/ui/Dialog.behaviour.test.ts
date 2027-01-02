@@ -13,7 +13,7 @@ import {
   openFormDialog,
   openRunningDialog
 } from "@/webview/lib/actions";
-import { rpcClient } from "@/webview/lib/rpc/rpc-client";
+import { rpcClient } from "@/webview/lib/rpc-client";
 import { dialog, selectedRepo } from "@/webview/lib/stores";
 import { useUnsavedWork } from "@/webview/lib/unsaved-work";
 import type { DialogInput, DialogState } from "@/webview/types";

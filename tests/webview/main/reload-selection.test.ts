@@ -3,9 +3,10 @@ import { afterAll, beforeEach, expect, it, vi } from "vitest";
 
 import type { GitRepo } from "@/types";
 
+import { notify } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 
-import { fakeExtension, initialized, notify, prepareShell, repo, scanned } from "./page-harness";
+import { fakeScans, prepareShell, repo, scanned } from "./page-harness";
 
 /** What the page saved with VS Code, which hands it to the page when it loads again. */
 let saved: unknown;
@@ -21,7 +22,7 @@ afterAll(() => vi.unstubAllGlobals());
 async function load(...repos: GitRepo[]) {
   vi.resetModules();
   prepareShell();
-  fakeExtension((method) => (method === "webview.initialize" ? initialized() : scanned(...repos)));
+  fakeScans(() => scanned(...repos));
   await import("@/webview/main");
   const { selectedRepo } = await import("@/webview/lib/stores");
   await vi.waitFor(() => expect(selectedRepo.value).toBeDefined());

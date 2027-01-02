@@ -52,7 +52,6 @@ it("hides thousands of remote branches with short command lines and the same gra
     maxCommits: 3000,
     showRemoteBranches: true,
     hiddenRemotes,
-    hard: true,
     dateType: "Author Date",
     showUncommittedChanges: false
   });

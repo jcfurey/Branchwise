@@ -5,17 +5,15 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { repositoryRevision } from "@/webview/lib/repository-actions";
 import * as stores from "@/webview/lib/stores";
 
+import { answerQuery, latestQuery, refuse, sentQueries } from "@tests/webview/protocol";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
 import {
   chain,
   click,
   hideGraphView,
-  lastQuery,
   relationOf,
-  reply,
   resetGraphView,
-  sentQueries,
   showGraphView,
   view,
   withEnglish
@@ -52,7 +50,7 @@ describe("the focus banner", () => {
   it("follows the branch-focus query through loading, answers, reloads, failures and pauses", () => {
     focusOn("main");
     showGraphView();
-    expect(lastQuery("branchFocus").query).toEqual({
+    expect(latestQuery("branchFocus").params.query).toEqual({
       kind: "branchFocus",
       branch: "main",
       hashes: ["tip", "base"]
@@ -62,7 +60,7 @@ describe("the focus banner", () => {
     expect(relationOf("tip")).toBe("normal");
 
     const focus = { kind: "branchFocus" as const, tip: "tip", direct: ["tip"], merged: ["base"] };
-    reply(lastQuery("branchFocus"), { data: focus });
+    act(() => answerQuery(latestQuery("branchFocus"), focus));
     expect(bannerTexts()).toEqual(["branchFocus", "focusDirectHint"]);
     expect(relationOf("tip")).toBe("direct");
     expect(relationOf("base")).toBe("merged");
@@ -72,7 +70,7 @@ describe("the focus banner", () => {
     expect(bannerTexts()[1]).toBe("loadingBranchFocus");
     expect(relationOf("tip")).toBe("normal");
 
-    reply(lastQuery("branchFocus"), { error: "cannot resolve main" });
+    act(() => refuse(latestQuery("branchFocus"), "cannot resolve main"));
     expect(bannerTexts()[1]).toBe("branchFocusUnavailable");
     expect(relationOf("tip")).toBe("normal");
 
@@ -80,7 +78,7 @@ describe("the focus banner", () => {
       stores.branchDisplay.value = "ancestors";
     });
     bump();
-    reply(lastQuery("branchFocus"), { data: focus });
+    act(() => answerQuery(latestQuery("branchFocus"), focus));
     expect(bannerTexts()[1]).toBe("focusAncestorsHint");
     // All ancestors keep their full colour, merged ones included.
     expect(relationOf("base")).toBe("direct");
@@ -142,7 +140,7 @@ describe("the focus banner", () => {
     stores.commitList.value = [{ ...chain("work")[0]!, hash: "*" }, ...chain("tip")];
     stores.commitHead.value = "tip";
     showGraphView();
-    expect(lastQuery("branchFocus").query.hashes).toEqual(["*", "tip"]);
+    expect(latestQuery("branchFocus").params.query.hashes).toEqual(["*", "tip"]);
   });
 });
 

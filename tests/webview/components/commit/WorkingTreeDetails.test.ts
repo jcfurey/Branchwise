@@ -3,13 +3,21 @@ import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
-import type { HistoryEntry, QueryRequest, WorkingTreeFile } from "@/backend/types";
+import type { HistoryEntry, WorkingTreeFile } from "@/backend/types";
 import { CommitTable } from "@/webview/components/commit/CommitTable";
-import { handleCommitDetails } from "@/webview/lib/handler/commit-details";
 import { focusedCommit, selectedCommits } from "@/webview/lib/navigation";
-import { handleRepositoryQuery } from "@/webview/lib/repository-actions";
 import { dialog, expandedCommit, selectedRepo, uncommittedChanges } from "@/webview/lib/stores";
 
+import {
+  actions,
+  answer,
+  answerQuery,
+  isCancelled,
+  latest,
+  latestQuery,
+  refuse,
+  sent
+} from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -31,26 +39,9 @@ const draw = () =>
     h(CommitTable, { commits: [dirty, commit], head: commit.hash, headBranch: "main" }),
     container
   );
-const request = () =>
-  vscodeApi.postMessage.mock.calls
-    .map(([message]) => message as QueryRequest)
-    .findLast(
-      (message) => message.command === "repositoryQuery" && message.query.kind === "workingTree"
-    )!;
-const reply = (files: WorkingTreeFile[], status: string | null = null) => {
-  const message = request();
-  if (message.command !== "repositoryQuery") {
-    throw new Error("Missing working tree request");
-  }
-  act(() =>
-    handleRepositoryQuery({
-      requestId: message.requestId,
-      repo: message.repo,
-      data: status ? null : { kind: "workingTree", files },
-      status
-    })
-  );
-};
+const request = () => latestQuery("workingTree");
+const reply = (files: WorkingTreeFile[]) =>
+  act(() => answerQuery(request(), { kind: "workingTree", files }));
 const key = (hash: string, value: string, shiftKey = false) =>
   act(() => {
     row(hash).dispatchEvent(
@@ -90,10 +81,8 @@ it("opens grouped changes from the graph and sends the chosen diff without a blo
   act(() => row().click());
   expect(expandedCommit.value).toBe("*");
   expect(row().getAttribute("aria-expanded")).toBe("true");
-  expect(request()).toMatchObject({ repo: "/repo", query: { kind: "workingTree" } });
-  expect(
-    vscodeApi.postMessage.mock.calls.some(([message]) => message.command === "commitDetails")
-  ).toBe(false);
+  expect(request().params).toMatchObject({ repo: "/repo", query: { kind: "workingTree" } });
+  expect(sent("git.commitDetails")).toEqual([]);
   expect(container.querySelector('[aria-busy="true"]')).not.toBeNull();
   expect([...row().cells].slice(2).map((cell) => cell.textContent)).toEqual(["", "", ""]);
   reply([
@@ -109,13 +98,9 @@ it("opens grouped changes from the graph and sends the chosen diff without a blo
       )!
       .click()
   );
-  expect(vscodeApi.postMessage).toHaveBeenCalledWith(
-    expect.objectContaining({
-      command: "repositoryAction",
-      repo: "/repo",
-      action: { kind: "viewWorkingTreeFile", path: "f", group: "staged" }
-    })
-  );
+  expect(actions()).toEqual([
+    { repo: "/repo", action: { kind: "viewWorkingTreeFile", path: "f", group: "staged" } }
+  ]);
   expect(dialog.value).toBeNull();
   act(() => row().click());
   expect(container.querySelector("[data-working-tree-details]")).toBeNull();
@@ -147,7 +132,7 @@ it("supports keyboard navigation, Enter, Space and Escape without selecting the 
 
 it("shows errors, retries on refresh and reports an empty working tree", () => {
   act(() => row().click());
-  reply([], "Could not read Git status");
+  act(() => refuse(request(), "Could not read Git status"));
   expect(container.querySelector('[role="alert"]')?.textContent).toBe("Could not read Git status");
   const previous = request();
   act(() =>
@@ -160,27 +145,14 @@ it("shows errors, retries on refresh and reports an empty working tree", () => {
 
 it("ignores a late commit error after switching to working changes and cancels on close", () => {
   act(() => row(commit.hash).click());
-  const pending = vscodeApi.postMessage.mock.calls
-    .map(([message]) => message as QueryRequest)
-    .findLast((message) => message.command === "commitDetails")!;
+  const pending = latest("git.commitDetails");
   act(() => row().click());
-  act(() =>
-    handleCommitDetails({
-      command: "commitDetails",
-      repo: pending.repo,
-      requestId: pending.requestId,
-      commitDetails: null
-    })
-  );
+  act(() => answer(pending, { commitDetails: null }));
   expect(expandedCommit.value).toBe("*");
   expect(dialog.value).toBeNull();
   const working = request();
   act(() => container.querySelector<HTMLButtonElement>('[aria-label="close"]')!.click());
-  expect(vscodeApi.postMessage).toHaveBeenCalledWith({
-    command: "cancelRepositoryQuery",
-    repo: "/repo",
-    requestId: working.requestId
-  });
+  expect(isCancelled(working)).toBe(true);
   expect(document.activeElement).toBe(row());
 });
 
@@ -196,11 +168,9 @@ it("labels an untracked nested repository and asks the extension to explain it",
   expect(nested?.textContent).toContain("(nestedRepository)");
   expect(plain?.textContent).not.toContain("nestedRepository");
   act(() => nested!.click());
-  expect(vscodeApi.postMessage).toHaveBeenCalledWith(
-    expect.objectContaining({
-      action: { kind: "viewWorkingTreeFile", path: "nested/", group: "untracked" }
-    })
-  );
+  expect(actions()).toEqual([
+    { repo: "/repo", action: { kind: "viewWorkingTreeFile", path: "nested/", group: "untracked" } }
+  ]);
 });
 
 const files = (group: WorkingTreeFile["group"], names: string[]): WorkingTreeFile[] =>
@@ -317,11 +287,8 @@ it("offers Absorb Staged Changes beside the staged files only", () => {
   expect(absorb()).toHaveLength(1);
   expect(absorb()[0]!.closest("section")!.getAttribute("aria-label")).toBe("stagedChanges");
   act(() => absorb()[0]!.click());
-  expect(vscodeApi.postMessage).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      command: "repositoryQuery",
-      repo: "/repo",
-      query: { kind: "absorbPlan" }
-    })
-  );
+  expect(sent("git.query").at(-1)!.params).toEqual({
+    repo: "/repo",
+    query: { kind: "absorbPlan" }
+  });
 });

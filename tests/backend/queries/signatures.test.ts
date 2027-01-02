@@ -116,7 +116,6 @@ const page = {
   branchName: "",
   maxCommits: 50,
   showRemoteBranches: true,
-  hard: false,
   dateType: "Author Date" as const,
   showUncommittedChanges: true
 };

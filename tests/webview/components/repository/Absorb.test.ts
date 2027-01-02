@@ -6,10 +6,16 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { AbsorbPlan, RepositoryQueryData } from "@/backend/types";
 import { openAbsorb } from "@/webview/components/repository/Absorb";
 import { Dialog } from "@/webview/components/ui/Dialog";
-import { handleActionResult } from "@/webview/lib/handler/action-result";
-import { handleRepositoryQuery } from "@/webview/lib/repository-actions";
 import { dialog, selectedRepo } from "@/webview/lib/stores";
 
+import {
+  answerQuery,
+  latest,
+  latestQuery,
+  posted,
+  sentQueries,
+  settle
+} from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -48,21 +54,16 @@ const PLAN: AbsorbPlan = {
 
 let container: HTMLDivElement;
 
-function lastPosted() {
-  return vscodeApi.postMessage.mock.lastCall![0];
-}
+const lastPosted = () => posted().at(-1);
+/** Answer the latest query of the same kind as `data`. */
 function respond(data: RepositoryQueryData) {
-  const request = lastPosted();
-  act(() =>
-    handleRepositoryQuery({ repo: request.repo, requestId: request.requestId, data, status: null })
-  );
+  act(() => answerQuery(latestQuery(data.kind), data));
 }
 function open(plan: AbsorbPlan) {
   openAbsorb();
   expect(lastPosted()).toMatchObject({
-    command: "repositoryQuery",
-    repo: REPO,
-    query: { kind: "absorbPlan" }
+    method: "git.query",
+    params: { repo: REPO, query: { kind: "absorbPlan" } }
   });
   respond({ kind: "absorbPlan", plan });
   act(() => render(h(Dialog, {}), container));
@@ -112,29 +113,23 @@ describe("the Absorb Staged Changes preview", () => {
   it("creates the fixup commits with the plan it showed", () => {
     open(PLAN);
     act(() => button("createFixupCommits")!.click());
-    const action = lastPosted();
-    expect(action).toMatchObject({
-      command: "repositoryAction",
-      repo: REPO,
-      action: { kind: "absorb", plan: PLAN }
+    expect(lastPosted()).toMatchObject({
+      method: "git.action",
+      params: { repo: REPO, action: { kind: "absorb", plan: PLAN } }
     });
-    act(() => handleActionResult({ ...action, status: null }));
+    act(() => settle(latest("git.action"), null));
     expect(dialog.value).toBeNull();
-    expect(
-      vscodeApi.postMessage.mock.calls.some(([message]) => message.query?.kind === "rebasePlan")
-    ).toBe(false);
+    expect(sentQueries("rebasePlan")).toEqual([]);
   });
 
   it("opens the rebase editor with autosquash from the oldest target's parent once they exist", () => {
     open(PLAN);
     act(() => button("createAndSquash")!.click());
-    const action = lastPosted();
-    expect(action).toMatchObject({ action: { kind: "absorb", plan: PLAN } });
-    act(() => handleActionResult({ ...action, status: null }));
+    expect(lastPosted()).toMatchObject({ params: { action: { kind: "absorb", plan: PLAN } } });
+    act(() => settle(latest("git.action"), null));
     expect(lastPosted()).toMatchObject({
-      command: "repositoryQuery",
-      repo: REPO,
-      query: { kind: "rebasePlan", base: id("9"), autosquash: true }
+      method: "git.query",
+      params: { repo: REPO, query: { kind: "rebasePlan", base: id("9"), autosquash: true } }
     });
     respond({
       kind: "rebasePlan",
@@ -154,12 +149,9 @@ describe("the Absorb Staged Changes preview", () => {
   it("opens no rebase editor when creating the fixup commits failed", () => {
     open(PLAN);
     act(() => button("createAndSquash")!.click());
-    const action = lastPosted();
-    act(() => handleActionResult({ ...action, status: "The staged changes changed." }));
+    act(() => settle(latest("git.action"), "The staged changes changed."));
     expect(dialog.value).toMatchObject({ kind: "error" });
-    expect(
-      vscodeApi.postMessage.mock.calls.some(([message]) => message.query?.kind === "rebasePlan")
-    ).toBe(false);
+    expect(sentQueries("rebasePlan")).toEqual([]);
   });
 
   it("only creates the fixups when the rebase could not start or reach the target", () => {

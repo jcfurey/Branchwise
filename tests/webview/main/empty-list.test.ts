@@ -4,23 +4,15 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { selectedRepo } from "@/webview/lib/stores";
 
-import {
-  app,
-  deferred,
-  fakeExtension,
-  initialized,
-  notify,
-  prepareShell,
-  repo,
-  scanned,
-  type Answer
-} from "./page-harness";
+import { notify } from "@tests/webview/protocol";
+
+import { app, deferred, fakeScans, prepareShell, repo, scanned, type Answer } from "./page-harness";
 
 const scans: Answer[] = [scanned(repo("/r/only"))];
 
 beforeAll(async () => {
   prepareShell();
-  fakeExtension((method) => (method === "webview.initialize" ? initialized() : scans.shift()));
+  fakeScans(() => scans.shift());
   await import("@/webview/main");
 });
 

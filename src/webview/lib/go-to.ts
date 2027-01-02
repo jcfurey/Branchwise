@@ -1,7 +1,7 @@
 import { effect, untracked } from "@preact/signals";
 
 import { revealCommit } from "@/webview/lib/jump-to-head";
-import { rpcClient } from "@/webview/lib/rpc/rpc-client";
+import { rpcClient } from "@/webview/lib/rpc-client";
 import { commitList, graphErrors, selectedRepo } from "@/webview/lib/stores";
 
 /** Stops waiting for a repository to open the picker for. */
@@ -47,7 +47,7 @@ export function revealChoice(repo: string, hash: string, details = false) {
     if (done) {
       return;
     }
-    const waiting = commitList.value === undefined && graphErrors.value.loadCommits === undefined;
+    const waiting = commitList.value === undefined && graphErrors.value.commits === undefined;
     if (selectedRepo.value === repo && waiting) {
       return;
     }

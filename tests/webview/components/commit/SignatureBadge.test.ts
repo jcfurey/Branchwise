@@ -3,13 +3,13 @@ import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import type { GitCommitNode, QueryRequest, SignatureCheck } from "@/backend/types";
+import type { GitCommitNode, SignatureCheck } from "@/backend/types";
 import { CommitRow } from "@/webview/components/commit/CommitRow";
 import { shortFingerprint, SignatureLine } from "@/webview/components/commit/SignatureBadge";
-import { handleRepositoryQuery } from "@/webview/lib/repository-actions";
 import { selectedRepo } from "@/webview/lib/stores";
 
 import { speak, tableOf } from "@tests/webview/components/commit/commit-view-fixtures";
+import { answerQuery, latestQuery, refuse, sent } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -69,23 +69,9 @@ afterEach(() => {
   host.remove();
 });
 
-/** The page's signature reads, in the order it posted them. */
-const reads = () =>
-  vscodeApi.postMessage.mock.calls
-    .map(([message]) => message as QueryRequest)
-    .filter((message) => message.command === "repositoryQuery");
-
-/** Answer the latest read with `check`, or fail it with `status`. */
-function answer(check: SignatureCheck | null, status: string | null = null) {
-  const read = reads().at(-1)!;
-  act(() =>
-    handleRepositoryQuery({
-      repo: read.repo,
-      requestId: read.requestId,
-      data: check === null ? null : { kind: "signature", hash: HASH, check },
-      status
-    })
-  );
+/** Answer the latest read with `check`. */
+function answer(check: SignatureCheck) {
+  act(() => answerQuery(latestQuery("signature"), { kind: "signature", hash: HASH, check }));
 }
 
 /** Whitespace as one space, since the line is made of separate pieces. */
@@ -97,24 +83,15 @@ const facts = () => [...host.querySelectorAll("span.text-muted")].map((span) => 
 describe("the signature line of the details", () => {
   it("asks for the check once open, says it is checking, and cancels it when closed", () => {
     act(() => render(h(SignatureLine, { hash: HASH }), host));
-    expect(reads()).toEqual([
-      {
-        command: "repositoryQuery",
-        repo: "/repo",
-        requestId: expect.any(String),
-        query: { kind: "signature", hash: HASH }
-      }
+    expect(sent("git.query").map(({ params }) => params)).toEqual([
+      { repo: "/repo", query: { kind: "signature", hash: HASH } }
     ]);
     expect(lineText()).toBe("Signature: Checking the signature…");
     expect(verdict().dataset.signature).toBe("checking");
 
-    const { requestId } = reads()[0]!;
+    const { id } = latestQuery("signature");
     act(() => render(null, host));
-    expect(vscodeApi.postMessage).toHaveBeenLastCalledWith({
-      command: "cancelRepositoryQuery",
-      repo: "/repo",
-      requestId
-    });
+    expect(vscodeApi.postMessage).toHaveBeenLastCalledWith({ kind: "rpc.cancel", id });
   });
 
   const cases: Array<{
@@ -310,7 +287,7 @@ describe("the signature line of the details", () => {
 
   it("says the signature can't be checked when the check fails, and why", () => {
     act(() => render(h(SignatureLine, { hash: HASH }), host));
-    answer(null, "fatal: bad object");
+    act(() => refuse(latestQuery("signature"), "fatal: bad object"));
     expect(verdict().dataset.signature).toBe("unchecked");
     expect(lineText()).toBe(
       "Signature: Signature can't be checked Git could not read the signature. fatal: bad object"
@@ -371,7 +348,7 @@ describe("the signed mark on a row", () => {
       (span) => span.textContent === commit.message
     )!;
     expect(description.nextElementSibling).toBe(mark);
-    expect(reads()).toEqual([]);
+    expect(sent("git.query")).toEqual([]);
     render(null, body);
   });
 

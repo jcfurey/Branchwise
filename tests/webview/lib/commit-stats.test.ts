@@ -4,7 +4,7 @@ import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { CommitStats, RepositoryQuery } from "@/backend/types";
+import type { CommitStats } from "@/backend/types";
 import { CommitTable } from "@/webview/components/commit/CommitTable";
 import { ROW_HEIGHT, UNCOMMITTED_CHANGES } from "@/webview/constants";
 import {
@@ -14,7 +14,7 @@ import {
   STATS_MARGIN,
   STATS_SETTLE_MS
 } from "@/webview/lib/commit-stats";
-import { handleRepositoryQuery, repositoryRevision } from "@/webview/lib/repository-actions";
+import { repositoryRevision } from "@/webview/lib/repository-actions";
 import { expandedCommit, repoStates, selectedRepo } from "@/webview/lib/stores";
 
 import {
@@ -24,19 +24,14 @@ import {
   speak,
   stubResizeObserver
 } from "@tests/webview/components/commit/commit-view-fixtures";
+import { answerQuery, isCancelled, posted, refuse, sentQueries } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
-type Posted = { command: string; repo: string; requestId: string; query?: RepositoryQuery };
-
-const outbox = (): Posted[] => vscodeApi.postMessage.mock.calls.map(([sent]) => sent as Posted);
-const reads = () =>
-  outbox().filter(
-    (message) => message.command === "repositoryQuery" && message.query?.kind === "commitStats"
-  );
-const askedFor = (read: Posted | undefined) =>
-  read?.query?.kind === "commitStats" ? read.query.hashes : [];
-const cancels = () => outbox().filter(({ command }) => command === "cancelRepositoryQuery");
+const reads = () => sentQueries("commitStats");
+type Read = ReturnType<typeof reads>[number];
+const askedFor = (read: Read | undefined) => read?.params.query.hashes ?? [];
+const cancels = () => posted().filter((message) => message.kind === "rpc.cancel");
 
 const stats = (additions: number, deletions = 0, files = 1): CommitStats => ({
   files,
@@ -46,23 +41,16 @@ const stats = (additions: number, deletions = 0, files = 1): CommitStats => ({
   bodyCut: false
 });
 
-/** Answer `read` with counts for each hash it asked for, or with a failure for `null`. */
-function answer(read: Posted, make: ((hash: string) => CommitStats | undefined) | null) {
+/** Answer `read` with counts for each hash it asked for that `make` gives any. */
+function answer(read: Read, make: (hash: string) => CommitStats | undefined) {
   const result: Record<string, CommitStats> = {};
   for (const hash of askedFor(read)) {
-    const each = make?.(hash);
+    const each = make(hash);
     if (each !== undefined) {
       result[hash] = each;
     }
   }
-  act(() =>
-    handleRepositoryQuery({
-      repo: read.repo,
-      requestId: read.requestId,
-      data: make === null ? null : { kind: "commitStats", stats: result },
-      status: make === null ? "failed" : null
-    })
-  );
+  act(() => answerQuery(read, { kind: "commitStats", stats: result }));
 }
 
 /** A repository name of its own for each test, as answers are kept for the session. */
@@ -194,7 +182,7 @@ describe("requestCommitStats", () => {
     repositoryRevision.value += 1;
     requestCommitStats(repo, ["a", "b"]);
     expect(reads().map(askedFor)).toEqual([["a", "b"], ["b"]]);
-    answer(reads()[1]!, null);
+    act(() => refuse(reads()[1]!, "failed"));
     expect(commitStatsOf(repo, "b")).toBeUndefined();
   });
 });
@@ -301,7 +289,8 @@ describe("the Changes column", () => {
       draw();
       expect(reads()).toHaveLength(1);
       act(() => render(null, host));
-      expect(cancels().map(({ requestId }) => requestId)).toEqual([reads()[0]!.requestId]);
+      expect(cancels()).toHaveLength(1);
+      expect(isCancelled(reads()[0]!)).toBe(true);
 
       draw();
       expect(reads()).toHaveLength(2);
@@ -325,8 +314,9 @@ describe("the Changes column", () => {
       act(() => {
         selectedRepo.value = `${repo}-next`;
       });
-      expect(cancels().map(({ requestId }) => requestId)).toEqual([reads()[0]!.requestId]);
-      expect(reads().at(-1)?.repo).toBe(`${repo}-next`);
+      expect(cancels()).toHaveLength(1);
+      expect(isCancelled(reads()[0]!)).toBe(true);
+      expect(reads().at(-1)?.params.repo).toBe(`${repo}-next`);
     } finally {
       restore();
     }

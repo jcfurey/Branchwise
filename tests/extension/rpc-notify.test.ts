@@ -165,13 +165,13 @@ it("keeps call order, ahead of a message the caller posts directly afterwards", 
 
   void rpcNotify.notify("repo.rescan", null);
   void rpcNotify.notify("repo.updated", { path: "/p" });
-  void webview.postMessage({ command: "fileHistory" });
+  void webview.postMessage({ kind: "rpc.response" });
   await settle();
 
   expect(webview.postMessage.mock.calls.map(([message]) => message)).toEqual([
     expect.objectContaining({ kind: "rpc.notify", name: "repo.rescan" }),
     expect.objectContaining({ kind: "rpc.notify", name: "repo.updated" }),
-    { command: "fileHistory" }
+    { kind: "rpc.response" }
   ]);
 });
 
@@ -464,7 +464,10 @@ it("delivers every notification in the form the webview accepts", async () => {
     "repo.select": repo,
     "repo.rescan": null,
     "config.changed": config,
-    "repo.updated": { path: "/work/app" }
+    "repo.updated": { path: "/work/app" },
+    "repo.state": { repo: "/work/app", state: { columnWidths: null, hiddenRemotes: ["up"] } },
+    "view.history": { repo: "/work/app", path: "src/f.ts", lines: { start: 1, end: 2 } },
+    "view.refresh": null
   };
   const webview = fakeWebview((message) => JSON.parse(JSON.stringify(message)));
   attach(webview);

@@ -1,6 +1,6 @@
 import type { AbsorbHunk, AbsorbPlan, AbsorbReason } from "@/backend/types";
-import type { LocalizedStrings } from "@/old-extension/l10n/webviewL10n";
 import { abbrevCommit } from "@/shared/string";
+import type { LocalizedStrings } from "@/strings/webview";
 import { openInteractiveRebase } from "@/webview/components/repository/RebaseEditor";
 import { Button } from "@/webview/components/ui/Button";
 import { openContentDialog } from "@/webview/lib/actions";

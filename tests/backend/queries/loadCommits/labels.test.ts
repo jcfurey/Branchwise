@@ -57,7 +57,6 @@ describe("graph labels", () => {
       ],
       head: S,
       moreCommitsAvailable: false,
-      hard: false,
       uncommittedChanges: 0
     });
     const tagObject = git(repo, ["rev-parse", "refs/tags/v0"]);

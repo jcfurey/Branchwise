@@ -4,20 +4,19 @@ import type { SimpleGit } from "simple-git";
 import { graftState, graphPage, type GraphPage } from "@/backend/queries/graphPages";
 import { signedCommits } from "@/backend/queries/signatures";
 import { countChangedEntries } from "@/backend/queries/workingTree";
-import type { DateType, GitCommitNode, GitLogEntry, GitRef, QueryResult } from "@/backend/types";
+import type {
+  CommitPage,
+  CommitsRequest,
+  DateType,
+  GitCommitNode,
+  GitLogEntry,
+  GitRef
+} from "@/backend/types";
 import { remoteVisibility } from "@/backend/utils/remoteVisibility";
 import { readGit } from "@/backend/utils/runGit";
 import { branchListRef } from "@/shared/refs";
 
-type LoadCommitsInput = {
-  branchName: string;
-  maxCommits: number;
-  showRemoteBranches: boolean;
-  hiddenRemotes?: string[];
-  hiddenBranchPatterns?: string[];
-  /** The branch the user chose, which stays in the graph whatever the patterns say. */
-  shownBranch?: string;
-  hard: boolean;
+type LoadCommitsInput = CommitsRequest & {
   dateType: DateType;
   showUncommittedChanges: boolean;
   /** Whether to mark the signed commits, which reads the page's commits once more. On if absent. */
@@ -139,11 +138,8 @@ async function workingTreeChanges(git: SimpleGit) {
   }
 }
 
-export async function loadCommits(
-  git: SimpleGit,
-  input: LoadCommitsInput
-): Promise<Omit<QueryResult<"loadCommits">, "repo" | "branchName">> {
-  const { branchName, showRemoteBranches, hard } = input;
+export async function loadCommits(git: SimpleGit, input: LoadCommitsInput): Promise<CommitPage> {
+  const { branchName, showRemoteBranches } = input;
   // Callers send whole numbers from 1 up. Anything else rounds down, to one commit at least.
   const pageSize = Math.max(1, Math.floor(input.maxCommits) || 1);
   const [refs, replacements, visibility, grafts] = await Promise.all([
@@ -251,7 +247,6 @@ export async function loadCommits(
     commits,
     head,
     moreCommitsAvailable: entries.length > pageSize,
-    hard,
     uncommittedChanges
   };
 }

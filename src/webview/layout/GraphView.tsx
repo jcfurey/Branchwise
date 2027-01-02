@@ -353,9 +353,9 @@ export function GraphView() {
   }
 
   const errors = graphErrors.value;
-  if (!inHistory && (errors.loadBranches !== undefined || errors.loadCommits !== undefined)) {
+  if (!inHistory && (errors.branches !== undefined || errors.commits !== undefined)) {
     // An empty message still counts as a failure; the alert then repeats the heading.
-    const message = errors.loadBranches ?? errors.loadCommits;
+    const message = errors.branches ?? errors.commits;
     return (
       <main data-graph-error class="space-y-3 p-3">
         <h2 class="font-semibold">{l10n.unableToLoad}</h2>

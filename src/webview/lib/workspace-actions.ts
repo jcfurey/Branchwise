@@ -8,7 +8,7 @@ import type {
   SyncPlan,
   WorkspaceEntry
 } from "@/backend/types";
-import { sendRemoteAction } from "@/webview/lib/remote-actions";
+import { startAction } from "@/webview/lib/remote-actions";
 import { requestPanelQuery } from "@/webview/lib/repository-actions";
 
 export type WorkspaceJob = {
@@ -22,7 +22,6 @@ export const workspaceJobs = signal<WorkspaceJob[]>([]);
 export const workspaceBusy = computed(() =>
   workspaceJobs.value.some((job) => job.state === "queued" || job.state === "running")
 );
-let sequence = 0;
 
 /**
  * Whether what happens in `repo` can show in the graph of `shown`: the same repository, one
@@ -44,17 +43,12 @@ export function reaches(repo: string, shown: string | undefined): boolean {
  */
 export function backgroundAction(repo: string, action: RepositoryAction): Promise<string | null> {
   return new Promise((resolve) => {
-    sendRemoteAction(
-      { command: "repositoryAction", requestId: `workspace-action-${++sequence}`, action },
-      repo,
-      window.l10n.runningGitAction,
-      {
-        background: true,
-        otherRepo: true,
-        mutates: true,
-        onComplete: resolve
-      }
-    );
+    startAction(action, repo, {
+      background: true,
+      otherRepo: true,
+      mutates: true,
+      onComplete: resolve
+    });
   });
 }
 export function backgroundQuery(

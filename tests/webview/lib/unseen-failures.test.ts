@@ -4,11 +4,11 @@ import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { latest, settle } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
 let remote: typeof import("@/webview/lib/remote-actions");
-let result: typeof import("@/webview/lib/handler/action-result");
 let actions: typeof import("@/webview/lib/actions");
 let stores: typeof import("@/webview/lib/stores");
 let activity: typeof import("@/webview/lib/activity");
@@ -19,7 +19,6 @@ let container: HTMLDivElement;
 beforeAll(async () => {
   setupWebviewTest();
   remote = await import("@/webview/lib/remote-actions");
-  result = await import("@/webview/lib/handler/action-result");
   actions = await import("@/webview/lib/actions");
   stores = await import("@/webview/lib/stores");
   activity = await import("@/webview/lib/activity");
@@ -44,34 +43,21 @@ afterEach(() => {
   container.remove();
 });
 
-function fetch(requestId: string) {
-  act(() =>
-    remote.sendRemoteAction(
-      { command: "fetchRemote", remote: "origin", prune: false, requestId },
-      "/repo",
-      "Running"
-    )
-  );
+function fetch() {
+  act(() => remote.startAction({ kind: "fetchRemote", remote: "origin", prune: false }, "/repo"));
 }
 
-function fail(requestId: string) {
-  act(() =>
-    result.handleActionResult({
-      command: "fetchRemote",
-      requestId,
-      repo: "/repo",
-      status: "timeout"
-    })
-  );
+function fail() {
+  act(() => settle(latest("git.action"), "timeout"));
 }
 
 const cue = () => container.querySelector("[data-unseen-failures]");
 
 describe("failures no dialog showed", () => {
   it("stay visible after the running dialog was hidden", () => {
-    fetch("hidden");
+    fetch();
     act(() => actions.closeDialog());
-    fail("hidden");
+    fail();
     expect(stores.dialog.value).toBeNull();
     expect(cue()?.textContent).toBe("unseenFailures");
     act(() => (cue() as HTMLButtonElement).click());
@@ -80,27 +66,27 @@ describe("failures no dialog showed", () => {
   });
 
   it("stay visible after switching repositories", () => {
-    fetch("switched");
+    fetch();
     act(() => {
       stores.selectedRepo.value = "/other";
     });
-    fail("switched");
+    fail();
     expect(stores.dialog.value).toBeNull();
     expect(cue()).not.toBeNull();
   });
 
   it("do not replace a newer dialog", () => {
-    fetch("replaced");
+    fetch();
     act(() => actions.openErrorDialog("newer"));
     const newer = stores.dialog.value;
-    fail("replaced");
+    fail();
     expect(stores.dialog.value).toBe(newer);
     expect(cue()).not.toBeNull();
   });
 
   it("are not reported twice when the dialog showed them", () => {
-    fetch("shown");
-    fail("shown");
+    fetch();
+    fail();
     expect(stores.dialog.value).toMatchObject({ kind: "error", reason: "timeout" });
     expect(cue()).toBeNull();
   });

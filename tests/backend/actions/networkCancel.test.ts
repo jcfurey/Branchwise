@@ -25,7 +25,7 @@ it.each([
   [
     "fetch",
     (client: ReturnType<typeof createGit>) =>
-      fetchRemote(client, { requestId: "", remote: "origin", prune: false })
+      fetchRemote(client, { remote: "origin", prune: false })
   ],
   [
     "push",

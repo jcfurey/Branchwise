@@ -32,7 +32,6 @@ it("gives a tag of a tag its commit wherever tags are listed", async () => {
     branchName: "",
     maxCommits: 10,
     showRemoteBranches: true,
-    hard: false,
     dateType: "Author Date",
     showUncommittedChanges: false
   });

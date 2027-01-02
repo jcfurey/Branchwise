@@ -7,12 +7,8 @@ import type { SafetyNetEntry } from "@/backend/types";
 import { openSafetyNet, SafetyNetView } from "@/webview/components/history/SafetyNetView";
 import * as stores from "@/webview/lib/stores";
 
-import {
-  lastQuery,
-  reply,
-  resetGraphView
-} from "@tests/webview/components/commit/graph-view-harness";
-import { vscodeApi } from "@tests/webview/setup";
+import { resetGraphView } from "@tests/webview/components/commit/graph-view-harness";
+import { actions, answerQuery, latestQuery, refuse } from "@tests/webview/protocol";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
 let host: HTMLDivElement;
@@ -61,9 +57,9 @@ afterEach(() => {
 
 describe("the Safety Net list", () => {
   it("asks for the records and lists each one's title, changes and lost commits", () => {
-    expect(lastQuery("safetyNet").query).toStrictEqual({ kind: "safetyNet" });
-    reply(lastQuery("safetyNet"), {
-      data: {
+    expect(latestQuery("safetyNet").params.query).toStrictEqual({ kind: "safetyNet" });
+    act(() =>
+      answerQuery(latestQuery("safetyNet"), {
         kind: "safetyNet",
         entries: [
           entry("2-0", {
@@ -75,8 +71,8 @@ describe("the Safety Net list", () => {
           }),
           entry("1-0", { saved: "c".repeat(40) })
         ]
-      }
-    });
+      })
+    );
     const [deletion, reset] = sections();
     expect(deletion!.querySelector("b")!.textContent).toBe("Deletion of Branch topic");
     expect(deletion!.querySelector("[data-safety-change]")!.textContent).toBe(
@@ -94,23 +90,21 @@ describe("the Safety Net list", () => {
   });
 
   it("restores a record through the extension, the same way Undo does", () => {
-    reply(lastQuery("safetyNet"), { data: { kind: "safetyNet", entries: [entry("1-0")] } });
+    act(() =>
+      answerQuery(latestQuery("safetyNet"), { kind: "safetyNet", entries: [entry("1-0")] })
+    );
     const restore = buttons(sections()[0]!).find(
       (button) => button.textContent === "safetyNetRestore"
     );
     act(() => restore!.click());
-    expect(vscodeApi.postMessage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        command: "repositoryAction",
-        repo: "/work/repo",
-        action: { kind: "undoSafetyNet", id: "1-0" }
-      })
-    );
+    expect(actions()).toStrictEqual([
+      { repo: "/work/repo", action: { kind: "undoSafetyNet", id: "1-0" } }
+    ]);
   });
 
   it("offers no Restore for undone, unfinished or record-only actions, and says why", () => {
-    reply(lastQuery("safetyNet"), {
-      data: {
+    act(() =>
+      answerQuery(latestQuery("safetyNet"), {
         kind: "safetyNet",
         entries: [
           entry("4-0", { state: "undone", restorable: false }),
@@ -118,8 +112,8 @@ describe("the Safety Net list", () => {
           entry("2-0", { state: "pending", restorable: false }),
           entry("1-0", { kind: "forcePush", undoable: false, restorable: false })
         ]
-      }
-    });
+      })
+    );
     expect(
       sections().map((section) => [
         section.querySelector("span.rounded")?.textContent,
@@ -134,23 +128,23 @@ describe("the Safety Net list", () => {
   });
 
   it("recovers a lost commit onto a new branch", () => {
-    reply(lastQuery("safetyNet"), {
-      data: {
+    act(() =>
+      answerQuery(latestQuery("safetyNet"), {
         kind: "safetyNet",
         entries: [entry("1-0", { lost: [{ hash: OLD, subject: "lost", date: 0 }] })]
-      }
-    });
+      })
+    );
     act(() => buttons(host.querySelector("[data-lost-commit]")!)[0]!.click());
     expect(stores.dialog.value).toMatchObject({ kind: "form", action: "recoverBranch" });
   });
 
   it("says when nothing was recorded, and shows a failed read", () => {
-    reply(lastQuery("safetyNet"), { data: { kind: "safetyNet", entries: [] } });
+    act(() => answerQuery(latestQuery("safetyNet"), { kind: "safetyNet", entries: [] }));
     expect(host.textContent).toContain("safetyNetEmpty");
     act(() => {
       stores.selectedRepo.value = "/work/other";
     });
-    reply(lastQuery("safetyNet"), { error: "unreadable" });
+    act(() => refuse(latestQuery("safetyNet"), "unreadable"));
     expect(host.querySelector("[role=alert]")?.textContent).toBe("unreadable");
   });
 

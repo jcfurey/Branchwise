@@ -3,19 +3,23 @@ import { describe, expect, it } from "vitest";
 import type * as Types from "@/backend/types";
 import type {
   ActionPayload,
-  ActionRequest,
-  ActionResponse,
+  BranchesRequest,
+  BranchList,
+  CommitDetailsResult,
+  CommitPage,
+  CommitsRequest,
   DateType,
   GitCommitNode,
   GitFileChangeType,
   GitLogEntry,
   GitRef,
   GitResetMode,
-  GraphQueryCommand,
-  QueryRequest,
-  QueryResponse,
-  QueryResult
+  RefAction,
+  RemoteSettings,
+  RepositoryAction,
+  RepositoryQuery
 } from "@/backend/types";
+import type { RpcMethodMap, RpcRequest, RpcResponse } from "@/types";
 
 // Each sample below compiles only when it fits the type named with it. A line marked
 // `@ts-expect-error` must fail to compile, so `pnpm typecheck` fails if the shapes loosen.
@@ -23,80 +27,70 @@ import type {
 /** Returns `value` once the compiler accepts it as a `T`. */
 const fits = <T>(value: T) => value;
 
-/** Drops `repo` member by member, as the webview does before it knows the repository. */
-type WithoutRepo<T> = T extends unknown ? Omit<T, "repo"> : never;
-
 const repo = "/work/tree";
 const sha = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
-describe("action messages", () => {
-  it("require a request id exactly where the payload does", () => {
-    const addTag = fits<ActionRequest>({
-      command: "addTag",
-      repo,
+describe("actions", () => {
+  it("leave the repository and the request id to the request", () => {
+    const addTag = fits<RepositoryAction>({
+      kind: "addTag",
       tagName: "v1",
       commitHash: sha,
       lightweight: true,
       message: ""
     });
-    const withoutRepo = fits<WithoutRepo<ActionRequest>>({ command: "deleteTag", tagName: "v1" });
-    const open = { kind: "openWorktree", path: repo } as const;
-    fits<ActionRequest>({ command: "repositoryAction", repo, requestId: "w", action: open });
-    // @ts-expect-error: repository actions are always correlated.
-    fits<ActionRequest>({ command: "repositoryAction", repo, action: open });
-    // @ts-expect-error: a fetch is always correlated.
-    fits<ActionRequest>({ command: "fetchRemote", repo, remote: null, prune: false });
-    // @ts-expect-error: dropping `repo` must not make the id optional.
-    fits<WithoutRepo<ActionRequest>>({ command: "fetchRemote", remote: null, prune: true });
+    const fetch = { kind: "fetchRemote", remote: null, prune: false } as const;
+    fits<RepositoryAction>(fetch);
+    // @ts-expect-error: the id belongs to the request.
+    fits<RepositoryAction>({ kind: "fetchRemote", remote: null, prune: false, requestId: "f" });
+    // @ts-expect-error: and so does the repository.
+    fits<RepositoryAction>({ kind: "deleteTag", tagName: "v1", repo });
 
-    expect([addTag.command, withoutRepo.command]).toEqual(["addTag", "deleteTag"]);
+    const call = { kind: "rpc.request", method: "git.action" } as const;
+    const open = { kind: "openWorktree", path: repo } as const;
+    fits<RpcRequest<"git.action">>({ ...call, id: "w", params: { repo, action: open } });
+    // @ts-expect-error: every action is correlated.
+    fits<RpcRequest<"git.action">>({ ...call, params: { repo, action: fetch } });
+    // @ts-expect-error: and names its repository.
+    fits<RpcRequest<"git.action">>({ ...call, id: "w", params: { action: open } });
+
+    expect([addTag.kind, fetch.kind]).toEqual(["addTag", "fetchRemote"]);
   });
 
   it("let optional fields be left out but never set to undefined", () => {
-    const local = fits<ActionRequest>({
-      command: "checkoutBranch",
-      repo,
-      branchName: "topic",
-      remoteBranch: null
-    });
-    // @ts-expect-error: an absent id is spelt by leaving the key out.
-    fits<ActionRequest>({ command: "deleteTag", repo, tagName: "v1", requestId: undefined });
-    const checkout = {
-      command: "checkoutBranch",
-      repo,
-      branchName: "b",
-      remoteBranch: null
-    } as const;
+    const checkout = { kind: "checkoutBranch", branchName: "b", remoteBranch: null } as const;
+    const local = fits<RepositoryAction>(checkout);
     // @ts-expect-error: `fetch` is a boolean when present.
-    fits<ActionRequest>({ ...checkout, fetch: undefined });
+    fits<RepositoryAction>({ ...checkout, fetch: undefined });
 
     expect(Object.keys(local)).not.toContain("fetch");
   });
 
   it("give each backend function its own fields only", () => {
     const checkout = fits<ActionPayload<"checkoutBranch">>({ branchName: "b", remoteBranch: null });
-    const tagPush = fits<ActionPayload<"pushTag">>({ tagName: "v1", remote: "o", requestId: "t" });
-    // @ts-expect-error: the backend fetch still takes the id.
-    fits<ActionPayload<"fetchRemote">>({ remote: null, prune: false });
+    const tagPush = fits<ActionPayload<"pushTag">>({ tagName: "v1", remote: "o" });
+    // @ts-expect-error: a fetch says whether it prunes.
+    fits<ActionPayload<"fetchRemote">>({ remote: null });
+    // @ts-expect-error: no backend function takes a request id.
+    fits<ActionPayload<"fetchRemote">>({ remote: null, prune: false, requestId: "x" });
     const tag = { tagName: "v1", commitHash: sha, lightweight: false, message: "" } as const;
-    // @ts-expect-error: a tag's input has no id.
+    // @ts-expect-error: not even one that talks to no remote.
     fits<ActionPayload<"addTag">>({ ...tag, requestId: "x" });
-    // @ts-expect-error: the envelope is not part of a payload.
+    // @ts-expect-error: the repository is not part of a payload.
     fits<ActionPayload<"deleteTag">>({ tagName: "v1", repo });
-    // @ts-expect-error: only the 15 commands have payloads.
+    // @ts-expect-error: only the actions on refs have payloads.
     const stash: ActionPayload<"stash"> | null = null;
 
-    const reset = { command: "resetToCommit", repo, commitHash: sha, resetMode: "hard" } as const;
-    const request: Extract<ActionRequest, { command: "resetToCommit" }> = reset;
-    const payload: ActionPayload<"resetToCommit"> = request;
+    const reset = { kind: "resetToCommit", commitHash: sha, resetMode: "hard" } as const;
+    const action: Extract<RepositoryAction, { kind: "resetToCommit" }> = reset;
+    const payload: ActionPayload<"resetToCommit"> = action;
 
-    expect([checkout.remoteBranch, tagPush.requestId, stash]).toEqual([null, "t", null]);
+    expect([checkout.remoteBranch, tagPush.remote, stash]).toEqual([null, "o", null]);
     expect(payload.resetMode).toBe("hard");
   });
 
-  it("answer each of the 15 commands with a status", () => {
-    const titles: Record<ActionResponse["command"], true> = {
-      repositoryAction: true,
+  it("include the 14 on refs, and no query", () => {
+    const kinds: Record<RefAction["kind"], true> = {
       addTag: true,
       deleteTag: true,
       pushTag: true,
@@ -112,28 +106,32 @@ describe("action messages", () => {
       mergeCommit: true,
       fetchRemote: true
     };
-    const extra: Record<ActionRequest["command"], true> = {
-      ...titles,
-      // @ts-expect-error: there is no 16th command.
+    const extra: Record<RefAction["kind"], true> = {
+      ...kinds,
+      // @ts-expect-error: there is no 15th kind.
       stashChanges: true
     };
-    const bare = fits<ActionResponse>({ command: "mergeBranch", status: null });
-    const failed = fits<ActionResponse>({
-      command: "addTag",
-      status: "tag exists",
-      repo,
-      requestId: "a"
-    });
-    // @ts-expect-error: every answer carries a status.
-    fits<ActionResponse>({ command: "deleteTag", repo, requestId: "a" });
-    // @ts-expect-error: the echoed repository is left out, not undefined.
-    fits<ActionResponse>({ command: "deleteTag", status: null, repo: undefined });
+    fits<RepositoryQuery>({ kind: "state" });
     // @ts-expect-error: queries are not actions.
-    fits<ActionResponse>({ command: "loadRemotes", status: null });
+    fits<RepositoryAction>({ kind: "state" });
 
-    expect(Object.keys(titles)).toHaveLength(15);
-    expect(Object.keys(extra)).toHaveLength(16);
-    expect([bare.status, failed.status]).toEqual([null, "tag exists"]);
+    expect(Object.keys(kinds)).toHaveLength(14);
+    expect(Object.keys(extra)).toHaveLength(15);
+  });
+
+  it("are answered with null, or with why they failed", () => {
+    const answer = { kind: "rpc.response", id: "a" } as const;
+    const done = fits<RpcResponse<"git.action">>({ ...answer, success: true, result: null });
+    const error = { message: "tag exists" };
+    const failed = fits<RpcResponse<"git.action">>({ ...answer, success: false, error });
+    // @ts-expect-error: a failure gives its reason.
+    fits<RpcResponse<"git.action">>({ ...answer, success: false });
+    // @ts-expect-error: an absent code is spelt by leaving the key out.
+    fits<RpcResponse>({ ...answer, success: false, error: { ...error, code: undefined } });
+    // @ts-expect-error: the status of old is no result.
+    fits<RpcResponse<"git.action">>({ ...answer, success: true, result: "tag exists" });
+
+    expect([done.success, failed.success]).toEqual([true, false]);
   });
 });
 
@@ -185,92 +183,71 @@ describe("Git records", () => {
   });
 });
 
-describe("query messages", () => {
-  it("require a request id on every read", () => {
-    const commands: Record<QueryRequest["command"], true> = {
-      repositoryQuery: true,
-      loadRemotes: true,
-      commitDetails: true,
-      loadBranches: true,
-      loadCommits: true
-    };
-    const extra: Record<QueryResponse["command"], true> = {
-      ...commands,
-      // @ts-expect-error: only five reads exist.
-      loadTags: true
-    };
+describe("queries", () => {
+  it("are correlated, and name their repository", () => {
+    const call = { kind: "rpc.request", method: "git.commitDetails" } as const;
+    const params = { repo, commitHash: sha };
+    const request = fits<RpcRequest<"git.commitDetails">>({ ...call, id: "d", params });
     // @ts-expect-error: a details read is always correlated.
-    fits<QueryRequest>({ command: "commitDetails", repo, commitHash: sha });
-    const graph: GraphQueryCommand[] = ["loadBranches", "loadCommits", "commitDetails"];
-    // @ts-expect-error: remote settings are not a latest-wins graph read.
-    const remotes: GraphQueryCommand = "loadRemotes";
-
-    expect(Object.keys(commands)).toHaveLength(5);
-    expect(Object.keys(extra)).toHaveLength(6);
-    expect([...graph, remotes]).toHaveLength(4);
-  });
-
-  it("echo identity on details answers but keep it out of the backend result", () => {
-    const answer = fits<QueryResponse>({
-      command: "commitDetails",
-      repo,
-      requestId: "d",
-      commitDetails: null
-    });
-    // @ts-expect-error: the answer names its repository.
-    fits<QueryResponse>({ command: "commitDetails", requestId: "d", commitDetails: null });
+    fits<RpcRequest<"git.commitDetails">>({ ...call, params });
+    // @ts-expect-error: and says where to read.
+    fits<RpcRequest<"git.commitDetails">>({ ...call, id: "d", params: { commitHash: sha } });
+    const answer = {
+      kind: "rpc.response",
+      success: true,
+      result: { commitDetails: null }
+    } as const;
+    fits<RpcResponse<"git.commitDetails">>({ ...answer, id: "d" });
     // @ts-expect-error: the answer names its request.
-    fits<QueryResponse>({ command: "commitDetails", repo, commitDetails: null });
-    const result = fits<QueryResult<"commitDetails">>({ commitDetails: null });
-    // @ts-expect-error: the handler adds the request id, not the query.
-    fits<QueryResult<"commitDetails">>({ commitDetails: null, requestId: "d" });
-    // @ts-expect-error: actions have no query result.
-    const action: QueryResult<"addTag"> | null = null;
+    fits<RpcResponse<"git.commitDetails">>(answer);
 
-    expect([answer.command, result.commitDetails, action]).toEqual(["commitDetails", null, null]);
+    expect(request.params).toEqual(params);
   });
 
-  it("keep the visibility key plain in requests and undefined-admitting in answers", () => {
-    const scope = { repo, requestId: "b", showRemoteBranches: true, hard: true } as const;
-    const request = fits<QueryRequest>({ command: "loadBranches", ...scope, visibilityKey: "k" });
-    // @ts-expect-error: a request without a key leaves it out.
-    fits<QueryRequest>({ command: "loadBranches", ...scope, visibilityKey: undefined });
-    const listing = { repo, branches: ["main"], head: "main", hard: true, isRepo: true };
-    const answer = fits<QueryResponse>({
-      command: "loadBranches",
-      requestId: "b",
-      ...listing,
-      visibilityKey: undefined
-    });
-    const result = fits<QueryResult<"loadBranches">>({ ...listing, visibilityKey: undefined });
+  it("answer with what was read, and echo nothing of the request", () => {
+    const details = fits<CommitDetailsResult>({ commitDetails: null });
+    // @ts-expect-error: the id is in the envelope.
+    fits<CommitDetailsResult>({ commitDetails: null, requestId: "d" });
+    const list = fits<BranchList>({ branches: ["main"], head: "main" });
+    // @ts-expect-error: the page knows which repository it asked about.
+    fits<BranchList>({ branches: [], head: null, repo });
+    const page = { commits: [], head: null, moreCommitsAvailable: false, uncommittedChanges: 0 };
+    fits<CommitPage>(page);
+    // @ts-expect-error: and which branch.
+    fits<CommitPage>({ ...page, branchName: "main" });
 
-    expect([request.command, answer.command, "visibilityKey" in result]).toEqual([
-      "loadBranches",
-      "loadBranches",
-      true
-    ]);
+    const answers: [
+      RpcMethodMap["git.commitDetails"]["result"],
+      RpcMethodMap["git.branches"]["result"],
+      RpcMethodMap["git.commits"]["result"]
+    ] = [details, list, page];
+    expect(answers).toHaveLength(3);
   });
 
-  it("let the remote and repository answers serve as their results", () => {
-    const remotes: Extract<QueryResponse, { command: "loadRemotes" }> = {
-      command: "loadRemotes",
-      repo,
-      requestId: "r",
+  it("leave out the choices that hide nothing", () => {
+    const scope = fits<BranchesRequest>({ showRemoteBranches: true });
+    // @ts-expect-error: a request that hides no remote has no such key.
+    fits<BranchesRequest>({ showRemoteBranches: true, hiddenRemotes: undefined });
+    const commits = fits<CommitsRequest>({ ...scope, branchName: "", maxCommits: 300 });
+    // @ts-expect-error: nor one without a chosen branch.
+    fits<CommitsRequest>({ ...commits, shownBranch: undefined });
+
+    expect(Object.keys(commits)).toEqual(["showRemoteBranches", "branchName", "maxCommits"]);
+  });
+
+  it("give remote settings and repository data as they are, without a status", () => {
+    const origin = { remote: "origin", branchName: "main" };
+    const settings = fits<RemoteSettings>({
       remotes: ["origin"],
-      upstream: { remote: "origin", branchName: "main" },
-      pushRemote: "origin",
-      status: null
-    };
-    const settings: QueryResult<"loadRemotes"> = remotes;
-    const state: Extract<QueryResponse, { command: "repositoryQuery" }> = {
-      command: "repositoryQuery",
-      repo,
-      requestId: "s",
-      data: null,
-      status: "gone"
-    };
-    const data: QueryResult<"repositoryQuery">["data"] = state.data;
+      upstream: origin,
+      pushRemote: "origin"
+    });
+    const answer: RpcMethodMap["git.remotes"]["result"] = settings;
+    // @ts-expect-error: a failed read answers with an error instead.
+    fits<RemoteSettings>({ remotes: [], upstream: null, pushRemote: null, status: "gone" });
+    // @ts-expect-error: and so never with empty data.
+    const data: RpcMethodMap["git.query"]["result"] = null;
 
-    expect([settings.pushRemote, data]).toEqual(["origin", null]);
+    expect([answer.pushRemote, data]).toEqual(["origin", null]);
   });
 });

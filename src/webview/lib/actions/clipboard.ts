@@ -1,6 +1,6 @@
 import { notify } from "@/webview/components/ui/Announcer";
 import { openErrorDialog } from "@/webview/lib/actions";
-import { rpcClient } from "@/webview/lib/rpc/rpc-client";
+import { rpcClient } from "@/webview/lib/rpc-client";
 
 /**
  * Have the extension put `data` on the clipboard. `type` names what is copied in the message

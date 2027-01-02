@@ -3,12 +3,12 @@ import * as vscode from "vscode";
 
 import { resolveBuiltInGitPath } from "@/extension/config";
 import { EXTENSION_NAME } from "@/extension/constants";
+import { registerFileHistoryCommand } from "@/extension/file-history-command";
 import { openDocumentation, openWalkthrough } from "@/extension/handlers/onboarding";
 import { registerLineCommands } from "@/extension/line-commands";
 import { migrateSettings } from "@/extension/migrate-settings";
 import { logger } from "@/extension/util/logger";
 import { createViewCommand } from "@/extension/view-command";
-import { registerFileHistoryCommand } from "@/old-extension/fileHistoryCommand";
 
 /**
  * Set the extension up for this window. Everything here is synchronous: the settings copy and the

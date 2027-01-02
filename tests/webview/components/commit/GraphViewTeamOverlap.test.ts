@@ -8,15 +8,13 @@ import { repositoryRevision } from "@/webview/lib/repository-actions";
 import * as stores from "@/webview/lib/stores";
 import { getWebviewConfig, updateWebviewConfig } from "@/webview/lib/webview-config";
 
+import { answerQuery, latestQuery, sentQueries } from "@tests/webview/protocol";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
 import {
   chain,
   hideGraphView,
-  lastQuery,
-  reply,
   resetGraphView,
-  sentQueries,
   showGraphView,
   view,
   withEnglish
@@ -67,7 +65,7 @@ const refreshed = () =>
   });
 
 function answer(conflicts: Array<ConflictForecastEntry>) {
-  reply(lastQuery("conflictForecast"), { data: { kind: "conflictForecast", conflicts } });
+  act(() => answerQuery(latestQuery("conflictForecast"), { kind: "conflictForecast", conflicts }));
 }
 
 /** The open dialog's content, drawn into the document so its buttons can be pressed. */
@@ -87,7 +85,7 @@ describe("the team overlap summary", () => {
       teamOverlapMany: "{0} teammates' branches would conflict with yours"
     });
     showGraphView();
-    expect(lastQuery("conflictForecast").query).toEqual({
+    expect(latestQuery("conflictForecast").params.query).toEqual({
       kind: "conflictForecast",
       scope: "localAndRemote",
       hiddenRemotes: [],
@@ -149,7 +147,7 @@ describe("the team overlap summary", () => {
   it("follows the setting: local branches only, or no forecast at all", () => {
     updateWebviewConfig({ ...getWebviewConfig(), conflictForecast: "local" });
     showGraphView();
-    expect(lastQuery("conflictForecast").query).toEqual({
+    expect(latestQuery("conflictForecast").params.query).toEqual({
       kind: "conflictForecast",
       scope: "local"
     });
@@ -166,7 +164,7 @@ describe("the team overlap summary", () => {
       stores.showRemoteBranch.value = false;
     });
     showGraphView();
-    expect(lastQuery("conflictForecast").query).toEqual({
+    expect(latestQuery("conflictForecast").params.query).toEqual({
       kind: "conflictForecast",
       scope: "local"
     });

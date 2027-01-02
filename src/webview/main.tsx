@@ -7,15 +7,14 @@ import { App } from "./App";
 import { Button } from "./components/ui/Button";
 import { selectRepo } from "./lib/actions";
 import { startClock } from "./lib/clock";
-import { initDispatcher } from "./lib/dispatcher";
 import { loadRepoList, repoListError } from "./lib/load-repos";
 import { savedRepo } from "./lib/navigation";
-import { rpcClient } from "./lib/rpc/rpc-client";
+import { receiveNotification } from "./lib/notifications";
+import { rpcClient } from "./lib/rpc-client";
 import { shellText } from "./lib/shell-text";
 import { initializeStores, selectedRepo } from "./lib/stores";
 import { repoListStore } from "./lib/stores/repo-list.store";
 import { ensureStylesheet } from "./lib/stylesheet";
-import { vscode } from "./lib/vscode";
 import { initializeWebviewConfig } from "./lib/webview-config";
 import { LoadingPage } from "./pages/LoadingPage";
 import { NoRepoPage } from "./pages/NoRepoPage";
@@ -89,7 +88,7 @@ async function start(root: HTMLElement) {
     render(<Page />, root);
     await loadRepoList();
     // The extension holds back a pending repository or pane until the page says it listens.
-    vscode.postMessage({ command: "viewReady" });
+    rpcClient.call("page.ready", null);
   } catch (error: unknown) {
     // The strings may not have arrived, so the message comes from the page's shell.
     render(
@@ -102,8 +101,7 @@ async function start(root: HTMLElement) {
 }
 
 const root = document.getElementById("app")!;
-// Both listeners are in place before the first request, so no early message is missed.
-rpcClient.init();
-initDispatcher();
+// The listener is in place before the first request, so no early message is missed.
+rpcClient.init(receiveNotification);
 render(<LoadingPage />, root);
 void start(root);

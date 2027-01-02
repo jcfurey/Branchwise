@@ -1,5 +1,5 @@
 import { openErrorDialog } from "@/webview/lib/actions";
-import { rpcClient } from "@/webview/lib/rpc/rpc-client";
+import { rpcClient } from "@/webview/lib/rpc-client";
 
 /**
  * Have the extension open `url` in the browser. Only a failed request is reported: the user may

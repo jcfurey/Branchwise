@@ -16,7 +16,7 @@ import {
 import type { GitCommitDetails } from "@/backend/types";
 import { CommitDetails, DetailsRow } from "@/webview/components/commit/CommitDetails";
 import { repositoryState } from "@/webview/lib/repository-actions";
-import { rpcClient } from "@/webview/lib/rpc/rpc-client";
+import { rpcClient } from "@/webview/lib/rpc-client";
 import { commitDetails, dialog, expandedCommit, selectedRepo } from "@/webview/lib/stores";
 import { buildFileTree } from "@/webview/utils/fileTree";
 
@@ -26,6 +26,7 @@ import {
   reconfigure,
   speak
 } from "@tests/webview/components/commit/commit-view-fixtures";
+import { actions } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -413,13 +414,9 @@ describe("opening all of the commit's changes", () => {
 
     expect(header()!.textContent).toBe("comparedFiles (1)allFilesopenAllChanges");
     [...header()!.querySelectorAll("button")].at(-1)!.click();
-    expect(vscodeApi.postMessage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        command: "repositoryAction",
-        repo: "/repo",
-        action: { kind: "viewCommitChanges", hash: "c".repeat(40) }
-      })
-    );
+    expect(actions()).toEqual([
+      { repo: "/repo", action: { kind: "viewCommitChanges", hash: "c".repeat(40) } }
+    ]);
   });
 
   it("offers no Open All Changes for a commit that changes no files, but lists all of them", () => {

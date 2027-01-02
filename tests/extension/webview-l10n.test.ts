@@ -1,9 +1,9 @@
 import { expect, it, vi } from "vitest";
 
-import { getHistoryLocalizedStrings } from "@/old-extension/l10n/historyL10n";
-import { getRepositoryLocalizedStrings } from "@/old-extension/l10n/repositoryL10n";
-import { getWebviewLocalizedStrings } from "@/old-extension/l10n/webviewL10n";
-import { getWorkflowLocalizedStrings } from "@/old-extension/l10n/workflowL10n";
+import { getHistoryLocalizedStrings } from "@/strings/history";
+import { getRepositoryLocalizedStrings } from "@/strings/repository";
+import { getWebviewLocalizedStrings } from "@/strings/webview";
+import { getWorkflowLocalizedStrings } from "@/strings/workflow";
 
 vi.mock("vscode", () => ({ l10n: { t: (message: string) => message } }));
 

@@ -41,7 +41,6 @@ it("loads the graph and finds repositories with a Git path containing spaces", a
     branchName: "",
     maxCommits: 10,
     showRemoteBranches: true,
-    hard: false,
     dateType: "Author Date",
     showUncommittedChanges: true
   });

@@ -6,7 +6,7 @@ import {
   decodeDiffDocUri,
   encodeDiffBlobUri,
   encodeDiffDocUri
-} from "@/old-extension/diffDocProvider";
+} from "@/extension/diff-doc-provider";
 
 // Only the parts of vscode.Uri that building a URI touches. Its string form does not matter here.
 vi.mock("vscode", () => {

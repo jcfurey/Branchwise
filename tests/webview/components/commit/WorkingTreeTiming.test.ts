@@ -6,9 +6,9 @@ import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import { beforeAll, expect, it, vi } from "vitest";
 
-import type { HistoryEntry, QueryRequest, WorkingTreeFile } from "@/backend/types";
+import type { HistoryEntry, WorkingTreeFile } from "@/backend/types";
 
-import { vscodeApi } from "@tests/webview/setup";
+import { answerQuery, latestQuery } from "@tests/webview/protocol";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
 const SAMPLES = 5;
@@ -43,7 +43,6 @@ it.runIf(environment?.NGG_BENCH_WORKING_TREE === "1")(
   "measures the uncommitted-changes list with 20,000 untracked files",
   async () => {
     const { CommitTable } = await import("@/webview/components/commit/CommitTable");
-    const { handleRepositoryQuery } = await import("@/webview/lib/repository-actions");
     const { refresh } = await import("@/webview/lib/actions");
     const stores = await import("@/webview/lib/stores");
     const commit: HistoryEntry = {
@@ -62,20 +61,8 @@ it.runIf(environment?.NGG_BENCH_WORKING_TREE === "1")(
       status: "?",
       group: "untracked"
     }));
-    const reply = () => {
-      const message = vscodeApi.postMessage.mock.calls
-        .map(([sent]) => sent as QueryRequest)
-        .findLast((sent) => sent.command === "repositoryQuery")!;
-      if (message.command !== "repositoryQuery") {
-        throw new Error("Missing working tree request");
-      }
-      handleRepositoryQuery({
-        requestId: message.requestId,
-        repo: message.repo,
-        data: { kind: "workingTree", files: [...files] },
-        status: null
-      });
-    };
+    const reply = () =>
+      answerQuery(latestQuery("workingTree"), { kind: "workingTree", files: [...files] });
     stores.selectedRepo.value = "/repo";
     stores.uncommittedChanges.value = files.length;
     const samples = { firstRender: [] as number[], refresh: [] as number[] };

@@ -12,10 +12,10 @@ declare function acquireVsCodeApi(): {
   /** Whatever the page last saved, or `undefined`; unchecked, so readers must check it. */
   getState(): unknown;
   setState(state: unknown): void;
-  postMessage(message: import("@/types").RequestMessage | import("@/types").RpcRequest): void;
+  postMessage(message: import("@/types").PageMessage): void;
 };
 
 interface Window {
   /** The page's strings, set from the answer to `webview.initialize`. */
-  l10n: import("@/old-extension/l10n/webviewL10n").LocalizedStrings;
+  l10n: import("@/strings/webview").LocalizedStrings;
 }

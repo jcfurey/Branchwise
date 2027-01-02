@@ -39,9 +39,7 @@ export const commitHead = signal<string | null>(null);
 export const moreCommitsAvailable = signal(false);
 
 /** The Git error of the latest failed list read. An absent or `undefined` entry is no error. */
-export const graphErrors = signal<
-  Partial<Record<"loadBranches" | "loadCommits", string | undefined>>
->({});
+export const graphErrors = signal<Partial<Record<"branches" | "commits", string | undefined>>>({});
 
 /** Working-tree entries; above zero exactly when the rows open with the uncommitted row `*`. */
 export const uncommittedChanges = signal(0);

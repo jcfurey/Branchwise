@@ -66,7 +66,7 @@ export async function runWorkflowAction(
 ): Promise<void> {
   switch (action.kind) {
     case "fetch":
-      await fetchRemote(git, { requestId: "", remote: action.remote, prune: false });
+      await fetchRemote(git, { remote: action.remote, prune: false });
       return;
     case "submodulePointer": {
       await requireIdle(git);

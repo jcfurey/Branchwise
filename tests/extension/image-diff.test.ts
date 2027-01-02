@@ -8,8 +8,9 @@ import {
   imageDiffHtml,
   isImageChange
 } from "@/extension/image-diff";
+import type { DiffRequest } from "@/types";
 
-import { legacyPage } from "@tests/extension/legacy-page";
+import { hostPage } from "@tests/extension/host-page";
 
 const editor = vi.hoisted(() => {
   const panel = {
@@ -35,42 +36,34 @@ vi.mock("@/backend/gitClient", () => ({
   gitClientFactory: (repo: string) => ({ getInstance: () => ({ client: repo }) })
 }));
 vi.mock("@/backend/queries/tree", () => ({ readFileAt: vi.fn() }));
-vi.mock("@/extension/watchers/git-repo.watcher", () => ({
-  selectWatchedRepo: vi.fn(),
-  muteGitRepoWatcher: vi.fn(),
-  unmuteGitRepoWatcher: vi.fn()
-}));
+vi.mock("@/extension/watchers/git-repo.watcher");
 
 const HASH = "0123456789abcdef0123456789abcdef01234567";
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 0xff]);
 const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
 
 /** Ask for the diff of one changed file, as the commit details do. */
-async function viewDiff(newFilePath: string, type = "M", oldFilePath = newFilePath) {
-  const page = legacyPage();
-  await page.send({
-    command: "viewDiff",
+function viewDiff(newFilePath: string, type: DiffRequest["type"] = "M", oldFilePath = newFilePath) {
+  return hostPage().request("diff.open", {
     repo: "/repo",
     commitHash: HASH,
     oldFilePath,
     newFilePath,
     type
   });
-  return page;
 }
 
 /** The two image data URIs of the page, in order. */
 const images = (html: string) => [...html.matchAll(/<img src="([^"]*)"/g)].map((match) => match[1]);
 
 beforeEach(() => {
-  vi.clearAllMocks();
   editor.panel.webview.html = "";
 });
 
 describe("choosing the image comparison", () => {
   it("compares an image's two versions in a panel instead of a text diff", async () => {
     vi.mocked(readFileAt).mockResolvedValue({ size: PNG.length, bytes: PNG });
-    const page = await viewDiff("art/logo.png");
+    const answer = await viewDiff("art/logo.png");
 
     expect(editor.executeCommand).not.toHaveBeenCalled();
     expect(readFileAt).toHaveBeenCalledWith(
@@ -93,7 +86,7 @@ describe("choosing the image comparison", () => {
     );
     const source = `data:image/png;base64,${PNG.toString("base64")}`;
     expect(images(editor.panel.webview.html)).toEqual([source, source]);
-    expect(page.received).toEqual([{ command: "viewDiff", success: true }]);
+    expect(answer).toEqual({ result: null, error: null });
   });
 
   it.each([
@@ -177,10 +170,13 @@ describe("choosing the image comparison", () => {
 
   it("reports a failure to read the image as a diff that did not open", async () => {
     vi.mocked(readFileAt).mockRejectedValue(new Error("bad object"));
-    const page = await viewDiff("pic.png");
+    const answer = await viewDiff("pic.png");
 
     expect(editor.createWebviewPanel).not.toHaveBeenCalled();
-    expect(page.received).toEqual([{ command: "viewDiff", success: false }]);
+    expect(answer).toEqual({
+      result: null,
+      error: { message: "Unable to open the diff of pic.png at 01234567" }
+    });
   });
 
   it("offers an SVG's text diff from the panel", async () => {

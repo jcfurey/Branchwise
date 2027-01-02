@@ -12,13 +12,7 @@ type Request = Parameters<typeof loadBranches>[1];
 
 /** The branch list of the current repository, with remote branches off unless `request` says. */
 function branchList(request: Partial<Request> = {}, client: SimpleGit = createGit(repo(), "git")) {
-  return loadBranches(client, {
-    showRemoteBranches: false,
-    hard: false,
-    repo: repo(),
-    gitPath: "git",
-    ...request
-  });
+  return loadBranches(client, { showRemoteBranches: false, ...request });
 }
 
 /** Adds remote-tracking refs at HEAD for `names`, such as `team/topic`, without fetching. */
@@ -62,15 +56,8 @@ describe("branch order", () => {
 });
 
 describe("result shape", () => {
-  it("has exactly the five response keys, and no visibilityKey", async () => {
-    const result = await branchList();
-    expect(Object.keys(result).toSorted()).toEqual(["branches", "hard", "head", "isRepo", "repo"]);
-    expect("visibilityKey" in result).toBe(false);
-  });
-
-  it("echoes the repo string without resolving it", async () => {
-    const result = await branchList({ repo: "not/a/real/path", gitPath: "ignored", hard: true });
-    expect(result).toMatchObject({ repo: "not/a/real/path", hard: true, head: "main" });
+  it("has exactly the two result keys", async () => {
+    expect(Object.keys(await branchList()).toSorted()).toEqual(["branches", "head"]);
   });
 });
 

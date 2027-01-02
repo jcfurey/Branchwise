@@ -7,11 +7,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 
 import { gitClientFactory } from "@/backend/gitClient";
-import {
-  decodeDiffDocUri,
-  DiffDocProvider,
-  encodeDiffDocUri
-} from "@/old-extension/diffDocProvider";
+import { decodeDiffDocUri, DiffDocProvider, encodeDiffDocUri } from "@/extension/diff-doc-provider";
 
 suite("History documents", () => {
   test("round-trips reserved URI characters in repository and file paths", () => {

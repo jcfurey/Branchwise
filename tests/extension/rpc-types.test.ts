@@ -1,8 +1,20 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 import type {
+  BranchList,
+  CommitDetailsResult,
+  CommitPage,
+  RemoteSettings,
+  RepositoryQueryData
+} from "@/backend/types";
+import type {
+  DiffRequest,
+  FileHistoryRequest,
   GitRepo,
+  GitRepoState,
+  PageMessage,
   RepoUpdate,
+  RpcCancel,
   RpcMethod,
   RpcNotification,
   RpcNotificationMap,
@@ -22,17 +34,28 @@ function shaped<Shape>(sample: Shape): Shape {
   return sample;
 }
 
-/** What a request carries, read after asking which method it is for. */
+/** What a request carries, or names, read after asking which method it is for. */
 function carried(request: RpcRequest): string | null {
-  if (request.method === "clipboard.copy" || request.method === "url.open") {
-    const text: string = request.params;
-    return text;
+  switch (request.method) {
+    case "clipboard.copy":
+    case "url.open":
+      return request.params;
+    case "git.action":
+      return request.params.action.kind;
+    case "git.query":
+      return request.params.query.kind;
+    case "goTo.show":
+    case "diff.open":
+    case "repo.open":
+    case "repo.save":
+    case "git.branches":
+    case "git.commits":
+    case "git.commitDetails":
+    case "git.remotes":
+      return request.params.repo;
+    default:
+      return request.params satisfies null;
   }
-  if (request.method === "goTo.show") {
-    const repo: string = request.params.repo;
-    return repo;
-  }
-  return request.params;
 }
 
 /** The same read without asking first. Compiled, never called. */
@@ -60,8 +83,14 @@ describe("requests", () => {
       method: "repo.scan",
       params: null
     });
+    const remove = shaped<RpcRequest>({
+      kind: "rpc.request",
+      id: "a1",
+      method: "git.action",
+      params: { repo: "/r", action: { kind: "deleteTag", tagName: "v1" } }
+    });
 
-    expect([carried(copy), carried(scan)]).toEqual(["abc123", null]);
+    expect([copy, scan, remove].map(carried)).toEqual(["abc123", null, "deleteTag"]);
     expect(uncheckedText).toBeTypeOf("function");
   });
 
@@ -77,6 +106,21 @@ describe("requests", () => {
     expect(Object.hasOwn(init, "params")).toBe(true);
     expectTypeOf<RpcRequest<never>>().toBeNever();
   });
+
+  it("name the repository of an action beside it, and are stopped by their id alone", () => {
+    const params = { repo: "/r", action: { kind: "deleteTag", tagName: "v1" } } as const;
+    const call = { kind: "rpc.request", id: "a", method: "git.action" } as const;
+    const action = shaped<PageMessage>({ ...call, params });
+    const cancel = shaped<PageMessage>({ kind: "rpc.cancel", id: "a" });
+    // @ts-expect-error: an action is not itself the params.
+    shaped<PageMessage>({ ...call, params: params.action });
+    // @ts-expect-error: a cancel says which request it stops.
+    shaped<PageMessage>({ kind: "rpc.cancel" });
+
+    expect(cancel.id).toBe(action.id);
+    expectTypeOf<PageMessage>().toEqualTypeOf<RpcRequest | RpcCancel>();
+    expectTypeOf<RpcRequest<"diff.open">["params"]>().toEqualTypeOf<DiffRequest>();
+  });
 });
 
 describe("responses", () => {
@@ -89,16 +133,34 @@ describe("responses", () => {
     const failed = shaped<RpcResponse<"clipboard.copy">>({
       ...clipboardAnswer,
       success: false,
-      error: "x"
+      error: { message: "x" }
+    });
+    const stopped = shaped<RpcResponse<"clipboard.copy">>({
+      ...clipboardAnswer,
+      success: false,
+      error: { message: "x", code: "cancelled" }
     });
     // @ts-expect-error: the clipboard answers with a boolean.
     shaped<RpcResponse<"clipboard.copy">>({ ...clipboardAnswer, success: true, result: "yes" });
     // @ts-expect-error: a failure says why.
     shaped<RpcResponse<"clipboard.copy">>({ ...clipboardAnswer, success: false });
+    // @ts-expect-error: a failure is an object, which can carry a code.
+    shaped<RpcResponse<"clipboard.copy">>({ ...clipboardAnswer, success: false, error: "x" });
+    // @ts-expect-error: being stopped is the only failure with a code of its own.
+    shaped<RpcResponse>({ ...failed, error: { message: "x", code: "busy" } });
 
-    expect([done.success, failed.success]).toEqual([true, false]);
+    expect([done, failed, stopped].map(({ success }) => success)).toEqual([true, false, false]);
     expectTypeOf<Extract<RpcResponse, { success: true }>["result"]>().toEqualTypeOf<
-      boolean | WebviewInitialize | ScanRepoResult
+      | boolean
+      | null
+      | WebviewInitialize
+      | ScanRepoResult
+      | GitRepoState
+      | BranchList
+      | CommitPage
+      | CommitDetailsResult
+      | RemoteSettings
+      | RepositoryQueryData
     >();
   });
 });
@@ -118,6 +180,16 @@ describe("names", () => {
       | "scm.show"
       | "goTo.show"
       | "url.open"
+      | "page.ready"
+      | "repo.open"
+      | "repo.save"
+      | "diff.open"
+      | "git.branches"
+      | "git.commits"
+      | "git.commitDetails"
+      | "git.remotes"
+      | "git.query"
+      | "git.action"
     >();
     expectTypeOf<RpcNotificationName>().toEqualTypeOf<
       | "view.showPane"
@@ -127,6 +199,9 @@ describe("names", () => {
       | "repo.rescan"
       | "config.changed"
       | "repo.updated"
+      | "repo.state"
+      | "view.history"
+      | "view.refresh"
     >();
     expectTypeOf<SidebarPane>().toEqualTypeOf<"refs" | "workspace">();
   });
@@ -148,6 +223,7 @@ describe("notifications", () => {
     expect(rescan.message).toBeNull();
     expectTypeOf<RpcNotification<never>>().toBeNever();
     expectTypeOf<RpcNotification<"repo.updated">["message"]>().toEqualTypeOf<RepoUpdate>();
+    expectTypeOf<RpcNotification<"view.history">["message"]>().toEqualTypeOf<FileHistoryRequest>();
   });
 });
 

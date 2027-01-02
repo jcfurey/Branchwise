@@ -12,13 +12,12 @@ import {
   splitSummary
 } from "@/webview/components/repository/SplitCommit";
 import { Dialog } from "@/webview/components/ui/Dialog";
-import { handleActionResult } from "@/webview/lib/handler/action-result";
 import { commitMenu } from "@/webview/lib/menus";
-import { handleRepositoryQuery } from "@/webview/lib/repository-actions";
 import { commitHead, commitList, dialog, headBranch, selectedRepo } from "@/webview/lib/stores";
 import { holdsUnsavedWork } from "@/webview/lib/unsaved-work";
 import type { ContextMenuEntry } from "@/webview/types";
 
+import { answerQuery, latest, latestQuery, posted, refuse, settle } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -82,14 +81,10 @@ let container: HTMLDivElement;
 function titles(entries: Array<ContextMenuEntry>) {
   return entries.flatMap((entry) => (entry === null ? [] : [entry.title]));
 }
-function lastPosted() {
-  return vscodeApi.postMessage.mock.lastCall![0];
-}
+const lastPosted = () => posted().at(-1);
+/** Answer the latest query of the same kind as `data`. */
 function respond(data: RepositoryQueryData) {
-  const request = lastPosted();
-  act(() =>
-    handleRepositoryQuery({ repo: request.repo, requestId: request.requestId, data, status: null })
-  );
+  act(() => answerQuery(latestQuery(data.kind), data));
 }
 function button(label: string) {
   return [...container.querySelectorAll("button")].find((item) => item.textContent === label);
@@ -127,9 +122,8 @@ const submit = () => button("splitCommit")!;
 function open() {
   openSplitCommit(B);
   expect(lastPosted()).toMatchObject({
-    command: "repositoryQuery",
-    repo: REPO,
-    query: { kind: "splitPlan", target: B }
+    method: "git.query",
+    params: { repo: REPO, query: { kind: "splitPlan", target: B } }
   });
   respond({ kind: "splitPlan", plan: PLAN });
   act(() => render(h(Dialog, {}), container));
@@ -202,7 +196,7 @@ describe("where Split Commit is offered", () => {
     expect(button("splitCommit…")).toBeUndefined();
     act(() => render(details(B, [A]), container));
     act(() => button("splitCommit…")!.click());
-    expect(lastPosted()).toMatchObject({ query: { kind: "splitPlan", target: B } });
+    expect(lastPosted()).toMatchObject({ params: { query: { kind: "splitPlan", target: B } } });
   });
 });
 
@@ -248,15 +242,7 @@ describe("the Split Commit dialog", () => {
 
   it("says under its own name why a commit cannot be split", () => {
     openSplitCommit(B);
-    const request = lastPosted();
-    act(() =>
-      handleRepositoryQuery({
-        repo: request.repo,
-        requestId: request.requestId,
-        data: null,
-        status: "The commit has no changes to split."
-      })
-    );
+    act(() => refuse(latestQuery("splitPlan"), "The commit has no changes to split."));
     expect(dialog.value).toMatchObject({
       kind: "error",
       message: "splitCommit",
@@ -314,13 +300,15 @@ describe("the Split Commit dialog", () => {
     expect(preview()).toBe("3 commits: Part 1 (2 files), Part 2 (1 file), Part 3 (2 files)");
     act(() => submit().click());
     expect(lastPosted()).toMatchObject({
-      command: "repositoryAction",
-      repo: REPO,
-      action: {
-        kind: "splitCommit",
-        plan: PLAN,
-        messages: [PLAN.message, "Remove the obsolete file", "Add the new lines"],
-        assignment: [0, [0, 2, 0], 2, 1]
+      method: "git.action",
+      params: {
+        repo: REPO,
+        action: {
+          kind: "splitCommit",
+          plan: PLAN,
+          messages: [PLAN.message, "Remove the obsolete file", "Add the new lines"],
+          assignment: [0, [0, 2, 0], 2, 1]
+        }
       }
     });
   });
@@ -341,7 +329,7 @@ describe("the Split Commit dialog", () => {
     toggle("src/app.ts", false);
     act(() => submit().click());
     expect(lastPosted()).toMatchObject({
-      action: { kind: "splitCommit", assignment: [0, [0, 1, 0], 0, 0] }
+      params: { action: { kind: "splitCommit", assignment: [0, [0, 1, 0], 0, 0] } }
     });
   });
 
@@ -349,14 +337,13 @@ describe("the Split Commit dialog", () => {
     ["is there again after a refusal", "Another Git process is running.", PLAN],
     ["is gone once the commit was split", null, PLAN],
     ["is not offered for another state", "refused", { ...PLAN, later: 2 }]
-  ])("keeps a split that was refused: it %s", (_, status, next) => {
+  ])("keeps a split that was refused: it %s", (_, error, next) => {
     open();
     choose("Part for obsolete", 2);
     type(1, "First");
     type(2, "Remove the obsolete file");
     act(() => submit().click());
-    const sent = lastPosted();
-    act(() => handleActionResult({ ...sent, status }));
+    act(() => settle(latest("git.action"), error));
 
     const reopen = (plan: SplitPlan) => {
       act(() => openSplitCommit(B));
@@ -373,7 +360,7 @@ describe("the Split Commit dialog", () => {
       "2 commits: Part 1 (3 files), Part 2 (1 file)"
     ];
     const fresh = [PLAN.message, "", "2 commits: Part 1 (4 files), Part 2 (0 files)"];
-    expect(reopen(next)).toEqual(status !== null && next === PLAN ? kept : fresh);
+    expect(reopen(next)).toEqual(error !== null && next === PLAN ? kept : fresh);
     // It is handed back once, and only to the state it was made for.
     expect(reopen(PLAN)).toEqual(next === PLAN ? fresh : kept);
   });
@@ -395,7 +382,9 @@ describe("the Split Commit dialog", () => {
     expect(preview()).toBe("2 commits: Part 1 (2 files), Part 2 (2 files)");
     act(() => submit().click());
     expect(lastPosted()).toMatchObject({
-      action: { kind: "splitCommit", messages: [PLAN.message, "three"], assignment: [1, 1, 0, 0] }
+      params: {
+        action: { kind: "splitCommit", messages: [PLAN.message, "three"], assignment: [1, 1, 0, 0] }
+      }
     });
   });
 });

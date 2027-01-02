@@ -2,8 +2,9 @@
 import { effect } from "@preact/signals";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { GitRepo, RpcRequest } from "@/types";
+import type { GitRepo } from "@/types";
 
+import { answer, paramsOf, refuse, sent } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 
 let list: typeof import("@/webview/lib/stores/repo-list.store").repoListStore;
@@ -11,43 +12,23 @@ let list: typeof import("@/webview/lib/stores/repo-list.store").repoListStore;
 beforeEach(async () => {
   vi.resetModules();
   vscodeApi.postMessage.mockClear();
-  // Fresh copies of the client and the list, so each test starts with no list and no requests.
-  const { rpcClient } = await import("@/webview/lib/rpc/rpc-client");
-  rpcClient.init();
+  // A fresh copy of the list, and of the client under it: each test starts without either's past.
   ({ repoListStore: list } = await import("@/webview/lib/stores/repo-list.store"));
 });
 
 const repo = (path: string, name = path.slice(1)): GitRepo => ({ name, path });
 
-/** Ids of the scans posted so far, oldest first. */
-function scanIds() {
-  return vscodeApi.postMessage.mock.calls
-    .map(([message]) => message as RpcRequest)
-    .filter((message) => message.kind === "rpc.request" && message.method === "repo.scan")
-    .map((message) => message.id);
-}
-
-function answer(id: string | undefined, reply: Record<string, unknown>) {
-  const data = { kind: "rpc.response", id, ...reply };
-  window.dispatchEvent(new MessageEvent("message", { data }));
-}
-
-const found = (id: string | undefined, repos: Array<GitRepo>) =>
-  answer(id, { success: true, result: { repos } });
+/** Answer the scan posted as number `at`, counted from the oldest. */
+const found = (at: number, repos: Array<GitRepo>) => answer(sent("repo.scan")[at]!, { repos });
 
 describe("load", () => {
   it("posts its scan before returning, and keeps the answer's own array", async () => {
     const pending = list.load();
-    expect(vscodeApi.postMessage).toHaveBeenCalledWith({
-      kind: "rpc.request",
-      id: expect.any(String),
-      method: "repo.scan",
-      params: null
-    });
+    expect(paramsOf("repo.scan")).toEqual([null]);
     expect(list.get()).toBeUndefined();
 
     const repos = [repo("/b"), repo("/A"), repo("/a")];
-    found(scanIds()[0], repos);
+    found(0, repos);
     await expect(pending).resolves.toBe(repos);
     expect(list.get()).toBe(repos);
     expect(list.get()!.map((entry) => entry.path)).toEqual(["/b", "/A", "/a"]);
@@ -55,11 +36,11 @@ describe("load", () => {
 
   it("rejects a failed scan and keeps the list it had", async () => {
     const first = list.load();
-    found(scanIds()[0], [repo("/kept")]);
+    found(0, [repo("/kept")]);
     const kept = await first;
 
     const second = list.load();
-    answer(scanIds()[1], { success: false, error: "scan failed" });
+    refuse(sent("repo.scan")[1]!, "scan failed");
     await expect(second).rejects.toThrow(new Error("scan failed"));
     expect(list.get()).toBe(kept);
   });
@@ -67,11 +48,10 @@ describe("load", () => {
   it("keeps the newest scan's answer when an older one arrives after it", async () => {
     const older = list.load();
     const newer = list.load();
-    const [olderId, newerId] = scanIds();
 
-    found(newerId, [repo("/second")]);
+    found(1, [repo("/second")]);
     await newer;
-    found(olderId, [repo("/first")]);
+    found(0, [repo("/first")]);
     await older;
 
     expect(list.get()).toEqual([repo("/second")]);
@@ -80,13 +60,12 @@ describe("load", () => {
   it("still takes an older answer that arrives first, then the newer one", async () => {
     const older = list.load();
     const newer = list.load();
-    const [olderId, newerId] = scanIds();
 
-    found(olderId, [repo("/first")]);
+    found(0, [repo("/first")]);
     await older;
     expect(list.get()).toEqual([repo("/first")]);
 
-    found(newerId, [repo("/second")]);
+    found(1, [repo("/second")]);
     await newer;
     expect(list.get()).toEqual([repo("/second")]);
   });
@@ -101,7 +80,7 @@ describe("add", () => {
   it("sorts by path into a new array, leaving the scan's array alone", async () => {
     const scanned = [repo("/c"), repo("/a")];
     const pending = list.load();
-    found(scanIds()[0], scanned);
+    found(0, scanned);
     await pending;
 
     list.add(repo("/b"));
@@ -128,7 +107,7 @@ it("wakes a reader after each change of the list", async () => {
   });
 
   const pending = list.load();
-  found(scanIds()[0], [repo("/x")]);
+  found(0, [repo("/x")]);
   await pending;
   expect(runs).toBe(2);
 

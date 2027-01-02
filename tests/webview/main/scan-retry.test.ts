@@ -4,23 +4,16 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { selectedRepo } from "@/webview/lib/stores";
 
-import {
-  app,
-  deferred,
-  fakeExtension,
-  initialized,
-  posted,
-  prepareShell,
-  scanned,
-  type Answer
-} from "./page-harness";
+import { methods } from "@tests/webview/protocol";
+
+import { app, deferred, fakeScans, prepareShell, scanned, type Answer } from "./page-harness";
 
 /** The answers to the repository scans, in order. */
 const scans: Answer[] = [];
 
 beforeAll(async () => {
   prepareShell();
-  fakeExtension((method) => (method === "webview.initialize" ? initialized() : scans.shift()));
+  fakeScans(() => scans.shift());
   scans.push({ error: "scan broke $& {0}" });
   await import("@/webview/main");
 });
@@ -34,7 +27,7 @@ it("shows a failed scan with Retry, and still reports ready", async () => {
     "Unable to load repositories: scan broke $& {0}"
   );
   expect(alert.querySelector("button")?.textContent).toBe("Retry");
-  await vi.waitFor(() => expect(posted()).toContain("viewReady"));
+  await vi.waitFor(() => expect(methods()).toContain("page.ready"));
 });
 
 it("scans again on Retry, waiting in the spinner, and finds no repository", async () => {
@@ -43,10 +36,10 @@ it("scans again on Retry, waiting in the spinner, and finds no repository", asyn
   act(() => app().querySelector<HTMLButtonElement>("[role=alert] button")!.click());
   await vi.waitFor(() => expect(app().querySelector("[role=alert]")).toBeNull());
   expect(app().querySelector("[role=status]")).not.toBeNull();
-  expect(posted().filter((message) => message === "rpc:repo.scan")).toHaveLength(2);
+  expect(methods().filter((message) => message === "repo.scan")).toHaveLength(2);
 
   later.release(scanned());
   await vi.waitFor(() => expect(app().textContent).toContain("noRepo"));
   expect(selectedRepo.value).toBeUndefined();
-  expect(posted().filter((message) => message === "viewReady")).toHaveLength(1);
+  expect(methods().filter((message) => message === "page.ready")).toHaveLength(1);
 });

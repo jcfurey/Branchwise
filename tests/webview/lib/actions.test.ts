@@ -3,39 +3,32 @@ import { effect } from "@preact/signals";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GitCommitNode, RepositoryState } from "@/backend/types";
-import type { GraphPreferences, RequestMessage, WebviewConfig } from "@/types";
+import type { GitRepoState, GraphPreferences, WebviewConfig } from "@/types";
 import * as actions from "@/webview/lib/actions";
 import { activity } from "@/webview/lib/activity";
-import { resetGraphRequests } from "@/webview/lib/graph-requests";
 import { historyOffset } from "@/webview/lib/navigation";
 import {
   repositoryRevision,
   repositoryState,
-  resetRepositoryState
+  sendRepositoryAction
 } from "@/webview/lib/repository-actions";
 import * as stores from "@/webview/lib/stores";
 import { getWebviewConfig } from "@/webview/lib/webview-config";
 import type { DialogInput } from "@/webview/types";
 
-import { vscodeApi } from "@tests/webview/setup";
-import { setupWebviewTest } from "@tests/webview/test-utils";
-
-type Command = RequestMessage["command"];
-
-/** Everything posted to the extension since the last reset, oldest first. */
-const posted = () => vscodeApi.postMessage.mock.calls.map((call) => call[0] as RequestMessage);
-const postedCommands = () => posted().map((message) => message.command);
-/** The same, without the repository-state cancellations another module adds as it sees fit. */
-const graphCommands = () =>
-  postedCommands().filter((command) => command !== "cancelRepositoryQuery");
-
-function lastPosted<C extends Command>(command: C) {
-  const found = posted().findLast((message) => message.command === command);
-  if (found === undefined) {
-    throw new Error(`nothing posted as ${command}`);
-  }
-  return found as Extract<RequestMessage, { command: C }>;
-}
+import {
+  answer,
+  isCancelled,
+  latest,
+  methods,
+  notify,
+  paramsOf,
+  posted,
+  refuse,
+  sent,
+  settle
+} from "@tests/webview/protocol";
+import { dropReads, setupWebviewTest } from "@tests/webview/test-utils";
 
 /** How many times subscribers reading `watch` hear about what `run` does. */
 function notifications(watch: () => unknown, run: () => void) {
@@ -87,10 +80,6 @@ function focusWithoutHead(branches: string[] | undefined) {
   return stores.selectedBranch.value;
 }
 
-function receive(repo: string, state: Parameters<typeof actions.receiveRepoState>[0]["state"]) {
-  actions.receiveRepoState({ command: "repoState", repo, state });
-}
-
 /** A button that opens its menu from clicks, the menu key and presses, at a known place. */
 function listeningButton(box = { left: 120, bottom: 64 }) {
   const button = document.createElement("button");
@@ -121,8 +110,7 @@ beforeAll(() => {
 
 /** A repository with its branches and one page of rows loaded, showing every branch. */
 beforeEach(() => {
-  resetGraphRequests();
-  resetRepositoryState();
+  dropReads();
   stores.selectedRepo.value = "/repo";
   stores.branchList.value = ["main", "topic", "remotes/origin/main"];
   stores.headBranch.value = "main";
@@ -176,31 +164,27 @@ describe("selectBranch", () => {
   it("filters to a branch from a first page, keeping the pause and other errors", () => {
     stores.focusPaused.value = true;
     stores.expandedCommit.value = "abc";
-    stores.graphErrors.value = { loadBranches: "branches failed", loadCommits: "rows failed" };
+    stores.graphErrors.value = { branches: "branches failed", commits: "rows failed" };
     actions.selectBranch("topic");
-    expect(postedCommands()).toEqual(["loadCommits", "saveRepoState"]);
-    expect(lastPosted("loadCommits")).toEqual({
-      command: "loadCommits",
-      requestId: expect.stringMatching(/^graph-\d+$/),
+    expect(methods()).toEqual(["git.commits", "repo.save"]);
+    expect(latest("git.commits").params).toEqual({
       repo: "/repo",
       branchName: "topic",
       maxCommits: 300,
       showRemoteBranches: true,
-      hiddenRemotes: [],
-      visibilityKey: "[true,[]]",
-      hard: true
+      hiddenRemotes: []
     });
     expect(stores.commitHead.value).toBeNull();
     expect(stores.moreCommitsAvailable.value).toBe(false);
     expect(stores.uncommittedChanges.value).toBe(0);
     expect(stores.expandedCommit.value).toBeNull();
-    expect(stores.graphErrors.value.loadBranches).toBe("branches failed");
-    expect(stores.graphErrors.value.loadCommits).toBeUndefined();
+    expect(stores.graphErrors.value.branches).toBe("branches failed");
+    expect(stores.graphErrors.value.commits).toBeUndefined();
     expect(stores.focusPaused.value).toBe(true);
 
     actions.selectBranch("*");
     expect(stores.focusPaused.value).toBe(false);
-    expect(lastPosted("loadCommits").branchName).toBe("");
+    expect(latest("git.commits").params.branchName).toBe("");
   });
 
   it("changes the selection and resets the rows in one notification", () => {
@@ -220,7 +204,7 @@ describe("selectBranch", () => {
     stores.branchDisplay.value = "focus";
     stores.selectedBranch.value = "main";
     actions.selectBranch("topic");
-    expect(postedCommands()).toEqual(["saveRepoState"]);
+    expect(methods()).toEqual(["repo.save"]);
     expect(stores.commitList.value).toBe(someRows);
     expect(stores.maxCommits.value).toBe(600);
   });
@@ -231,13 +215,13 @@ describe("selectBranch", () => {
     actions.selectBranch("remotes/origin/main");
     expect(stores.showRemoteBranch.value).toBe(true);
     expect(stores.commitList.value).toBe(someRows);
-    expect(postedCommands()).toEqual(["loadBranches", "loadCommits", "saveRepoState"]);
-    expect(lastPosted("loadCommits")).toMatchObject({
+    expect(methods()).toEqual(["git.branches", "git.commits", "repo.save"]);
+    expect(latest("git.commits").params).toMatchObject({
       branchName: "remotes/origin/main",
       maxCommits: 600,
       showRemoteBranches: true
     });
-    expect(lastPosted("saveRepoState").state).toHaveProperty("graphPreferences");
+    expect(latest("repo.save").params.state).toHaveProperty("graphPreferences");
   });
 
   it("saves what is left of the hidden list before loading a revealed branch", () => {
@@ -245,20 +229,15 @@ describe("selectBranch", () => {
       "/repo": { columnWidths: [1, 2, 3, 4], hiddenRemotes: ["origin", "team/mirror"] }
     };
     actions.selectBranch("remotes/origin/main");
-    expect(postedCommands()).toEqual([
-      "saveRepoState",
-      "loadBranches",
-      "loadCommits",
-      "saveRepoState"
-    ]);
-    expect(posted()[0]).toEqual({
-      command: "saveRepoState",
+    expect(methods()).toEqual(["repo.save", "git.branches", "git.commits", "repo.save"]);
+    expect(paramsOf("repo.save")[0]).toEqual({
       repo: "/repo",
       state: { hiddenRemotes: ["team/mirror"] }
     });
-    expect(lastPosted("loadBranches")).toMatchObject({
-      hiddenRemotes: ["team/mirror"],
-      visibilityKey: '[true,["team/mirror"]]'
+    expect(latest("git.branches").params).toEqual({
+      repo: "/repo",
+      showRemoteBranches: true,
+      hiddenRemotes: ["team/mirror"]
     });
     expect(stores.repoStates.value["/repo"]).toMatchObject({
       columnWidths: [1, 2, 3, 4],
@@ -275,14 +254,14 @@ describe("selectBranch", () => {
       "/repo": { columnWidths: null, hiddenRemotes: ["team/mirror", "team"] }
     };
     actions.selectBranch("remotes/team/mirror/x");
-    expect(posted()[0]).toMatchObject({ state: { hiddenRemotes: ["team"] } });
+    expect(paramsOf("repo.save")[0]?.state).toEqual({ hiddenRemotes: ["team"] });
 
     vi.clearAllMocks();
     stores.selectedBranch.value = "*";
     repositoryState.value = withRemotes("team/mirror");
     actions.selectBranch("remotes/team/mirror/y");
     // Not revealed: its remote is `team/mirror`, which is not hidden.
-    expect(postedCommands()).toEqual(["loadCommits"]);
+    expect(methods()).toEqual(["git.commits"]);
     expect(stores.hiddenRemotes.value).toEqual(["team"]);
   });
 
@@ -290,7 +269,7 @@ describe("selectBranch", () => {
     stores.showRemoteBranch.value = false;
     actions.selectBranch("origin/main");
     expect(stores.showRemoteBranch.value).toBe(false);
-    expect(postedCommands()).toEqual(["loadCommits", "saveRepoState"]);
+    expect(methods()).toEqual(["git.commits", "repo.save"]);
   });
 });
 
@@ -308,7 +287,7 @@ describe("setBranchDisplay", () => {
     expect(stores.selectedBranch.value).toBe("main");
     expect(stores.focusPaused.value).toBe(false);
     expect(stores.commitList.value).toBe(someRows);
-    expect(postedCommands()).toEqual(["saveRepoState"]);
+    expect(methods()).toEqual(["repo.save"]);
 
     expect(focusWithoutHead(["dev", "main"])).toBe("dev");
     expect(focusWithoutHead([])).toBe("*");
@@ -319,9 +298,9 @@ describe("setBranchDisplay", () => {
     stores.selectedBranch.value = "main";
     actions.setBranchDisplay("ancestors");
     expect(stores.maxCommits.value).toBe(300);
-    expect(postedCommands()).toEqual(["loadCommits", "saveRepoState"]);
-    expect(lastPosted("loadCommits")).toMatchObject({ branchName: "", maxCommits: 300 });
-    expect(lastPosted("saveRepoState").state).toEqual({
+    expect(methods()).toEqual(["git.commits", "repo.save"]);
+    expect(latest("git.commits").params).toMatchObject({ branchName: "", maxCommits: 300 });
+    expect(latest("repo.save").params.state).toEqual({
       graphPreferences: {
         branchDisplay: "ancestors",
         focusBranch: "main",
@@ -352,15 +331,15 @@ describe("focusBranchInGraph", () => {
     expect(stores.commitList.value).toBeUndefined();
     expect(stores.maxCommits.value).toBe(300);
     expect(stores.expandedCommit.value).toBeNull();
-    expect(postedCommands()).toEqual(["loadCommits", "saveRepoState"]);
-    expect(lastPosted("loadCommits")).toMatchObject({ branchName: "", maxCommits: 300 });
+    expect(methods()).toEqual(["git.commits", "repo.save"]);
+    expect(latest("git.commits").params).toMatchObject({ branchName: "", maxCommits: 300 });
   });
 
   it("keeps the ancestors mode and posts nothing for an unchanged target", () => {
     stores.branchDisplay.value = "ancestors";
     actions.focusBranchInGraph("main");
     expect(stores.branchDisplay.value).toBe("ancestors");
-    expect(lastPosted("saveRepoState").state.graphPreferences).toMatchObject({
+    expect(latest("repo.save").params.state.graphPreferences).toMatchObject({
       branchDisplay: "ancestors",
       focusBranch: "main"
     });
@@ -374,14 +353,9 @@ describe("focusBranchInGraph", () => {
     stores.selectedBranch.value = "main";
     stores.repoStates.value = { "/repo": { columnWidths: null, hiddenRemotes: ["origin"] } };
     actions.focusBranchInGraph("remotes/origin/main");
-    expect(postedCommands()).toEqual([
-      "saveRepoState",
-      "loadBranches",
-      "loadCommits",
-      "saveRepoState"
-    ]);
-    expect(posted()[0]).toMatchObject({ state: { hiddenRemotes: [] } });
-    expect(lastPosted("loadCommits")).toMatchObject({ branchName: "", maxCommits: 600 });
+    expect(methods()).toEqual(["repo.save", "git.branches", "git.commits", "repo.save"]);
+    expect(paramsOf("repo.save")[0]?.state).toEqual({ hiddenRemotes: [] });
+    expect(latest("git.commits").params).toMatchObject({ branchName: "", maxCommits: 600 });
     expect(stores.commitList.value).toBe(someRows);
   });
 
@@ -405,7 +379,7 @@ describe("pause and dimming", () => {
     stores.selectedBranch.value = "main";
     actions.toggleBranchFocus();
     expect(stores.focusPaused.value).toBe(true);
-    expect(lastPosted("saveRepoState").state.graphPreferences).toMatchObject({
+    expect(latest("repo.save").params.state.graphPreferences).toMatchObject({
       focusBranch: "main",
       focusPaused: true
     });
@@ -414,7 +388,7 @@ describe("pause and dimming", () => {
 
   it("saves a new dimming once", () => {
     actions.setFocusDimming("strong");
-    expect(lastPosted("saveRepoState").state.graphPreferences?.focusDimming).toBe("strong");
+    expect(latest("repo.save").params.state.graphPreferences?.focusDimming).toBe("strong");
     vi.clearAllMocks();
     actions.setFocusDimming("strong");
     expect(posted()).toEqual([]);
@@ -457,10 +431,12 @@ describe("column widths", () => {
 
     const released = [1, 2, 3, 4];
     actions.saveColumnWidths(released);
-    expect(posted()).toEqual([
-      { command: "saveRepoState", repo: "/repo", state: { columnWidths: released } }
-    ]);
-    expect(lastPosted("saveRepoState").state.columnWidths).toBe(released);
+    expect(methods()).toEqual(["repo.save"]);
+    expect(latest("repo.save").params).toEqual({
+      repo: "/repo",
+      state: { columnWidths: released }
+    });
+    expect(latest("repo.save").params.state.columnWidths).toBe(released);
   });
 
   it("creates a record holding only the widths", () => {
@@ -468,7 +444,7 @@ describe("column widths", () => {
     actions.setColumnWidths(widths);
     expect(stores.repoStates.value).toEqual({ "/repo": { columnWidths: widths } });
     actions.saveColumnWidths([]);
-    expect(lastPosted("saveRepoState").state).toEqual({ columnWidths: [] });
+    expect(latest("repo.save").params.state).toEqual({ columnWidths: [] });
   });
 });
 
@@ -490,18 +466,22 @@ describe("remote visibility", () => {
     expect(stores.commitList.value).toBe(someRows);
     expect(stores.expandedCommit.value).toBe("abc");
     expect(stores.maxCommits.value).toBe(600);
-    expect(postedCommands()).toEqual(["loadBranches", "loadCommits", "saveRepoState"]);
-    expect(lastPosted("loadBranches")).toMatchObject({
+    expect(methods()).toEqual(["git.branches", "git.commits", "repo.save"]);
+    expect(latest("git.branches").params).toEqual({
+      repo: "/repo",
       showRemoteBranches: false,
-      visibilityKey: "[false,[]]"
+      hiddenRemotes: []
     });
-    expect(lastPosted("loadCommits")).toMatchObject({ branchName: "", showRemoteBranches: false });
+    expect(latest("git.commits").params).toMatchObject({
+      branchName: "",
+      showRemoteBranches: false
+    });
   });
 
   it("only asks for branches while none is chosen", () => {
     stores.selectedBranch.value = undefined;
     actions.setShowRemoteBranch(false);
-    expect(postedCommands()).toEqual(["loadBranches"]);
+    expect(methods()).toEqual(["git.branches"]);
   });
 
   it("changes the switch but posts nothing without a repository", () => {
@@ -521,19 +501,14 @@ describe("remote visibility", () => {
   it("keeps the hidden list sorted and free of repeats", () => {
     stores.repoStates.value = { "/repo": { columnWidths: [1, 2, 3, 4] } };
     actions.setRemoteVisible("zeta", false);
-    expect(postedCommands()).toEqual([
-      "saveRepoState",
-      "loadBranches",
-      "loadCommits",
-      "saveRepoState"
-    ]);
-    expect(lastPosted("loadBranches")).toMatchObject({
-      hiddenRemotes: ["zeta"],
-      visibilityKey: '[true,["zeta"]]'
+    expect(methods()).toEqual(["repo.save", "git.branches", "git.commits", "repo.save"]);
+    expect(latest("git.branches").params).toEqual({
+      repo: "/repo",
+      showRemoteBranches: true,
+      hiddenRemotes: ["zeta"]
     });
     actions.setRemoteVisible("alpha", false);
-    expect(posted().findLast((message) => message.command === "saveRepoState")).toEqual({
-      command: "saveRepoState",
+    expect(latest("repo.save").params).toEqual({
       repo: "/repo",
       state: { hiddenRemotes: ["alpha", "zeta"] }
     });
@@ -557,7 +532,7 @@ describe("remote visibility", () => {
     stores.selectedBranch.value = "remotes/zeta/x";
     actions.setRemoteVisible("zeta", false);
     expect(stores.selectedBranch.value).toBe("*");
-    expect(lastPosted("loadCommits").branchName).toBe("");
+    expect(latest("git.commits").params.branchName).toBe("");
   });
 
   it("writes the list, the switch and the selection in one notification", () => {
@@ -598,8 +573,8 @@ describe("remote visibility", () => {
     stores.showRemoteBranch.value = false;
     actions.setRemoteVisible("origin", true);
     expect(stores.showRemoteBranch.value).toBe(true);
-    expect(graphCommands()).toEqual(expect.arrayContaining(["loadBranches", "loadCommits"]));
-    expect(lastPosted("loadBranches").showRemoteBranches).toBe(true);
+    expect(methods()).toEqual(expect.arrayContaining(["git.branches", "git.commits"]));
+    expect(latest("git.branches").params.showRemoteBranches).toBe(true);
   });
 
   it("leaves remotes off when hiding one", () => {
@@ -617,10 +592,13 @@ describe("receiveRepoState", () => {
     stores.repoStates.value = {
       "/repo": { columnWidths: null, hiddenRemotes: ["o"], graphPreferences: kept }
     };
-    receive("/repo", {
-      columnWidths: [9, 9, 9, 9],
-      hiddenRemotes: ["o"],
-      graphPreferences: viewPreferences
+    notify("repo.state", {
+      repo: "/repo",
+      state: {
+        columnWidths: [9, 9, 9, 9],
+        hiddenRemotes: ["o"],
+        graphPreferences: viewPreferences
+      }
     });
     expect(posted()).toEqual([]);
     expect(stores.repoStates.value["/repo"]?.columnWidths).toBeNull();
@@ -631,41 +609,53 @@ describe("receiveRepoState", () => {
     stores.selectedBranch.value = "main";
     const widths = [1, 2, 3, 4];
     stores.repoStates.value = { "/repo": { columnWidths: widths } };
-    receive("/repo", { columnWidths: [9, 9, 9, 9], hiddenRemotes: ["o"] });
+    notify("repo.state", {
+      repo: "/repo",
+      state: { columnWidths: [9, 9, 9, 9], hiddenRemotes: ["o"] }
+    });
     expect(stores.columnWidths.value).toBe(widths);
     expect(stores.hiddenRemotes.value).toEqual(["o"]);
-    expect(postedCommands()).toEqual(["loadBranches", "loadCommits", "saveRepoState"]);
-    expect(lastPosted("loadCommits")).toMatchObject({ branchName: "main", maxCommits: 600 });
+    expect(methods()).toEqual(["git.branches", "git.commits", "repo.save"]);
+    expect(latest("git.commits").params).toMatchObject({ branchName: "main", maxCommits: 600 });
 
     vi.clearAllMocks();
-    receive("/repo", { columnWidths: null });
+    notify("repo.state", { repo: "/repo", state: { columnWidths: null } });
     expect(stores.hiddenRemotes.value).toEqual([]);
-    expect(postedCommands()).toEqual(["loadBranches", "loadCommits"]);
+    expect(methods()).toEqual(["git.branches", "git.commits"]);
   });
 
   // Decision Q3: hidden lists are sets.
   it("treats the same remotes in another order as no change", () => {
     stores.selectedBranch.value = "main";
     stores.repoStates.value = { "/repo": { columnWidths: null, hiddenRemotes: ["b", "a"] } };
-    receive("/repo", { columnWidths: null, hiddenRemotes: ["a", "b", "a"] });
+    notify("repo.state", {
+      repo: "/repo",
+      state: { columnWidths: null, hiddenRemotes: ["a", "b", "a"] }
+    });
     expect(posted()).toEqual([]);
     expect(stores.hiddenRemotes.value).toEqual(["a", "b"]);
   });
 
   it("stores any repository's hidden list sorted and without repeats", () => {
-    receive("/else", { columnWidths: null, hiddenRemotes: ["z", "m", "z"] });
+    notify("repo.state", {
+      repo: "/else",
+      state: { columnWidths: null, hiddenRemotes: ["z", "m", "z"] }
+    });
     expect(stores.repoStates.value["/else"]?.hiddenRemotes).toEqual(["m", "z"]);
   });
 
   it("applies saved preferences before a branch is chosen", () => {
     stores.selectedBranch.value = undefined;
     stores.commitList.value = undefined;
-    receive("/repo", { columnWidths: null, graphPreferences: viewPreferences });
-    expect(postedCommands()).toEqual(["loadBranches"]);
-    expect(lastPosted("loadBranches")).toMatchObject({
+    notify("repo.state", {
+      repo: "/repo",
+      state: { columnWidths: null, graphPreferences: viewPreferences }
+    });
+    expect(methods()).toEqual(["git.branches"]);
+    expect(latest("git.branches").params).toEqual({
+      repo: "/repo",
       showRemoteBranches: false,
-      hiddenRemotes: [],
-      visibilityKey: "[false,[]]"
+      hiddenRemotes: []
     });
     expect(stores.branchDisplay.value).toBe("ancestors");
     expect(stores.focusPaused.value).toBe(true);
@@ -682,19 +672,25 @@ describe("receiveRepoState", () => {
     stores.selectedBranch.value = "remotes/origin/main";
     stores.focusPaused.value = true;
     stores.repoStates.value = { "/repo": { columnWidths: null } };
-    receive("/repo", { columnWidths: null, hiddenRemotes: ["origin"] });
+    notify("repo.state", {
+      repo: "/repo",
+      state: { columnWidths: null, hiddenRemotes: ["origin"] }
+    });
     expect(stores.selectedBranch.value).toBe("*");
     expect(stores.focusPaused.value).toBe(false);
-    expect(lastPosted("loadCommits").branchName).toBe("");
+    expect(latest("git.commits").params.branchName).toBe("");
   });
 
   it("only stores another repository's record", () => {
     const own = { columnWidths: [3, 3, 3, 3] };
     stores.repoStates.value = { "/repo": own };
-    receive("/else", {
-      columnWidths: [4, 4, 4, 4],
-      hiddenRemotes: ["q"],
-      graphPreferences: viewPreferences
+    notify("repo.state", {
+      repo: "/else",
+      state: {
+        columnWidths: [4, 4, 4, 4],
+        hiddenRemotes: ["q"],
+        graphPreferences: viewPreferences
+      }
     });
     expect(posted()).toEqual([]);
     expect(stores.repoStates.value["/repo"]).toBe(own);
@@ -709,14 +705,13 @@ describe("receiveRepoState", () => {
 
 describe("loading", () => {
   it("asks for another page with the displayed branch", () => {
-    stores.graphErrors.value = { loadBranches: "b", loadCommits: "c" };
+    stores.graphErrors.value = { branches: "b", commits: "c" };
     actions.loadMoreCommits();
     expect(stores.maxCommits.value).toBe(700);
-    expect(posted()).toEqual([
-      expect.objectContaining({ command: "loadCommits", branchName: "", maxCommits: 700 })
-    ]);
-    expect(stores.graphErrors.value.loadBranches).toBe("b");
-    expect(stores.graphErrors.value.loadCommits).toBeUndefined();
+    expect(methods()).toEqual(["git.commits"]);
+    expect(latest("git.commits").params).toMatchObject({ branchName: "", maxCommits: 700 });
+    expect(stores.graphErrors.value.branches).toBe("b");
+    expect(stores.graphErrors.value.commits).toBeUndefined();
     expect(stores.commitList.value).toBe(someRows);
   });
 
@@ -738,14 +733,14 @@ describe("loading", () => {
   it("reloads branches, repository state and rows, keeping what is shown", () => {
     stores.selectedBranch.value = "main";
     stores.expandedCommit.value = "abc";
-    stores.graphErrors.value = { loadBranches: "b", loadCommits: "c" };
+    stores.graphErrors.value = { branches: "b", commits: "c" };
     const revision = repositoryRevision.value;
     // Buttons pass their click event straight through.
     const onClick: (event: MouseEvent) => void = actions.refresh;
     onClick(new MouseEvent("click"));
-    expect(graphCommands()).toEqual(["loadBranches", "repositoryQuery", "loadCommits"]);
-    expect(lastPosted("repositoryQuery").query).toEqual({ kind: "state" });
-    expect(lastPosted("loadCommits")).toMatchObject({ branchName: "main", maxCommits: 600 });
+    expect(methods()).toEqual(["git.branches", "git.query", "git.commits"]);
+    expect(latest("git.query").params).toEqual({ repo: "/repo", query: { kind: "state" } });
+    expect(latest("git.commits").params).toMatchObject({ branchName: "main", maxCommits: 600 });
     expect(repositoryRevision.value).toBe(revision + 1);
     expect(stores.commitList.value).toBe(someRows);
     expect(stores.expandedCommit.value).toBe("abc");
@@ -764,12 +759,12 @@ describe("loading", () => {
     try {
       actions.applyWebviewConfig({ ...startConfig, initialLoadCommits: 500, loadMoreCommits: 50 });
       expect(stores.maxCommits.value).toBe(600);
-      expect(graphCommands()).toEqual(["loadBranches", "repositoryQuery", "loadCommits"]);
+      expect(methods()).toEqual(["git.branches", "git.query", "git.commits"]);
 
       const larger = { ...startConfig, initialLoadCommits: 1000, loadMoreCommits: 50 };
       actions.applyWebviewConfig(larger);
       expect(getWebviewConfig()).toBe(larger);
-      expect(lastPosted("loadCommits").maxCommits).toBe(1000);
+      expect(latest("git.commits").params.maxCommits).toBe(1000);
       actions.loadMoreCommits();
       expect(stores.maxCommits.value).toBe(1050);
     } finally {
@@ -781,19 +776,15 @@ describe("loading", () => {
 describe("commit details", () => {
   it("asks for a commit's details and closes them on a second toggle", () => {
     actions.toggleCommitDetails("h1");
-    expect(posted()).toEqual([
-      {
-        command: "commitDetails",
-        requestId: expect.stringMatching(/^graph-\d+$/),
-        repo: "/repo",
-        commitHash: "h1"
-      }
-    ]);
+    const read = latest("git.commitDetails");
+    expect(posted()).toEqual([read]);
+    expect(read.params).toEqual({ repo: "/repo", commitHash: "h1" });
     expect(stores.expandedCommit.value).toBe("h1");
     expect(stores.commitDetails.value).toBeNull();
     vi.clearAllMocks();
     actions.toggleCommitDetails("h1");
-    expect(posted()).toEqual([]);
+    // Nothing is read again, and the read that is no longer needed stops.
+    expect(posted()).toEqual([{ kind: "rpc.cancel", id: read.id }]);
     expect(stores.expandedCommit.value).toBeNull();
   });
 
@@ -837,17 +828,42 @@ describe("viewDiff", () => {
 
   it("sends the file's paths and type only", () => {
     actions.viewDiff("c1", change);
-    expect(posted()).toEqual([
-      {
-        command: "viewDiff",
-        repo: "/repo",
-        commitHash: "c1",
-        oldFilePath: "a",
-        newFilePath: "b",
-        type: "R"
-      }
-    ]);
+    expect(methods()).toEqual(["diff.open"]);
+    expect(latest("diff.open").params).toEqual({
+      repo: "/repo",
+      commitHash: "c1",
+      oldFilePath: "a",
+      newFilePath: "b",
+      type: "R"
+    });
     expect(stores.dialog.value).toBeNull();
+  });
+
+  it("leaves an opened diff alone", () => {
+    actions.viewDiff("c1", change);
+    const request = latest("diff.open");
+    actions.openRunningDialog("opening");
+    const shown = stores.dialog.value;
+    vi.clearAllMocks();
+
+    answer(request, null);
+
+    expect(stores.dialog.value).toBe(shown);
+    expect(posted()).toEqual([]);
+  });
+
+  it("reports a diff that did not open before dispatchEvent returns, closing the menu", () => {
+    actions.viewDiff("c1", change);
+    stores.contextMenu.value = { x: 0, y: 0, entries: [], source: "file:a" };
+
+    refuse(latest("diff.open"), "no such commit");
+
+    expect(stores.contextMenu.value).toBeNull();
+    expect(stores.dialog.value).toMatchObject({
+      kind: "error",
+      message: "unableToViewDiff",
+      reason: null
+    });
   });
 
   it("sends nothing without a repository", () => {
@@ -884,19 +900,13 @@ describe("selectRepo", () => {
     expect(stores.commitHead.value).toBeNull();
     expect(stores.expandedCommit.value).toBeNull();
     expect(stores.maxCommits.value).toBe(300);
-    expect(posted()[0]).toMatchObject({ command: "saveRepoState", repo: "/repo" });
-    const commands = graphCommands();
-    expect(commands.slice(-3)).toEqual(["selectRepo", "loadBranches", "repositoryQuery"]);
-    expect(commands).not.toContain("loadCommits");
-    expect(lastPosted("selectRepo")).toEqual({ command: "selectRepo", repo: next });
-    expect(lastPosted("loadBranches")).toEqual({
-      command: "loadBranches",
-      requestId: expect.stringMatching(/^graph-\d+$/),
+    expect(methods()).toEqual(["repo.save", "repo.open", "git.branches", "git.query"]);
+    expect(latest("repo.save").params.repo).toBe("/repo");
+    expect(latest("repo.open").params).toEqual({ repo: next });
+    expect(latest("git.branches").params).toEqual({
       repo: next,
       showRemoteBranches: true,
-      hiddenRemotes: [],
-      visibilityKey: "[true,[]]",
-      hard: true
+      hiddenRemotes: []
     });
   });
 
@@ -918,7 +928,7 @@ describe("selectRepo", () => {
 
   it("clears graph errors and restores the new repository's saved view", () => {
     const next = unvisited();
-    stores.graphErrors.value = { loadBranches: "b", loadCommits: "c" };
+    stores.graphErrors.value = { branches: "b", commits: "c" };
     stores.repoStates.value = {
       [next]: { columnWidths: null, hiddenRemotes: ["up"], graphPreferences: viewPreferences }
     };
@@ -928,11 +938,94 @@ describe("selectRepo", () => {
     expect(stores.branchDisplay.value).toBe("ancestors");
     expect(stores.showRemoteBranch.value).toBe(false);
     expect(historyOffset.value).toBe(0);
-    expect(lastPosted("loadBranches")).toMatchObject({
+    expect(latest("git.branches").params).toEqual({
+      repo: next,
       showRemoteBranches: false,
-      hiddenRemotes: ["up"],
-      visibilityKey: '[false,["up"]]'
+      hiddenRemotes: ["up"]
     });
+  });
+
+  it("applies the record the host answers with", () => {
+    const next = unvisited();
+    actions.selectRepo(next);
+
+    answer(latest("repo.open"), {
+      columnWidths: [1, 2, 3, 4],
+      hiddenRemotes: ["up"],
+      graphPreferences: viewPreferences
+    });
+
+    expect(stores.columnWidths.value).toEqual([1, 2, 3, 4]);
+    expect(stores.branchDisplay.value).toBe("ancestors");
+    expect(latest("git.branches").params).toEqual({
+      repo: next,
+      showRemoteBranches: false,
+      hiddenRemotes: ["up"]
+    });
+    expect(sent("git.branches").map(isCancelled)).toEqual([true, false]);
+  });
+
+  it("keeps the choices made on the page since it asked for that record", () => {
+    const next = unvisited();
+    actions.selectRepo(next);
+    actions.saveColumnWidths([5, 6, 7, 8]);
+    actions.setHiddenColumns(["date"]);
+    actions.setBranchSort("recent");
+    actions.setBranchPinned("topic", true);
+    actions.setHiddenBranchPatterns(["wip/*"]);
+    answer(latest("git.branches"), { branches: ["main", "topic"], head: "main" });
+    actions.focusBranchInGraph("main");
+    const chosen = stores.repoStates.value[next];
+    const reads = sent("git.commits").length;
+
+    answer(latest("repo.open"), {
+      columnWidths: [1, 2, 3, 4],
+      hiddenColumns: ["author"],
+      branchSort: "name",
+      pinnedBranches: ["main"],
+      hiddenBranchPatterns: ["old/*"],
+      graphPreferences: viewPreferences
+    });
+
+    expect(stores.repoStates.value[next]).toEqual({ ...chosen, hiddenRemotes: [] });
+    expect(chosen).toMatchObject({
+      columnWidths: [5, 6, 7, 8],
+      hiddenColumns: ["date"],
+      branchSort: "recent",
+      pinnedBranches: ["topic"],
+      hiddenBranchPatterns: ["wip/*"],
+      graphPreferences: { branchDisplay: "focus", focusBranch: "main" }
+    });
+    expect(stores.branchDisplay.value).toBe("focus");
+    expect(sent("git.commits")).toHaveLength(reads);
+  });
+
+  it("only stores a record that comes once another repository is shown", () => {
+    const left = unvisited();
+    actions.selectRepo(left);
+    const late = latest("repo.open");
+    actions.selectRepo(unvisited());
+    vi.clearAllMocks();
+    const state: GitRepoState = { columnWidths: [1, 2, 3, 4], graphPreferences: viewPreferences };
+
+    answer(late, state);
+
+    expect(stores.repoStates.value[left]).toEqual({ ...state, hiddenRemotes: [] });
+    expect(stores.branchDisplay.value).toBe("filter");
+    expect(stores.columnWidths.value).toBeNull();
+    expect(posted()).toEqual([]);
+  });
+
+  it("goes on without a record the host could not give", () => {
+    const next = unvisited();
+    actions.selectRepo(next);
+
+    refuse(latest("repo.open"), "no record");
+
+    expect(stores.dialog.value).toBeNull();
+    expect(stores.repoStates.value).not.toHaveProperty(next);
+    answer(latest("git.branches"), { branches: ["main"], head: "main" });
+    expect(latest("git.commits").params.repo).toBe(next);
   });
 });
 
@@ -1174,29 +1267,34 @@ describe("dialogs", () => {
   });
 });
 
-describe("runAction", () => {
-  it("sends each command with a fresh action id and the selected repository", () => {
-    actions.runAction({ command: "deleteTag", tagName: "v1" });
-    actions.runAction({ command: "pushTag", tagName: "v1", remote: "origin", requestId: "mine" });
-    const [first, second] = posted();
-    expect(first).toEqual({
-      command: "deleteTag",
-      tagName: "v1",
-      requestId: expect.stringMatching(/^action-\d+$/),
-      repo: "/repo"
-    });
-    expect(second).toMatchObject({ command: "pushTag", repo: "/repo" });
-    const ids = [first, second].map((message) => (message as { requestId: string }).requestId);
-    expect(ids[1]).toMatch(/^action-\d+$/);
-    expect(ids[0]).not.toBe(ids[1]);
+describe("sendRepositoryAction", () => {
+  it("sends each action as a request of its own, for the selected repository", () => {
+    const first = { kind: "deleteTag", tagName: "v1" } as const;
+    const second = { kind: "pushTag", tagName: "v1", remote: "origin" } as const;
+    sendRepositoryAction(first);
+    sendRepositoryAction(second);
+    expect(paramsOf("git.action")).toEqual([
+      { repo: "/repo", action: first },
+      { repo: "/repo", action: second }
+    ]);
+    const [deletion, push] = sent("git.action");
+    expect(push!.id).not.toBe(deletion!.id);
     expect(stores.dialog.value?.kind).toBe("running");
-    expect(new Set(activity.value.map((entry) => entry.id))).toEqual(new Set(ids));
+
+    // Each has an entry of its own, which its own answer finishes.
+    const [pushing, deleting] = activity.value;
+    expect(pushing!.id).not.toBe(deleting!.id);
+    settle(deletion!, "no such tag");
+    expect(activity.value).toMatchObject([
+      { id: pushing!.id, title: "pushTag", finished: null, error: null },
+      { id: deleting!.id, title: "deleteTag", error: "no such tag" }
+    ]);
   });
 
   it("does nothing without a repository", () => {
     stores.selectedRepo.value = undefined;
     const before = activity.value;
-    actions.runAction({ command: "deleteTag", tagName: "v1" });
+    sendRepositoryAction({ kind: "deleteTag", tagName: "v1" });
     expect(posted()).toEqual([]);
     expect(stores.dialog.value).toBeNull();
     expect(activity.value).toBe(before);

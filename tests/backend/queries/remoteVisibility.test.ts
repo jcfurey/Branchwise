@@ -29,7 +29,6 @@ const commits = (hiddenRemotes: string[], showRemoteBranches = true, maxCommits 
     maxCommits,
     showRemoteBranches,
     hiddenRemotes,
-    hard: true,
     dateType: "Author Date",
     showUncommittedChanges: false
   });
@@ -74,11 +73,8 @@ it("hides one remote's tips and labels while retaining local, tagged and shared 
     expect.objectContaining({ type: "tag", name: "kept-tag" })
   );
   const branches = await loadBranches(createGit(repo, "git"), {
-    repo,
-    gitPath: "git",
     showRemoteBranches: true,
-    hiddenRemotes: ["origin"],
-    hard: true
+    hiddenRemotes: ["origin"]
   });
   expect(branches.branches).toContain("main");
   expect(branches.branches).toContain("remotes/origin2/topic");

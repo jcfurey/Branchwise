@@ -17,6 +17,7 @@ import {
 } from "@/webview/lib/stores";
 
 import { attachHost, speak } from "@tests/webview/components/commit/commit-view-fixtures";
+import { posted } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -218,15 +219,16 @@ describe("RefLabel", () => {
     });
 
     expect(parent).not.toHaveBeenCalled();
-    const sent = vscodeApi.postMessage.mock.calls.map(([message]) => message);
-    expect(sent).toEqual([
-      expect.objectContaining({
-        command: "checkoutBranch",
-        branchName: "feat",
-        remoteBranch: null,
-        repo: "/repo",
-        requestId: expect.stringMatching(/^action-\d+$/)
-      })
+    expect(posted()).toEqual([
+      {
+        kind: "rpc.request",
+        id: expect.any(String),
+        method: "git.action",
+        params: {
+          repo: "/repo",
+          action: { kind: "checkoutBranch", branchName: "feat", remoteBranch: null }
+        }
+      }
     ]);
   });
 

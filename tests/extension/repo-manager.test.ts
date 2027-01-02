@@ -4,8 +4,8 @@ import path from "node:path";
 
 import { expect, it, vi } from "vitest";
 
-import type { ExtensionState } from "@/old-extension/extensionState";
-import { createRepoManager } from "@/old-extension/repoManager";
+import { createRepoManager } from "@/backend/repoManager";
+import type { ExtensionState } from "@/extension/extension-state";
 import type { GitRepoSet } from "@/types";
 
 it("forgets saved state only for repositories whose folders no longer exist", async () => {

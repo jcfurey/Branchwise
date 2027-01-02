@@ -6,12 +6,12 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { GitCommitNode, GitRef, RepositoryState } from "@/backend/types";
 import type { DialogState } from "@/webview/types";
 
+import { answer, answerQuery, latest, latestQuery, paramsOf } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
 let menus: typeof import("@/webview/lib/menus");
 let stores: typeof import("@/webview/lib/stores");
-let remoteActions: typeof import("@/webview/lib/remote-actions");
 let repositoryActions: typeof import("@/webview/lib/repository-actions");
 
 const hash = "c".repeat(40);
@@ -36,7 +36,6 @@ beforeAll(async () => {
   });
   menus = await import("@/webview/lib/menus");
   stores = await import("@/webview/lib/stores");
-  remoteActions = await import("@/webview/lib/remote-actions");
   repositoryActions = await import("@/webview/lib/repository-actions");
 });
 
@@ -77,8 +76,11 @@ function open(entries: Entries, title: string) {
   return form as Extract<DialogState, { kind: "form" }>;
 }
 
-function lastRequest() {
-  return vscodeApi.postMessage.mock.lastCall?.[0] as Record<string, unknown>;
+/** The action asked for last, which must be for the selected repository. */
+function lastAction() {
+  const { repo, action } = latest("git.action").params;
+  expect(repo).toBe("/repo");
+  return action;
 }
 
 describe("commit menu dialogs", () => {
@@ -86,35 +88,33 @@ describe("commit menu dialogs", () => {
 
   it("adds a lightweight or an annotated tag", () => {
     open(entries(), "addTag…").onSubmit(["v2", "lightweight", ""]);
-    expect(lastRequest()).toEqual({
-      command: "addTag",
-      repo: "/repo",
-      requestId: expect.any(String),
+    expect(lastAction()).toEqual({
+      kind: "addTag",
       tagName: "v2",
       commitHash: hash,
       lightweight: true,
       message: ""
     });
     open(entries(), "addTag…").onSubmit(["v3", "annotated", "Release"]);
-    expect(lastRequest()).toMatchObject({ tagName: "v3", lightweight: false, message: "Release" });
+    expect(lastAction()).toMatchObject({ tagName: "v3", lightweight: false, message: "Release" });
   });
 
   it("creates a branch, checks out, merges, and resets with the chosen options", () => {
     open(entries(), "createBranch…").onSubmit(["feature"]);
-    expect(lastRequest()).toMatchObject({
-      command: "createBranch",
+    expect(lastAction()).toMatchObject({
+      kind: "createBranch",
       branchName: "feature",
       commitHash: hash
     });
 
     open(entries(), "checkout…").onSubmit([]);
-    expect(lastRequest()).toMatchObject({ command: "checkoutCommit", commitHash: hash });
+    expect(lastAction()).toMatchObject({ kind: "checkoutCommit", commitHash: hash });
 
     const merge = open(entries(), "merge…");
     expect(merge.inputs[0]).toMatchObject({ kind: "checkbox", value: true });
     merge.onSubmit([false]);
-    expect(lastRequest()).toMatchObject({
-      command: "mergeCommit",
+    expect(lastAction()).toMatchObject({
+      kind: "mergeCommit",
       commitHash: hash,
       createNewCommit: false
     });
@@ -124,8 +124,8 @@ describe("commit menu dialogs", () => {
       expect(reset.inputs[0]).toMatchObject({ kind: "select", value: "mixed" });
       expect(reset.destructive).toBe(true);
       reset.onSubmit([resetMode]);
-      expect(lastRequest()).toMatchObject({
-        command: "resetToCommit",
+      expect(lastAction()).toMatchObject({
+        kind: "resetToCommit",
         commitHash: hash,
         resetMode
       });
@@ -159,12 +159,9 @@ describe("commit menu dialogs", () => {
       .find((item) => item?.title === "openAllChanges")!
       .onClick();
     expect(stores.dialog.value).toBeNull();
-    expect(lastRequest()).toEqual({
-      command: "repositoryAction",
-      repo: "/repo",
-      requestId: expect.any(String),
-      action: { kind: "viewCommitChanges", hash }
-    });
+    expect(paramsOf("git.action")).toEqual([
+      { repo: "/repo", action: { kind: "viewCommitChanges", hash } }
+    ]);
   });
 });
 
@@ -175,15 +172,16 @@ describe("tag menu dialogs", () => {
     const form = open(entries(), "deleteTag…");
     expect(form.destructive).toBe(true);
     form.onSubmit([]);
-    expect(lastRequest()).toMatchObject({ command: "deleteTag", tagName: "v1" });
+    expect(lastAction()).toMatchObject({ kind: "deleteTag", tagName: "v1" });
   });
 
   it("loads the remotes before pushing or deleting the tag on a remote", () => {
     for (const title of ["pushTag…", "deleteRemoteTag…"]) {
+      vscodeApi.postMessage.mockClear();
       entries()
         .find((item) => item?.title === title)!
         .onClick();
-      expect(lastRequest()).toMatchObject({ command: "loadRemotes", repo: "/repo" });
+      expect(paramsOf("git.remotes"), title).toEqual([{ repo: "/repo", branchName: null }]);
     }
   });
 });
@@ -193,8 +191,8 @@ describe("local branch menu dialogs", () => {
 
   it("renames, force-deletes, merges, and checks out the branch", () => {
     open(entries(), "renameBranch…").onSubmit(["renamed"]);
-    expect(lastRequest()).toMatchObject({
-      command: "renameBranch",
+    expect(lastAction()).toMatchObject({
+      kind: "renameBranch",
       oldName: "topic",
       newName: "renamed"
     });
@@ -203,15 +201,15 @@ describe("local branch menu dialogs", () => {
     expect(remove.inputs[0]).toMatchObject({ kind: "checkbox", value: false });
     expect(remove.destructive).toBe(true);
     remove.onSubmit([true]);
-    expect(lastRequest()).toMatchObject({
-      command: "deleteBranch",
+    expect(lastAction()).toMatchObject({
+      kind: "deleteBranch",
       branchName: "topic",
       forceDelete: true
     });
 
     open(entries(), "merge…").onSubmit([false]);
-    expect(lastRequest()).toMatchObject({
-      command: "mergeBranch",
+    expect(lastAction()).toMatchObject({
+      kind: "mergeBranch",
       branchName: "topic",
       createNewCommit: false
     });
@@ -219,8 +217,8 @@ describe("local branch menu dialogs", () => {
     entries()
       .find((item) => item?.title === "checkoutBranch")!
       .onClick();
-    expect(lastRequest()).toMatchObject({
-      command: "checkoutBranch",
+    expect(lastAction()).toMatchObject({
+      kind: "checkoutBranch",
       branchName: "topic",
       remoteBranch: null
     });
@@ -269,7 +267,7 @@ describe("remote branch menu", () => {
         .refMenu(remote, false)
         .find((item) => item?.title === title)!
         .onClick();
-      expect(lastRequest(), title).toMatchObject({ command: "loadRemotes", repo: "/repo" });
+      expect(paramsOf("git.remotes"), title).toEqual([{ repo: "/repo", branchName: null }]);
     }
   });
 
@@ -311,8 +309,7 @@ describe("tool arguments", () => {
 
   it("plans an interactive rebase and a fixup against the commit's full hash", () => {
     choose(menus.commitMenu(commit, new Map()), "interactiveRebase…");
-    expect(lastRequest()).toMatchObject({
-      command: "repositoryQuery",
+    expect(latest("git.query").params).toMatchObject({
       repo: "/repo",
       query: { kind: "rebasePlan", base: hash, autosquash: false }
     });
@@ -322,8 +319,7 @@ describe("tool arguments", () => {
     );
     stage(2);
     choose(menus.commitMenu(commit, new Map()), "createFixupMenu…");
-    expect(lastRequest()).toMatchObject({
-      command: "repositoryQuery",
+    expect(latest("git.query").params).toMatchObject({
       repo: "/repo",
       query: { kind: "stagedPlan", target: hash }
     });
@@ -356,11 +352,7 @@ describe("tool arguments", () => {
 
   it("loads the repository state to configure a branch's upstream", () => {
     choose(menus.refMenu(branch, false), "configureUpstream…");
-    expect(lastRequest()).toMatchObject({
-      command: "repositoryQuery",
-      repo: "/repo",
-      query: { kind: "state" }
-    });
+    expect(latest("git.query").params).toEqual({ repo: "/repo", query: { kind: "state" } });
   });
 
   it("starts a worktree from the branch's full ref name", () => {
@@ -380,10 +372,11 @@ describe("tool arguments", () => {
       [remote, "refs/remotes/origin/topic"]
     ] as const) {
       open(menus.refMenu(gitRef, false), "rebaseOnto…").onSubmit([]);
-      expect(lastRequest()).toMatchObject({
-        command: "repositoryAction",
-        repo: "/repo",
-        action: { kind: "rebase", branch: "main", onto, expectedHead: headCommit }
+      expect(lastAction()).toMatchObject({
+        kind: "rebase",
+        branch: "main",
+        onto,
+        expectedHead: headCommit
       });
     }
     stores.headBranch.value = null;
@@ -394,13 +387,10 @@ describe("tool arguments", () => {
 describe("remote flows", () => {
   /** Answer the pending request for the remotes, as the extension would. */
   function answerRemotes() {
-    const request = vscodeApi.postMessage.mock.lastCall![0];
-    remoteActions.handleLoadRemotes({
-      ...request,
+    answer(latest("git.remotes"), {
       remotes: ["origin", "upstream"],
       upstream: null,
-      pushRemote: null,
-      status: null
+      pushRemote: null
     });
     const form = stores.dialog.value;
     if (form?.kind !== "form") {
@@ -411,14 +401,14 @@ describe("remote flows", () => {
 
   it("names the local branch to push or pull", () => {
     choose(menus.refMenu(branch, false), "pushBranch…");
-    expect(lastRequest()).toMatchObject({ command: "loadRemotes", branchName: "topic" });
+    expect(latest("git.remotes").params.branchName).toBe("topic");
     choose(menus.refMenu({ ...branch, name: "main" }, true), "pullBranch…");
-    expect(lastRequest()).toMatchObject({ command: "loadRemotes", branchName: "main" });
+    expect(latest("git.remotes").params.branchName).toBe("main");
   });
 
   it("fetches from the remote of a remote branch", () => {
     choose(menus.refMenu(remote, false), "fetch…");
-    expect(lastRequest()).toMatchObject({ command: "loadRemotes", branchName: null });
+    expect(latest("git.remotes").params.branchName).toBeNull();
     const form = answerRemotes();
     expect(form.inputs[0]).toMatchObject({ kind: "select", value: "origin" });
     expect(form.source).toBeNull();
@@ -426,7 +416,7 @@ describe("remote flows", () => {
 
   it.each(["pushTag…", "deleteRemoteTag…"])("names the tag when %s asks for a remote", (title) => {
     choose(menus.refMenu(tag, false), title);
-    expect(lastRequest()).toMatchObject({ command: "loadRemotes", branchName: null });
+    expect(latest("git.remotes").params.branchName).toBeNull();
     const container = document.createElement("div");
     render(h(Fragment, null, answerRemotes().message), container);
     expect(container.textContent).toContain("v1");
@@ -434,33 +424,25 @@ describe("remote flows", () => {
 
   it("deletes the reviewed tip of a branch on the chosen remote", () => {
     choose(menus.refMenu(remote, false), "deleteRemoteBranch…");
-    expect(lastRequest()).toMatchObject({ command: "loadRemotes", branchName: null });
+    expect(latest("git.remotes").params.branchName).toBeNull();
     const picker = answerRemotes();
     expect(picker.inputs[0]).toMatchObject({ kind: "select", value: "origin" });
     picker.onSubmit(["upstream"]);
-    const lease = vscodeApi.postMessage.mock.lastCall![0];
-    expect(lease.query).toEqual({ kind: "lease", remote: "upstream", branch: "topic" });
-    repositoryActions.handleRepositoryQuery({
-      ...lease,
-      status: null,
-      data: { kind: "lease", hash }
-    });
+    const lease = latestQuery("lease");
+    expect(lease.params.query).toEqual({ kind: "lease", remote: "upstream", branch: "topic" });
+    answerQuery(lease, { kind: "lease", hash });
     const confirm = stores.dialog.value;
     if (confirm?.kind !== "form") {
       throw new Error("Expected a confirmation");
     }
     expect(confirm.destructive).toBe(true);
     confirm.onSubmit([]);
-    expect(lastRequest()).toMatchObject({
-      command: "repositoryAction",
-      repo: "/repo",
-      action: {
-        kind: "deleteRemoteRef",
-        remote: "upstream",
-        name: "topic",
-        refType: "branch",
-        expectedRemoteHash: hash
-      }
+    expect(lastAction()).toEqual({
+      kind: "deleteRemoteRef",
+      remote: "upstream",
+      name: "topic",
+      refType: "branch",
+      expectedRemoteHash: hash
     });
   });
 });

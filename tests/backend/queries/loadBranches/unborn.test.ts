@@ -20,18 +20,7 @@ afterEach(() => {
 });
 
 it("lists nothing and names no head before the first commit", async () => {
-  const listing = await loadBranches(createGit(empty, "git"), {
-    showRemoteBranches: true,
-    hard: true,
-    repo: empty,
-    gitPath: "git"
-  });
+  const listing = await loadBranches(createGit(empty, "git"), { showRemoteBranches: true });
 
-  expect(listing).toStrictEqual({
-    repo: empty,
-    branches: [],
-    head: null,
-    hard: true,
-    isRepo: true
-  });
+  expect(listing).toStrictEqual({ branches: [], head: null });
 });

@@ -10,7 +10,7 @@ import { recordedAction } from "@/backend/actions/safetyNet";
 import * as gitClient from "@/backend/gitClient";
 import { loadBatchPlan } from "@/backend/queries/history";
 import { gitDirectory, loadRebasePlan } from "@/backend/queries/repository";
-import type { ActionRequest } from "@/backend/types";
+import type { RepositoryAction } from "@/backend/types";
 import { protectFromChanges } from "@/backend/utils/untracked";
 
 import { git, gitOutput, makeRepo } from "@tests/backend/helpers";
@@ -129,13 +129,12 @@ it("asks once per action where the repository and its Git directory are", async 
   git(["branch", "gone"], repo);
   const client = gitClient.createGit(repo, "git");
   const raw = vi.spyOn(client, "raw");
-  const request = {
-    command: "deleteBranch",
-    repo,
+  const action = {
+    kind: "deleteBranch",
     branchName: "gone",
     forceDelete: false
-  } satisfies ActionRequest;
-  await recordedAction(client, request, () => deleteBranch(client, request));
+  } satisfies RepositoryAction;
+  await recordedAction(client, action, () => deleteBranch(client, action));
   expect(gitOutput(["branch", "--list", "gone"], repo)).toBe("");
   const questions = raw.mock.calls.map(([args]) => String(args));
   expect(questions.filter((args) => args === "rev-parse,--absolute-git-dir")).toHaveLength(1);

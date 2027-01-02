@@ -7,13 +7,12 @@ import type { GitCommitNode } from "@/backend/types";
 import { ErrorBoundary } from "@/webview/components/ui/ErrorBoundary";
 import { GraphView } from "@/webview/layout/GraphView";
 import { refresh } from "@/webview/lib/actions";
-import { resetGraphRequests } from "@/webview/lib/graph-requests";
-import { handleLoadCommits } from "@/webview/lib/handler/load-commits";
 import * as stores from "@/webview/lib/stores";
 import { getWebviewConfig } from "@/webview/lib/webview-config";
 import { formatSeconds, getCommitDate, getFullDate } from "@/webview/utils/date";
 
-import { latestGraphRequest, setupWebviewTest } from "@tests/webview/test-utils";
+import { answer, latest } from "@tests/webview/protocol";
+import { setupWebviewTest } from "@tests/webview/test-utils";
 
 // Git accepts each of these; none fits in a JavaScript date.
 const OUT_OF_RANGE = [99_999_999_999_999, -99_999_999_999_999, Number.NaN, Infinity];
@@ -441,7 +440,6 @@ describe("formatter reuse", () => {
 describe("graph rendering", () => {
   let container: HTMLDivElement;
   beforeEach(() => {
-    resetGraphRequests();
     stores.selectedRepo.value = "/repo";
     stores.selectedBranch.value = "*";
     stores.commitList.value = undefined;
@@ -485,8 +483,7 @@ describe("graph rendering", () => {
     ];
     refresh();
     act(() => {
-      handleLoadCommits({
-        ...latestGraphRequest("loadCommits"),
+      answer(latest("git.commits"), {
         commits,
         head: commits[0]!.hash,
         moreCommitsAvailable: false,

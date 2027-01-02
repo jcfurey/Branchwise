@@ -59,7 +59,6 @@ function graph(hiddenBranchPatterns: string[], extra: { shownBranch?: string } =
     showRemoteBranches: true,
     hiddenBranchPatterns,
     ...extra,
-    hard: true,
     dateType: "Author Date",
     showUncommittedChanges: false
   });
@@ -139,7 +138,6 @@ describe("hidden branch patterns in the graph", () => {
       showRemoteBranches: true,
       hiddenBranchPatterns: ["bot/*"],
       shownBranch: "main",
-      hard: true,
       dateType: "Author Date",
       showUncommittedChanges: false
     });
@@ -176,7 +174,6 @@ describe("hidden branch patterns in the graph", () => {
       showRemoteBranches: true,
       hiddenRemotes: ["origin"],
       hiddenBranchPatterns: ["wip"],
-      hard: true,
       dateType: "Author Date",
       showUncommittedChanges: false
     });
@@ -189,7 +186,6 @@ describe("hidden branch patterns in the graph", () => {
       maxCommits: 100,
       showRemoteBranches: false,
       hiddenBranchPatterns: ["wip"],
-      hard: true,
       dateType: "Author Date",
       showUncommittedChanges: false
     });

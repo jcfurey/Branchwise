@@ -5,11 +5,10 @@ import type { RepositoryState } from "@/backend/types";
 import {
   focusBranchInGraph,
   receiveRepoState,
+  refresh,
   selectBranch,
   setHiddenBranchPatterns
 } from "@/webview/lib/actions";
-import { resetGraphRequests } from "@/webview/lib/graph-requests";
-import { handleLoadCommits } from "@/webview/lib/handler/load-commits";
 import { repositoryState } from "@/webview/lib/repository-actions";
 import * as stores from "@/webview/lib/stores";
 import {
@@ -23,8 +22,9 @@ import {
   visibleBranchList
 } from "@/webview/lib/stores/hidden-branches.store";
 
+import { answer, latest, paramsOf, sent } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
-import { latestGraphRequest, setupWebviewTest } from "@tests/webview/test-utils";
+import { setupWebviewTest } from "@tests/webview/test-utils";
 
 const HASH = "a".repeat(40);
 const state: RepositoryState = {
@@ -53,15 +53,8 @@ const state: RepositoryState = {
   staged: 0
 };
 
-/** Every message the page posted, by command. */
-const posted = (command: string) =>
-  vscodeApi.postMessage.mock.calls
-    .map(([message]) => message as { command: string })
-    .filter((message) => message.command === command);
-
 beforeAll(() => setupWebviewTest());
 beforeEach(() => {
-  resetGraphRequests();
   stores.selectedRepo.value = "/repo";
   stores.selectedBranch.value = "*";
   stores.branchDisplay.value = "filter";
@@ -85,15 +78,13 @@ describe("saving patterns", () => {
   it("stores clean patterns, saves them and reloads the graph with them", () => {
     setHiddenBranchPatterns([" bot/* ", "", "bot/*", "wip"]);
     expect(stores.hiddenBranchPatterns.value).toEqual(["bot/*", "wip"]);
-    expect(posted("saveRepoState")).toEqual([
-      { command: "saveRepoState", repo: "/repo", state: { hiddenBranchPatterns: ["bot/*", "wip"] } }
+    expect(paramsOf("repo.save")).toEqual([
+      { repo: "/repo", state: { hiddenBranchPatterns: ["bot/*", "wip"] } }
     ]);
-    expect(latestGraphRequest("loadCommits")).toMatchObject({
-      hiddenBranchPatterns: ["bot/*", "wip"],
-      visibilityKey: graphVisibilityKey()
-    });
-    expect(latestGraphRequest("loadCommits")).not.toHaveProperty("shownBranch");
-    expect(posted("loadBranches")).toEqual([]);
+    const { params } = latest("git.commits");
+    expect(params).toMatchObject({ hiddenBranchPatterns: ["bot/*", "wip"] });
+    expect(params).not.toHaveProperty("shownBranch");
+    expect(sent("git.branches")).toEqual([]);
   });
 
   it("does nothing when the patterns are the same, and clears them with none", () => {
@@ -103,9 +94,8 @@ describe("saving patterns", () => {
     expect(vscodeApi.postMessage).not.toHaveBeenCalled();
     setHiddenBranchPatterns([]);
     expect(stores.hiddenBranchPatterns.value).toEqual([]);
-    const request = latestGraphRequest("loadCommits");
-    expect(request).not.toHaveProperty("hiddenBranchPatterns");
-    expect(request.visibilityKey).toBe(stores.remoteVisibilityKey());
+    expect(latest("git.commits").params).not.toHaveProperty("hiddenBranchPatterns");
+    expect(graphVisibilityKey()).toBe(stores.remoteVisibilityKey());
   });
 
   it("keeps the request and its key as before while no pattern is set", () => {
@@ -164,42 +154,38 @@ describe("a chosen branch that a pattern matches", () => {
 
   it("is named to the graph while focused, and dropped again when the focus moves on", () => {
     focusBranchInGraph("bot/one");
-    expect(latestGraphRequest("loadCommits")).toMatchObject({
+    expect(latest("git.commits").params).toMatchObject({
       branchName: "",
       hiddenBranchPatterns: ["bot/*"],
       shownBranch: "bot/one"
     });
     vi.clearAllMocks();
     focusBranchInGraph("feature");
-    const request = latestGraphRequest("loadCommits");
-    expect(request).not.toHaveProperty("shownBranch");
+    expect(latest("git.commits").params).not.toHaveProperty("shownBranch");
     expect(stores.hiddenBranchPatterns.value).toEqual(["bot/*"]);
   });
 
   it("asks nothing more when the focus moves between visible branches", () => {
     focusBranchInGraph("feature");
-    expect(posted("loadCommits")).toEqual([]);
+    expect(sent("git.commits")).toEqual([]);
   });
 
   it("refuses rows for the earlier choice and takes those for the current one", () => {
-    const before = graphVisibilityKey();
+    const page = { commits: [], moreCommitsAvailable: false, uncommittedChanges: 0 };
+    refresh();
+    const earlier = latest("git.commits");
     selectBranch("remotes/origin/bot/three");
-    const request = latestGraphRequest("loadCommits");
-    expect(request.shownBranch).toBe("remotes/origin/bot/three");
-    const reply = {
-      command: "loadCommits" as const,
-      requestId: request.requestId,
-      repo: "/repo",
-      branchName: "",
-      commits: [],
-      head: "old",
-      hard: true,
-      moreCommitsAvailable: false,
-      uncommittedChanges: 0
-    };
-    handleLoadCommits({ ...reply, visibilityKey: before });
+    const current = latest("git.commits");
+    expect(current.params.shownBranch).toBe("remotes/origin/bot/three");
+    answer(earlier, { ...page, head: "old" });
     expect(stores.commitHead.value).not.toBe("old");
-    handleLoadCommits({ ...reply, head: "new", visibilityKey: request.visibilityKey });
+    answer(current, { ...page, head: "new" });
+    expect(stores.commitHead.value).toBe("new");
+
+    // Rows that were asked for before a choice that asks for none of its own.
+    refresh();
+    stores.selectedBranch.value = "main";
+    answer(latest("git.commits"), { ...page, head: "old" });
     expect(stores.commitHead.value).toBe("new");
   });
 });
@@ -207,25 +193,17 @@ describe("a chosen branch that a pattern matches", () => {
 describe("patterns saved earlier", () => {
   it("apply when the stored record arrives, reloading the graph", () => {
     stores.repoStates.value = {};
-    receiveRepoState({
-      command: "repoState",
-      repo: "/repo",
-      state: { columnWidths: null, hiddenBranchPatterns: ["bot/*"] }
-    });
+    receiveRepoState("/repo", { columnWidths: null, hiddenBranchPatterns: ["bot/*"] });
     expect(stores.hiddenBranchPatterns.value).toEqual(["bot/*"]);
-    expect(latestGraphRequest("loadCommits").hiddenBranchPatterns).toEqual(["bot/*"]);
+    expect(latest("git.commits").params.hiddenBranchPatterns).toEqual(["bot/*"]);
   });
 
   it("give way to patterns the page set since", () => {
     setHiddenBranchPatterns(["wip"]);
     vi.clearAllMocks();
-    receiveRepoState({
-      command: "repoState",
-      repo: "/repo",
-      state: { columnWidths: null, hiddenBranchPatterns: ["bot/*"] }
-    });
+    receiveRepoState("/repo", { columnWidths: null, hiddenBranchPatterns: ["bot/*"] });
     expect(stores.hiddenBranchPatterns.value).toEqual(["wip"]);
-    expect(posted("loadCommits")).toEqual([]);
+    expect(sent("git.commits")).toEqual([]);
   });
 });
 

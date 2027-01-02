@@ -64,7 +64,7 @@ import {
 } from "@/webview/lib/navigation";
 import { openRemoteAction } from "@/webview/lib/remote-actions";
 import { repositoryState, sendRepositoryAction } from "@/webview/lib/repository-actions";
-import { rpcClient } from "@/webview/lib/rpc/rpc-client";
+import { rpcClient } from "@/webview/lib/rpc-client";
 import {
   branchDisplay,
   commitHead,

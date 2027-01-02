@@ -23,7 +23,7 @@ vi.mock("vscode", () => ({
 }));
 vi.mock("@/extension/rpc/rpc-notify", () => ({ rpcNotify: { notify: mocks.notify } }));
 vi.mock("@/extension/util/logger", () => ({ logger: { info: vi.fn() } }));
-vi.mock("@/old-extension/l10n/webviewL10n", () => ({ getWebviewLocalizedStrings: () => ({}) }));
+vi.mock("@/strings/webview", () => ({ getWebviewLocalizedStrings: () => ({}) }));
 
 beforeEach(() => {
   mocks.notify.mockClear();

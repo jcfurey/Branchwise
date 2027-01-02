@@ -17,13 +17,13 @@ import {
   openEditMessage
 } from "@/webview/components/repository/EditCommit";
 import { Dialog } from "@/webview/components/ui/Dialog";
-import { handleActionResult } from "@/webview/lib/handler/action-result";
 import { commitMenu } from "@/webview/lib/menus";
-import { handleRepositoryQuery, repositoryState } from "@/webview/lib/repository-actions";
+import { repositoryState } from "@/webview/lib/repository-actions";
 import { commitHead, commitList, dialog, headBranch, selectedRepo } from "@/webview/lib/stores";
 import { holdsUnsavedWork } from "@/webview/lib/unsaved-work";
 import type { ContextMenuEntry } from "@/webview/types";
 
+import { answerQuery, latest, latestQuery, posted, settle } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -71,14 +71,10 @@ let container: HTMLDivElement;
 function titles(entries: Array<ContextMenuEntry>) {
   return entries.flatMap((entry) => (entry === null ? [] : [entry.title]));
 }
-function lastPosted() {
-  return vscodeApi.postMessage.mock.lastCall![0];
-}
+const lastPosted = () => posted().at(-1);
+/** Answer the latest query of the same kind as `data`. */
 function respond(data: RepositoryQueryData) {
-  const request = lastPosted();
-  act(() =>
-    handleRepositoryQuery({ repo: request.repo, requestId: request.requestId, data, status: null })
-  );
+  act(() => answerQuery(latestQuery(data.kind), data));
 }
 function button(label: string) {
   return [...container.querySelectorAll("button")].find((item) => item.textContent === label);
@@ -182,9 +178,8 @@ describe("the Edit Message dialog", () => {
   it("prefills the message and sends the edit with the plan it was opened with", () => {
     openEditMessage(B);
     expect(lastPosted()).toMatchObject({
-      command: "repositoryQuery",
-      repo: REPO,
-      query: { kind: "editPlan", target: B }
+      method: "git.query",
+      params: { repo: REPO, query: { kind: "editPlan", target: B } }
     });
     respond({ kind: "editPlan", plan: PLAN });
     act(() => render(h(Dialog, {}), container));
@@ -200,9 +195,8 @@ describe("the Edit Message dialog", () => {
     type("New subject");
     act(() => button("saveMessage")!.click());
     expect(lastPosted()).toMatchObject({
-      command: "repositoryAction",
-      repo: REPO,
-      action: { kind: "reword", plan: PLAN, message: "New subject" }
+      method: "git.action",
+      params: { repo: REPO, action: { kind: "reword", plan: PLAN, message: "New subject" } }
     });
   });
 
@@ -210,14 +204,13 @@ describe("the Edit Message dialog", () => {
     ["is there again after a refusal", "use type: subject", PLAN, "New subject"],
     ["is gone once it was saved", null, PLAN, PLAN.message],
     ["is not offered for another state", "refused", { ...PLAN, head: X }, PLAN.message]
-  ])("keeps a message that was refused: it %s", (_, status, next, expected) => {
+  ])("keeps a message that was refused: it %s", (_, error, next, expected) => {
     openEditMessage(B);
     respond({ kind: "editPlan", plan: PLAN });
     act(() => render(h(Dialog, {}), container));
     type("New subject");
     act(() => button("saveMessage")!.click());
-    const sent = lastPosted();
-    act(() => handleActionResult({ ...sent, status }));
+    act(() => settle(latest("git.action"), error));
     expect(container.querySelector("textarea")).toBeNull();
 
     const reopen = (plan: EditPlan) => {
@@ -269,14 +262,14 @@ describe("the Edit Message dialog", () => {
     expect(button("editMessage…")).toBeUndefined();
     act(() => render(details(B), container));
     act(() => button("editMessage…")!.click());
-    expect(lastPosted()).toMatchObject({ query: { kind: "editPlan", target: B } });
+    expect(lastPosted()).toMatchObject({ params: { query: { kind: "editPlan", target: B } } });
   });
 });
 
 describe("the Add Staged Changes dialog", () => {
   it("lists the target, the staged files and the rewritten commits before it sends", () => {
     openAddStaged(B);
-    expect(lastPosted()).toMatchObject({ query: { kind: "amendPlan", target: B } });
+    expect(lastPosted()).toMatchObject({ params: { query: { kind: "amendPlan", target: B } } });
     respond({ kind: "amendPlan", plan: AMEND });
     act(() => render(h(Dialog, {}), container));
     const text = container.textContent!;
@@ -290,8 +283,8 @@ describe("the Add Staged Changes dialog", () => {
     expect(container.querySelector("[role=alert]")!.textContent).toBe("alreadyPushed");
     act(() => button("addStagedSubmit")!.click());
     expect(lastPosted()).toMatchObject({
-      command: "repositoryAction",
-      action: { kind: "amendCommit", plan: AMEND }
+      method: "git.action",
+      params: { action: { kind: "amendCommit", plan: AMEND } }
     });
   });
 

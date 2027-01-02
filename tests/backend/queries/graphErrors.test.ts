@@ -25,7 +25,6 @@ const input = {
   branchName: "",
   maxCommits: 300,
   showRemoteBranches: true,
-  hard: true,
   dateType: "Author Date" as const,
   showUncommittedChanges: true
 };
@@ -47,9 +46,7 @@ it.each(["removed repository", "invalid Git executable"])(
       rmSync(repo, { recursive: true, force: true });
     }
     await expect(loadCommits(client, input)).rejects.toThrow();
-    await expect(
-      loadBranches(client, { showRemoteBranches: true, hard: true, repo, gitPath: "git" })
-    ).rejects.toThrow();
+    await expect(loadBranches(client, { showRemoteBranches: true })).rejects.toThrow();
   }
 );
 
@@ -100,14 +97,10 @@ it("treats an unborn repository as a successful empty result", async () => {
       commits: [],
       head: null
     });
-    expect(
-      await loadBranches(createGit(empty, "git"), {
-        showRemoteBranches: true,
-        hard: true,
-        repo: empty,
-        gitPath: "git"
-      })
-    ).toMatchObject({ branches: [], isRepo: true });
+    expect(await loadBranches(createGit(empty, "git"), { showRemoteBranches: true })).toEqual({
+      branches: [],
+      head: null
+    });
   } finally {
     rmSync(empty, { recursive: true, force: true });
   }

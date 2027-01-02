@@ -22,15 +22,21 @@ import {
   openContextMenu
 } from "@/webview/lib/actions";
 import { focusedCommit, historyFilter } from "@/webview/lib/navigation";
-import { acceptRemoteActionResult } from "@/webview/lib/remote-actions";
-import {
-  handleRepositoryQuery,
-  repositoryRevision,
-  requestPanelQuery
-} from "@/webview/lib/repository-actions";
+import { repositoryRevision, requestPanelQuery } from "@/webview/lib/repository-actions";
 import { contextMenu, dialog, selectedRepo } from "@/webview/lib/stores";
 import { fetchWorkspace, workspaceBusy, workspaceJobs } from "@/webview/lib/workspace-actions";
 
+import {
+  actions,
+  answerQuery,
+  isCancelled,
+  latest,
+  latestQuery,
+  refuse,
+  sent,
+  sentQueries,
+  settle
+} from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -50,12 +56,8 @@ afterEach(() => {
   container.remove();
   closeDialog();
 });
-const requests = () => vscodeApi.postMessage.mock.calls.map(([request]) => request);
-const last = () => requests().at(-1);
-function respond(data: RepositoryQueryData, request = last()) {
-  act(() =>
-    handleRepositoryQuery({ repo: request.repo, requestId: request.requestId, data, status: null })
-  );
+function respond(data: RepositoryQueryData, request = latest("git.query")) {
+  act(() => answerQuery(request, data));
 }
 function click(label: string) {
   const button = [...container.querySelectorAll("button")].find(
@@ -103,7 +105,7 @@ it("stages a reviewed gitlink in its parent while the child graph is selected", 
     openSubmodule(moduleEntry, true);
     render(h(Dialog, {}), container);
   });
-  expect(last()).toMatchObject({
+  expect(latest("git.query").params).toEqual({
     repo: "/repo",
     query: { kind: "submodulePlan", path: "module", staged: true }
   });
@@ -117,23 +119,18 @@ it("stages a reviewed gitlink in its parent while the child graph is selected", 
   };
   respond({ kind: "submodulePlan", plan, comparison: null });
   click("stagePointer");
-  expect(last()).toMatchObject({
-    command: "repositoryAction",
-    repo: "/repo",
-    action: { kind: "submodulePointer", operation: "stage", plan }
-  });
+  expect(actions()).toEqual([
+    { repo: "/repo", action: { kind: "submodulePointer", operation: "stage", plan } }
+  ]);
 });
 
 it("cancels abandoned queries and accepts a bound parent query without switching graphs", () => {
   const receive = vi.fn();
   const cancel = requestPanelQuery({ kind: "cleanupPlan" }, receive, "/parent");
-  const request = last();
+  const request = latestQuery("cleanupPlan");
+  expect(request.params.repo).toBe("/parent");
   cancel();
-  expect(last()).toEqual({
-    command: "cancelRepositoryQuery",
-    repo: "/parent",
-    requestId: request.requestId
-  });
+  expect(isCancelled(request)).toBe(true);
   respond({ kind: "cleanupPlan", plan: { base: "a", branches: [] } }, request);
   expect(receive).not.toHaveBeenCalled();
   requestPanelQuery({ kind: "cleanupPlan" }, receive, "/parent");
@@ -144,30 +141,23 @@ it("cancels abandoned queries and accepts a bound parent query without switching
 
 it("bounds workspace fetch concurrency and keeps results after repository switching and individual failures", async () => {
   const task = fetchWorkspace(["/one", "/two", "/three"]);
-  const initial = requests().filter((request) => request.command === "repositoryAction");
+  const initial = sent("git.action");
   expect(initial).toHaveLength(2);
   expect(workspaceBusy.value).toBe(true);
   selectedRepo.value = "/another";
-  acceptRemoteActionResult({ ...initial[0], status: "network failure" });
+  settle(initial[0]!, "network failure");
   await Promise.resolve();
   await Promise.resolve();
-  const third = requests().find(
-    (request) => request.command === "repositoryAction" && request.repo === "/three"
-  );
-  expect(third).toBeDefined();
-  acceptRemoteActionResult({ ...initial[1], status: null });
-  acceptRemoteActionResult({ ...third, status: null });
+  const third = latest("git.action");
+  expect(third.params.repo).toBe("/three");
+  settle(initial[1]!, null);
+  settle(third, null);
   await Promise.resolve();
   await Promise.resolve();
-  const queries = requests().filter((request) => request.query?.kind === "upstreamPlan");
+  const queries = sentQueries("upstreamPlan");
   expect(queries).toHaveLength(2);
   for (const query of queries) {
-    handleRepositoryQuery({
-      repo: query.repo,
-      requestId: query.requestId,
-      data: null,
-      status: "No upstream"
-    });
+    refuse(query, "No upstream");
   }
   await task;
   expect(workspaceBusy.value).toBe(false);
@@ -182,17 +172,12 @@ it("bounds workspace fetch concurrency and keeps results after repository switch
 });
 
 it("runs the worktrees of one repository one after another, beside other repositories", async () => {
-  const sent = () =>
-    requests()
-      .filter((request) => request.command === "repositoryAction")
-      .map((request) => request.repo);
+  const started = () => actions().map(({ repo }) => repo);
   const finish = async (repo: string) => {
-    acceptRemoteActionResult({
-      ...requests().find(
-        (request) => request.command === "repositoryAction" && request.repo === repo
-      ),
-      status: "network failure"
-    });
+    settle(
+      sent("git.action").find(({ params }) => params.repo === repo)!,
+      "network failure"
+    );
     await Promise.resolve();
     await Promise.resolve();
   };
@@ -214,16 +199,16 @@ it("runs the worktrees of one repository one after another, beside other reposit
     ["/lib", "running"],
     ["/unread", "queued"]
   ]);
-  expect(sent()).toEqual(["/app", "/lib"]);
+  expect(started()).toEqual(["/app", "/lib"]);
   await finish("/lib");
-  expect(sent()).toEqual(["/app", "/lib", "/unread"]);
+  expect(started()).toEqual(["/app", "/lib", "/unread"]);
   // Nothing else is left to run beside them, and still they wait for each other.
   await finish("/unread");
-  expect(sent()).toHaveLength(3);
+  expect(started()).toHaveLength(3);
   await finish("/app");
-  expect(sent().slice(3)).toEqual(["/app-feature"]);
+  expect(started().slice(3)).toEqual(["/app-feature"]);
   await finish("/app-feature");
-  expect(sent().slice(4)).toEqual(["/app-fix"]);
+  expect(started().slice(4)).toEqual(["/app-fix"]);
   await finish("/app-fix");
   await task;
   expect(workspaceJobs.value.every((job) => job.state === "error")).toBe(true);
@@ -259,17 +244,19 @@ it("preserves selected bisect endpoints per repository and requires Start before
     "a".repeat(40),
     "b".repeat(40)
   ]);
-  expect(requests().some((request) => request.action?.kind === "bisectStart")).toBe(false);
+  expect(actions()).toEqual([]);
   click("bisectStart");
-  expect(last()).toMatchObject({
-    repo: "/repo",
-    action: {
-      kind: "bisectStart",
-      good: "a".repeat(40),
-      bad: "b".repeat(40),
-      expectedHead: "c".repeat(40)
+  expect(actions()).toMatchObject([
+    {
+      repo: "/repo",
+      action: {
+        kind: "bisectStart",
+        good: "a".repeat(40),
+        bad: "b".repeat(40),
+        expectedHead: "c".repeat(40)
+      }
     }
-  });
+  ]);
 });
 
 it("sends a push review with more outgoing commits than it lists to the branch's history", () => {
@@ -312,21 +299,19 @@ it("tells the caller of a push review that the push succeeded, and only then", (
     canFastForward: false
   };
   const options = { operation: "push", setUpstream: true, force: false } as const;
-  for (const status of ["rejected", null]) {
+  for (const error of ["rejected", null]) {
     const onDone = vi.fn();
     openContentDialog("syncPreview", h("p", {}, "review"));
     act(() => render(h(SyncReview, { plan, repo: "/repo", options, onDone }), container));
     click("pushBranch");
-    const push = requests().at(-1) as { requestId: string; action: { kind: string } };
-    expect(push.action).toMatchObject({ kind: "sync", operation: "push", setUpstream: true });
-    expect(onDone).not.toHaveBeenCalled();
-    acceptRemoteActionResult({
-      command: "repositoryAction",
+    const push = latest("git.action");
+    expect(push.params).toMatchObject({
       repo: "/repo",
-      requestId: push.requestId,
-      status
+      action: { kind: "sync", operation: "push", setUpstream: true }
     });
-    expect(onDone).toHaveBeenCalledTimes(status === null ? 1 : 0);
+    expect(onDone).not.toHaveBeenCalled();
+    settle(push, error);
+    expect(onDone).toHaveBeenCalledTimes(error === null ? 1 : 0);
     act(() => render(null, container));
   }
 });
@@ -419,7 +404,6 @@ describe("a refresh while a dialog is open", () => {
       open();
       render(h(Dialog, {}), container);
     });
-  const actions = () => requests().filter((request) => request.command === "repositoryAction");
   const commits = (from: number) =>
     Array.from({ length: 100 }, (_, at) => ({
       hash: String(from + at).padStart(40, "0"),
@@ -435,7 +419,7 @@ describe("a refresh while a dialog is open", () => {
   function keepsButton(label: string, answer: RepositoryQueryData) {
     const focused = button(label);
     focused.focus();
-    const sent = actions().length;
+    const before = actions().length;
     refresh();
     expect(loading()).toBe(false);
     expect(button(label)).toBe(focused);
@@ -443,13 +427,13 @@ describe("a refresh while a dialog is open", () => {
     expect(focused.disabled).toBe(false);
     expect(focused.getAttribute("aria-disabled")).toBe("true");
     act(() => focused.click());
-    expect(actions()).toHaveLength(sent);
+    expect(actions()).toHaveLength(before);
 
     respond(answer);
     expect(document.activeElement).toBe(focused);
     expect(focused.hasAttribute("aria-disabled")).toBe(false);
     act(() => focused.click());
-    return actions().slice(sent);
+    return actions().slice(before);
   }
 
   it("keeps the merged branches and the focused delete button in place", () => {
@@ -509,7 +493,7 @@ describe("a refresh while a dialog is open", () => {
     respond(answer);
     button("nextPage").focus();
     click("nextPage");
-    expect(last()).toMatchObject({ repo: "/repo/module", query: { kind: "compareCommits" } });
+    expect(latestQuery("compareCommits").params.repo).toBe("/repo/module");
     expect(loading()).toBe(true);
     expect(document.activeElement).toBe(button("nextPage"));
     respond({ kind: "compareCommits", page: { entries: commits(100), more: true } });

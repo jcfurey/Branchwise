@@ -4,13 +4,13 @@ import { act } from "preact/test-utils";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { refresh } from "@/webview/lib/actions";
-import { handleLoadCommits } from "@/webview/lib/handler/load-commits";
 import { commitMenuHintDismissed } from "@/webview/lib/hints";
 import { restoreScroll, selectedCommits } from "@/webview/lib/navigation";
 import * as stores from "@/webview/lib/stores";
 
+import { answer, answerQuery, latest, latestQuery, sentQueries } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
-import { latestGraphRequest, setupWebviewTest } from "@tests/webview/test-utils";
+import { setupWebviewTest } from "@tests/webview/test-utils";
 
 import {
   buttonNamed,
@@ -18,10 +18,7 @@ import {
   click,
   entry,
   hideGraphView,
-  lastQuery,
-  reply,
   resetGraphView,
-  sentQueries,
   showGraphView,
   view,
   withEnglish
@@ -85,7 +82,7 @@ describe("which view is shown", () => {
   });
 
   it("lays out a failed graph load as a heading, the message and Retry", () => {
-    stores.graphErrors.value = { loadCommits: "" };
+    stores.graphErrors.value = { commits: "" };
     showGraphView();
     const main = view().querySelector("main")!;
     expect(main.getAttribute("data-graph-error")).toBe("true");
@@ -100,10 +97,10 @@ describe("which view is shown", () => {
   });
 
   it.each([
-    [{ loadCommits: "C", loadBranches: "B" }, "B"],
-    [{ loadCommits: "C" }, "C"],
-    [{ loadBranches: "", loadCommits: "C" }, "unableToLoad"],
-    [{ loadBranches: "B" }, "B"]
+    [{ commits: "C", branches: "B" }, "B"],
+    [{ commits: "C" }, "C"],
+    [{ branches: "", commits: "C" }, "unableToLoad"],
+    [{ branches: "B" }, "B"]
   ])("shows the failure of %j as %j", (errors, message) => {
     stores.graphErrors.value = errors;
     showGraphView();
@@ -114,7 +111,7 @@ describe("which view is shown", () => {
     showRows(["kept"]);
     expect(view().querySelector("table")).not.toBeNull();
     act(() => {
-      stores.graphErrors.value = { loadCommits: "x" };
+      stores.graphErrors.value = { commits: "x" };
     });
     expect(view().querySelector("[data-graph-error]")).not.toBeNull();
     expect(view().querySelector("table")).toBeNull();
@@ -191,10 +188,10 @@ describe("the selection bar", () => {
 
     click("Squash 3 Commits…");
     // Only the plan is asked for: the history changes once the editor's plan is started.
-    expect(sentQueries("rebasePlan").map(({ query }) => query)).toEqual([
+    expect(sentQueries("rebasePlan").map(({ params }) => params.query)).toEqual([
       { kind: "rebasePlan", base: "a", autosquash: false, squash: ["b", "c", "d"] }
     ]);
-    expect(sentQueries("rebasePlan")[0]?.repo).toBe("/work/repo");
+    expect(sentQueries("rebasePlan")[0]?.params.repo).toBe("/work/repo");
 
     // The plan opens in the interactive rebase editor, for the user to review and start.
     const plan = {
@@ -207,7 +204,7 @@ describe("the selection bar", () => {
         action: index === 0 ? ("pick" as const) : ("squash" as const)
       }))
     };
-    reply(lastQuery("rebasePlan"), { data: { kind: "rebasePlan", plan } });
+    act(() => answerQuery(latestQuery("rebasePlan"), { kind: "rebasePlan", plan }));
     const dialog = stores.dialog.value as { kind: string; message: string; content: VNode };
     expect(dialog.kind).toBe("content");
     expect(dialog.message).toBe("rebasePlanTitle");
@@ -281,8 +278,7 @@ describe("the commit menu hint", () => {
 function loadPage(size: number, more: boolean) {
   const hashes = Array.from({ length: size }, (_, index) => `p${index}`);
   act(() =>
-    handleLoadCommits({
-      ...latestGraphRequest("loadCommits"),
+    answer(latest("git.commits"), {
       commits: chain(...hashes),
       head: hashes[0] ?? null,
       moreCommitsAvailable: more,
@@ -303,7 +299,7 @@ describe("loading more commits", () => {
     vscodeApi.postMessage.mockClear();
     click("loadMore");
     expect(stores.maxCommits.value).toBe(102);
-    expect(latestGraphRequest("loadCommits").maxCommits).toBe(102);
+    expect(latest("git.commits").params.maxCommits).toBe(102);
     expect(buttonNamed("loadMore")).toBeUndefined();
     expect(view().querySelector("main > [role=status]")).not.toBeNull();
 

@@ -73,7 +73,6 @@ it("separates both versions of a partially staged file and counts untracked file
     branchName: "",
     maxCommits: 20,
     showRemoteBranches: false,
-    hard: false,
     dateType: "Author Date",
     showUncommittedChanges: true
   });

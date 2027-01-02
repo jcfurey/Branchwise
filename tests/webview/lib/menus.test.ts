@@ -10,17 +10,16 @@ import {
   refMenuSource,
   type CommitMessages
 } from "@/webview/lib/menus";
-import { handleLoadRemotes } from "@/webview/lib/remote-actions";
 import { repositoryState } from "@/webview/lib/repository-actions";
 import { contextMenu, dialog, selectedRepo } from "@/webview/lib/stores";
 import type { ContextMenuEntry, DialogInput, DialogState } from "@/webview/types";
 
+import { actions, answer, latest, paramsOf, refuse } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
 type Form = Extract<DialogState, { kind: "form" }>;
 type Select = Extract<DialogInput, { kind: "select" }>;
-type Posted = Record<string, unknown>;
 
 /** The repository every action in this file runs in. */
 const REPO = "/work/demo";
@@ -170,17 +169,6 @@ function asSelect(input: DialogInput | undefined): Select {
   expect(input?.kind).toBe("select");
   return input as Select;
 }
-
-function allPosted(): Array<Posted> {
-  return vscodeApi.postMessage.mock.calls.map(([message]) => message as Posted);
-}
-
-function lastPosted(): Posted | undefined {
-  return allPosted().at(-1);
-}
-
-/** What `runAction` adds to every command: the selected repository and a request id. */
-const envelope = { repo: REPO, requestId: expect.any(String) };
 
 const commitEntries = () => commitMenu(N, NO_MESSAGES);
 const localEntries = () => refMenu(LOCAL, false);
@@ -472,72 +460,54 @@ describe("the inputs each form asks for", () => {
 
 describe("what a submit sends", () => {
   describe.each([
-    { title: "cherryPick…", command: "cherrypickCommit" },
-    { title: "revert…", command: "revertCommit" }
-  ])("$title", ({ title, command }) => {
+    { title: "cherryPick…", kind: "cherrypickCommit" },
+    { title: "revert…", kind: "revertCommit" }
+  ])("$title", ({ title, kind }) => {
     it.each([
       { parents: "no parents", parentHashes: [] },
       { parents: "one parent", parentHashes: ["base-one"] }
     ])("on a commit with $parents sends parent index 0", ({ parentHashes }) => {
       const entries = commitMenu(commitNode(PLAIN_ID, parentHashes), NO_MESSAGES);
       openForm(entries, title).onSubmit([]);
-      expect(vscodeApi.postMessage).toHaveBeenCalledWith({
-        command,
-        ...envelope,
-        commitHash: PLAIN_ID,
-        parentIndex: 0
-      });
+      expect(actions()).toEqual([
+        { repo: REPO, action: { kind, commitHash: PLAIN_ID, parentIndex: 0 } }
+      ]);
     });
 
     it("on a merge sends the chosen parent as a number", () => {
       const entries = commitMenu(commitNode(PLAIN_ID, ["base-one", "base-two"]), NO_MESSAGES);
       openForm(entries, title).onSubmit(["2"]);
-      expect(vscodeApi.postMessage).toHaveBeenCalledWith({
-        command,
-        ...envelope,
-        commitHash: PLAIN_ID,
-        parentIndex: 2
-      });
+      expect(actions()).toEqual([
+        { repo: REPO, action: { kind, commitHash: PLAIN_ID, parentIndex: 2 } }
+      ]);
     });
 
     it("on a merge of three sends the full hash and the third parent", () => {
       const merge = commitNode(H, ["d".repeat(40), "e".repeat(40), "9".repeat(40)]);
       const messages: CommitMessages = new Map([["9".repeat(40), "Fix: typo"]]);
       openForm(commitMenu(merge, messages), title).onSubmit(["3"]);
-      expect(lastPosted()).toEqual({ command, ...envelope, commitHash: H, parentIndex: 3 });
+      expect(actions()).toEqual([{ repo: REPO, action: { kind, commitHash: H, parentIndex: 3 } }]);
     });
   });
 
   it("Add Tag sends a lightweight tag without its message, and an annotated one as typed", () => {
     openForm(commitEntries(), "addTag…").onSubmit(["v3", "lightweight", "typed anyway"]);
-    expect(lastPosted()).toEqual({
-      command: "addTag",
-      ...envelope,
-      tagName: "v3",
-      commitHash: H,
-      lightweight: true,
-      message: ""
-    });
-
     openForm(commitEntries(), "addTag…").onSubmit(["v2", "annotated", "  Release notes  "]);
-    expect(lastPosted()).toEqual({
-      command: "addTag",
-      ...envelope,
-      tagName: "v2",
-      commitHash: H,
-      lightweight: false,
-      message: "  Release notes  "
-    });
+    const tag = { kind: "addTag", commitHash: H };
+    expect(actions()).toEqual([
+      { repo: REPO, action: { ...tag, tagName: "v3", lightweight: true, message: "" } },
+      {
+        repo: REPO,
+        action: { ...tag, tagName: "v2", lightweight: false, message: "  Release notes  " }
+      }
+    ]);
   });
 
   it("Reset sends the chosen mode", () => {
     openForm(commitEntries(), "reset…").onSubmit(["soft"]);
-    expect(lastPosted()).toEqual({
-      command: "resetToCommit",
-      ...envelope,
-      commitHash: H,
-      resetMode: "soft"
-    });
+    expect(actions()).toEqual([
+      { repo: REPO, action: { kind: "resetToCommit", commitHash: H, resetMode: "soft" } }
+    ]);
   });
 
   it.each([false, true])(
@@ -548,8 +518,8 @@ describe("what a submit sends", () => {
       expect(dialog.value).toBeNull();
 
       openForm(refMenu(LOCAL, isHead), "renameBranch…").onSubmit(["Wip"]);
-      expect(allPosted()).toEqual([
-        { command: "renameBranch", ...envelope, oldName: "wip", newName: "Wip" }
+      expect(actions()).toEqual([
+        { repo: REPO, action: { kind: "renameBranch", oldName: "wip", newName: "Wip" } }
       ]);
     }
   );
@@ -567,14 +537,9 @@ describe("checking out a branch", () => {
   it("checks a local branch out at once, with no fetch key at all", () => {
     checkoutBranchAction(LOCAL);
     expect(vscodeApi.postMessage).toHaveBeenCalledTimes(1);
-    const { repo, requestId, ...command } = lastPosted()!;
-    expect(repo).toBe(REPO);
-    expect(requestId).toEqual(expect.any(String));
-    expect(command).toStrictEqual({
-      command: "checkoutBranch",
-      branchName: "wip",
-      remoteBranch: null
-    });
+    expect(actions()).toStrictEqual([
+      { repo: REPO, action: { kind: "checkoutBranch", branchName: "wip", remoteBranch: null } }
+    ]);
   });
 
   it.each([TAG, remoteRef("upstream/HEAD"), remoteRef("fork/upstream/HEAD")])(
@@ -590,7 +555,7 @@ describe("checking out a branch", () => {
 
   it("asks for the remotes before checking out a remote branch whose name merely holds HEAD", () => {
     checkoutBranchAction(remoteRef("upstream/HEADS"));
-    expect(lastPosted()).toMatchObject({ command: "loadRemotes", branchName: null });
+    expect(paramsOf("git.remotes")).toEqual([{ repo: REPO, branchName: null }]);
   });
 
   it("does nothing while no repository is selected", () => {
@@ -607,16 +572,10 @@ describe("checking out a branch", () => {
     { name: "fork/upstream/fix/login-form", local: "fix/login-form" }
   ])("offers $local for $name, then checks it out with a fetch", ({ name, local }) => {
     checkoutBranchAction(remoteRef(name, PLAIN_ID));
-    const request = lastPosted() as { command: string; repo: string; requestId: string };
-    expect(request.command).toBe("loadRemotes");
-
-    handleLoadRemotes({
-      repo: request.repo,
-      requestId: request.requestId,
+    answer(latest("git.remotes"), {
       remotes: ["fork", "fork/upstream", "upstream"],
       upstream: null,
-      pushRemote: null,
-      status: null
+      pushRemote: null
     });
     const form = shownForm();
     expect(form.inputs).toEqual([
@@ -625,19 +584,17 @@ describe("checking out a branch", () => {
     ]);
 
     form.onSubmit([local, true]);
-    expect(vscodeApi.postMessage).toHaveBeenCalledWith({
-      command: "checkoutBranch",
-      repo: REPO,
-      requestId: request.requestId,
-      branchName: local,
-      remoteBranch: name,
-      fetch: true
-    });
+    expect(actions()).toEqual([
+      {
+        repo: REPO,
+        action: { kind: "checkoutBranch", branchName: local, remoteBranch: name, fetch: true }
+      }
+    ]);
   });
 
   it("the fetch entry of a remote's HEAD asks for the remotes", () => {
     choose(refMenu(remoteRef("upstream/HEAD"), false), "fetch…");
-    expect(lastPosted()).toMatchObject({ command: "loadRemotes", branchName: null });
+    expect(paramsOf("git.remotes")).toEqual([{ repo: REPO, branchName: null }]);
   });
 });
 
@@ -728,23 +685,13 @@ describe("opening a commit, branch or tag on the repository's host", () => {
   ])("asks the extension to open the page: %#", (entries, title, url) => {
     repositoryState.value = hostedAt("https://github.com/owner/repo.git");
     choose(entries(), title);
-    expect(lastPosted()).toEqual({
-      kind: "rpc.request",
-      id: expect.any(String),
-      method: "url.open",
-      params: url
-    });
+    expect(paramsOf("url.open")).toEqual([url]);
   });
 
   it("reports a request the extension could not carry out", async () => {
     repositoryState.value = hostedAt("https://github.com/owner/repo.git");
     choose(commitMenu(N, NO_MESSAGES), "openCommitOnHost");
-    const request = lastPosted() as { id: string };
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        data: { kind: "rpc.response", id: request.id, success: false, error: "No browser" }
-      })
-    );
+    refuse(latest("url.open"), "No browser");
     await vi.waitFor(() => expect(dialog.value?.kind).toBe("error"));
     expect(dialog.value).toMatchObject({ message: "unableToOpenUrl", reason: "No browser" });
   });
@@ -815,14 +762,9 @@ describe("proposing a branch for review on its host", () => {
   it("opens GitHub's compare page against the remote's default branch", () => {
     repositoryState.value = hosted("git@github.com:owner/repo.git", "main");
     choose(refMenu(LOCAL, false), "createPullRequest…");
-    expect(lastPosted()).toMatchObject({
-      method: "url.open",
-      params: "https://github.com/owner/repo/compare/main...wip?expand=1"
-    });
     choose(refMenu(remoteRef("origin/wip"), false), "createPullRequest…");
-    expect(lastPosted()).toMatchObject({
-      params: "https://github.com/owner/repo/compare/main...wip?expand=1"
-    });
+    const page = "https://github.com/owner/repo/compare/main...wip?expand=1";
+    expect(paramsOf("url.open")).toEqual([page, page]);
   });
 
   it("names merge requests on GitLab", () => {
@@ -831,10 +773,9 @@ describe("proposing a branch for review on its host", () => {
     expect(titles(refMenu(remoteRef("origin/wip"), false))).toContain("createMergeRequest…");
     expect(titles(refMenu(CURRENT, true))).toContain("pushAndCreateMergeRequest…");
     choose(refMenu(LOCAL, false), "createMergeRequest…");
-    expect(lastPosted()).toMatchObject({
-      params:
-        "https://gitlab.example.com/team/project/-/merge_requests/new?merge_request[source_branch]=wip"
-    });
+    expect(paramsOf("url.open")).toEqual([
+      "https://gitlab.example.com/team/project/-/merge_requests/new?merge_request[source_branch]=wip"
+    ]);
   });
 
   it("offers nothing for the default branch itself, a remote's HEAD or an unknown host", () => {
@@ -855,15 +796,12 @@ describe("proposing a branch for review on its host", () => {
     for (const name of ["trunk", "old"]) {
       dialog.value = null;
       choose(refMenu(ref(name), name === "trunk"), "pushAndCreatePullRequest…");
-      const load = lastPosted() as { command: string; requestId: string };
-      expect(load).toMatchObject({ command: "loadRemotes", repo: REPO, branchName: name });
-      handleLoadRemotes({
-        repo: REPO,
-        requestId: load.requestId,
+      const load = latest("git.remotes");
+      expect(load.params).toEqual({ repo: REPO, branchName: name });
+      answer(load, {
         remotes: ["origin"],
         upstream: name === "old" ? { remote: "origin", branchName: "old" } : null,
-        pushRemote: null,
-        status: null
+        pushRemote: null
       });
       expect(shownForm().inputs[2]).toMatchObject({
         kind: "checkbox",

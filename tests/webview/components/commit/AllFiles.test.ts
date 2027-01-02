@@ -3,7 +3,7 @@ import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { GitCommitDetails, RepositoryQuery, TreeEntry } from "@/backend/types";
+import type { GitCommitDetails, TreeEntry } from "@/backend/types";
 import { ROW_STEP } from "@/webview/components/commit/AllFiles";
 import {
   CommitDetails,
@@ -12,11 +12,11 @@ import {
 } from "@/webview/components/commit/CommitDetails";
 import { forgetCommitTrees } from "@/webview/lib/commit-tree";
 import { historyFilter } from "@/webview/lib/navigation";
-import { handleRepositoryQuery } from "@/webview/lib/repository-actions";
-import { rpcClient } from "@/webview/lib/rpc/rpc-client";
+import { rpcClient } from "@/webview/lib/rpc-client";
 import { contextMenu, selectedRepo } from "@/webview/lib/stores";
 
 import { attachHost, speak } from "@tests/webview/components/commit/commit-view-fixtures";
+import { actions, answerQuery, latestQuery, refuse, sentQueries } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -24,23 +24,8 @@ const HASH = "c".repeat(40);
 const OTHER = "d".repeat(40);
 const GITLINK = "1234567890abcdef1234567890abcdef12345678";
 
-type Posted = {
-  command: string;
-  repo: string;
-  requestId: string;
-  query?: RepositoryQuery;
-  action?: unknown;
-};
-
-const outbox = (): Posted[] => vscodeApi.postMessage.mock.calls.map(([sent]) => sent as Posted);
-const treeReads = () =>
-  outbox().filter(
-    (message) => message.command === "repositoryQuery" && message.query?.kind === "tree"
-  );
-const actions = () =>
-  outbox()
-    .filter((message) => message.command === "repositoryAction")
-    .map((message) => message.action);
+/** What each tree read asked for, in order. */
+const treeReads = () => sentQueries("tree").map(({ params }) => params);
 
 const file = (path: string, kind: TreeEntry["kind"] = "file"): TreeEntry =>
   kind === "submodule" ? { path, kind, commit: GITLINK } : { path, kind };
@@ -97,15 +82,12 @@ const entry = (name: string) =>
 
 /** Answer the newest tree read with `entries`, or with a failure for `null`. */
 function answer(tree: Array<TreeEntry> | null, more = false) {
-  const { repo, requestId, query } = treeReads().at(-1)!;
-  const hash = query?.kind === "tree" ? query.hash : "";
+  const read = latestQuery("tree");
+  const { hash } = read.params.query;
   act(() =>
-    handleRepositoryQuery({
-      repo,
-      requestId,
-      data: tree === null ? null : { kind: "tree", hash, entries: tree, more },
-      status: tree === null ? "no such commit" : null
-    })
+    tree === null
+      ? refuse(read, "no such commit")
+      : answerQuery(read, { kind: "tree", hash, entries: tree, more })
   );
 }
 
@@ -146,9 +128,7 @@ describe("the Changed Files | All Files toggle", () => {
 
     chooseAll();
     expect(headerButton("allFiles").getAttribute("aria-pressed")).toBe("true");
-    expect(treeReads()).toEqual([
-      expect.objectContaining({ repo: "/repo", query: { kind: "tree", hash: HASH } })
-    ]);
+    expect(treeReads()).toEqual([{ repo: "/repo", query: { kind: "tree", hash: HASH } }]);
     // The filter takes Open All Changes' place while the list loads.
     expect(header().textContent).not.toContain("openAllChanges");
     expect(filterBox()!.placeholder).toBe("filterFiles");
@@ -258,7 +238,9 @@ describe("all files of a commit", () => {
     // A double-click's second click opens nothing more.
     entry("README.md").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
 
-    expect(actions()).toEqual([{ kind: "viewHistoricalFile", hash: HASH, path: "README.md" }]);
+    expect(actions()).toEqual([
+      { repo: "/repo", action: { kind: "viewHistoricalFile", hash: HASH, path: "README.md" } }
+    ]);
   });
 
   it("filters by path into a flat list, and says when nothing matches", () => {
@@ -335,8 +317,8 @@ describe("the menu of a file in all files", () => {
     choose("openHistoricalFile");
     choose("openCurrentFile");
     expect(actions()).toEqual([
-      { kind: "viewHistoricalFile", hash: HASH, path: "src/a b.ts" },
-      { kind: "viewCurrentFile", path: "src/a b.ts" }
+      { repo: "/repo", action: { kind: "viewHistoricalFile", hash: HASH, path: "src/a b.ts" } },
+      { repo: "/repo", action: { kind: "viewCurrentFile", path: "src/a b.ts" } }
     ]);
 
     menuOf("a b.ts");

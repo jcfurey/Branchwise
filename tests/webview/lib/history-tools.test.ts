@@ -12,7 +12,6 @@ import { RebaseEditor } from "@/webview/components/repository/RebaseEditor";
 import { Dialog } from "@/webview/components/ui/Dialog";
 import { openContentDialog, openErrorDialog } from "@/webview/lib/actions";
 import { activity } from "@/webview/lib/activity";
-import { handleActionResult } from "@/webview/lib/handler/action-result";
 import {
   emptyFilter,
   enterNavigation,
@@ -27,7 +26,6 @@ import {
   setHistoryFilter
 } from "@/webview/lib/navigation";
 import {
-  handleRepositoryQuery,
   repositoryRevision,
   requestPanelQuery,
   sendRepositoryAction
@@ -35,6 +33,7 @@ import {
 import { contextMenu, dialog, selectedRepo } from "@/webview/lib/stores";
 
 import { tableOf } from "@tests/webview/components/commit/commit-view-fixtures";
+import { actions, answerQuery, latest, sent, settle } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -50,13 +49,10 @@ const row = (digit: string): HistoryEntry => ({
   refs: []
 });
 const rows = [row("c"), row("b"), row("a")];
-function lastRequest() {
-  return vscodeApi.postMessage.mock.lastCall![0];
-}
-function respond(data: RepositoryQueryData, request = lastRequest()) {
-  act(() =>
-    handleRepositoryQuery({ repo: request.repo, requestId: request.requestId, data, status: null })
-  );
+const lastQuery = () => latest("git.query").params.query;
+const lastAction = () => latest("git.action").params.action;
+function respond(data: RepositoryQueryData, request = latest("git.query")) {
+  act(() => answerQuery(request, data));
 }
 function click(label: string) {
   const button = [...container.querySelectorAll("button")].find(
@@ -91,16 +87,16 @@ describe("history navigation and query lifetime", () => {
     const first = vi.fn();
     const second = vi.fn();
     const cancel = requestPanelQuery({ kind: "reflog", offset: 0 }, first);
-    const old = lastRequest();
+    const old = latest("git.query");
     requestPanelQuery({ kind: "workspace" }, second);
-    const current = lastRequest();
+    const current = latest("git.query");
     cancel();
     respond({ kind: "reflog", entries: [], more: false, refs: [], actions: [] }, old);
     respond({ kind: "workspace", entries: [] }, current);
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledOnce();
     requestPanelQuery({ kind: "workspace" }, first);
-    const stale = lastRequest();
+    const stale = latest("git.query");
     selectedRepo.value = "/elsewhere";
     respond({ kind: "workspace", entries: [] }, stale);
     expect(first).not.toHaveBeenCalled();
@@ -157,7 +153,7 @@ describe("history navigation and query lifetime", () => {
       rows.map((entry) => entry.hash)
     );
     openBatch("cherry-pick");
-    expect(lastRequest().query.hashes).toEqual(rows.toReversed().map((entry) => entry.hash));
+    expect(lastQuery()).toMatchObject({ hashes: rows.toReversed().map((entry) => entry.hash) });
   });
 
   it("supports keyboard selection, details, and the context menu", () => {
@@ -232,34 +228,27 @@ describe("previews, background actions and progress", () => {
     expect(controls()).toHaveLength(2);
     expect(controls().every((button) => !button.disabled)).toBe(true);
     click("restorePreview");
-    expect(lastRequest().query).toEqual({
+    expect(lastQuery()).toEqual({
       kind: "restorePlan",
       source: plan.source,
       sourcePath: plan.sourcePath,
       destination: plan.destination
     });
     respond({ kind: "restorePlan", plan });
-    const preview = lastRequest();
-    expect(preview.action).toEqual({ kind: "previewFileRestore", plan });
+    const preview = latest("git.action");
+    expect(preview.params.action).toEqual({ kind: "previewFileRestore", plan });
     expect(dialog.value).toBe(original);
     expect(controls().every((button) => button.disabled)).toBe(true);
     vscodeApi.postMessage.mockClear();
     click("restorePreview");
     click("restoreHistoricalFile");
     expect(vscodeApi.postMessage).not.toHaveBeenCalled();
-    act(() =>
-      handleActionResult({
-        command: "repositoryAction",
-        requestId: preview.requestId,
-        repo: preview.repo,
-        status: null
-      })
-    );
+    act(() => settle(preview, null));
     expect(dialog.value).toBe(original);
     expect(controls().every((button) => !button.disabled)).toBe(true);
     click("restoreHistoricalFile");
     respond({ kind: "restorePlan", plan });
-    expect(lastRequest().action).toEqual({ kind: "restoreFile", plan });
+    expect(lastAction()).toEqual({ kind: "restoreFile", plan });
   });
 
   it("plans again when the file changed after its preview, and restores only after review", () => {
@@ -284,26 +273,17 @@ describe("previews, background actions and progress", () => {
     // The file was edited, perhaps in the preview: Restore shows the new state instead.
     click("restoreHistoricalFile");
     respond({ kind: "restorePlan", plan: edited });
-    expect(
-      vscodeApi.postMessage.mock.calls.some(([message]) => message.action?.kind === "restoreFile")
-    ).toBe(false);
+    expect(actions()).toEqual([]);
     expect(container.textContent).toContain("restorePlanChanged");
     expect(container.textContent).toContain("restoreDirty");
 
     click("restorePreview");
     respond({ kind: "restorePlan", plan: edited });
-    expect(lastRequest().action).toEqual({ kind: "previewFileRestore", plan: edited });
-    act(() =>
-      handleActionResult({
-        command: "repositoryAction",
-        requestId: lastRequest().requestId,
-        repo: lastRequest().repo,
-        status: null
-      })
-    );
+    expect(lastAction()).toEqual({ kind: "previewFileRestore", plan: edited });
+    act(() => settle(latest("git.action"), null));
     click("restoreHistoricalFile");
     respond({ kind: "restorePlan", plan: edited });
-    expect(lastRequest().action).toEqual({ kind: "restoreFile", plan: edited });
+    expect(lastAction()).toEqual({ kind: "restoreFile", plan: edited });
   });
 
   it("keeps comparison open when a native diff finishes", () => {
@@ -316,14 +296,8 @@ describe("previews, background actions and progress", () => {
       before: "file",
       after: "file"
     });
-    const request = lastRequest();
     expect(dialog.value).toBe(original);
-    handleActionResult({
-      command: "repositoryAction",
-      requestId: request.requestId,
-      repo: request.repo,
-      status: null
-    });
+    settle(latest("git.action"), null);
     expect(dialog.value).toBe(original);
   });
 
@@ -346,8 +320,7 @@ describe("previews, background actions and progress", () => {
       }
     });
     click("openAllChanges");
-    expect(lastRequest()).toMatchObject({
-      command: "repositoryAction",
+    expect(latest("git.action").params).toEqual({
       repo: "/history-test",
       action: { kind: "viewRangeChanges", base: "b".repeat(40), right: "r".repeat(40), files }
     });
@@ -408,7 +381,7 @@ describe("previews, background actions and progress", () => {
 
       type("comparisonLeft", "v1");
       click("compareSubmit");
-      expect(lastRequest().query).toMatchObject({ kind: "compare", left: "v1" });
+      expect(lastQuery()).toMatchObject({ kind: "compare", left: "v1" });
       expect(loading()).toBe(true);
     });
 
@@ -416,7 +389,7 @@ describe("previews, background actions and progress", () => {
       respond({ kind: "compare", comparison: comparison() });
       button("nextPage").focus();
       click("nextPage");
-      expect(lastRequest().query).toMatchObject({ kind: "compareCommits", offset: 100 });
+      expect(lastQuery()).toMatchObject({ kind: "compareCommits", offset: 100 });
       expect(loading()).toBe(true);
       expect(document.activeElement).toBe(button("nextPage"));
       respond({ kind: "compareCommits", page: { entries: commits(100), more: true } });
@@ -448,7 +421,7 @@ describe("previews, background actions and progress", () => {
       click("showMoreRefs");
       expect(fileNames()).toHaveLength(400);
       click("openAllChanges");
-      expect(lastRequest().action.files).toHaveLength(450);
+      expect(lastAction()).toMatchObject({ files: changed });
     });
 
     it("does not draw the files again for each key typed in a revision field", () => {
@@ -491,35 +464,22 @@ describe("previews, background actions and progress", () => {
       { kind: "submodule", operation: "update", path: "child", recorded: "a".repeat(40) },
       "/parent"
     );
-    const request = lastRequest();
-    expect(request.repo).toBe("/parent");
+    const request = latest("git.action");
+    expect(request.params.repo).toBe("/parent");
     expect(selectedRepo.value).toBe("/parent/child");
-    handleActionResult({
-      command: "repositoryAction",
-      requestId: request.requestId,
-      repo: request.repo,
-      status: null
-    });
+    settle(request, null);
     expect(dialog.value).toBeNull();
     expect(activity.value[0]?.finished).not.toBeNull();
   });
 
   it("records completion after a dialog is hidden without replacing a newer form", () => {
     sendRepositoryAction({ kind: "recoverBranch", name: "recovered", hash: "a".repeat(40) });
-    const request = lastRequest();
     openErrorDialog("newer");
     const original = dialog.value;
-    handleActionResult({
-      command: "repositoryAction",
-      requestId: request.requestId,
-      repo: request.repo,
-      status: "Git failed"
-    });
+    settle(latest("git.action"), "Git failed");
     expect(dialog.value).toBe(original);
     expect(activity.value[0]?.error).toBe("Git failed");
-    expect(
-      vscodeApi.postMessage.mock.calls.some(([message]) => message.command === "loadBranches")
-    ).toBe(true);
+    expect(sent("git.branches")).toHaveLength(1);
   });
 
   it("preserves reword edits when arranging fixup commits", () => {
@@ -550,11 +510,17 @@ describe("previews, background actions and progress", () => {
         .querySelector("form")!
         .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
-    expect(lastRequest().action.plan.entries).toEqual([
-      { hash: "a", message: "edited title", action: "reword" },
-      { hash: "c", message: "fixup! target", action: "fixup" },
-      plan.entries[1]
-    ]);
+    expect(lastAction()).toEqual({
+      kind: "interactiveRebase",
+      plan: {
+        ...plan,
+        entries: [
+          { hash: "a", message: "edited title", action: "reword" },
+          { hash: "c", message: "fixup! target", action: "fixup" },
+          plan.entries[1]
+        ]
+      }
+    });
   });
 
   it("shows errors with selectable text and a copy action", () => {

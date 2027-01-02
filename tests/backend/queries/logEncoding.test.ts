@@ -31,7 +31,6 @@ it.each(["ISO-8859-1", "UTF-16LE"])(
       branchName: "",
       maxCommits: 10,
       showRemoteBranches: true,
-      hard: true,
       dateType: "Author Date",
       showUncommittedChanges: false
     });

@@ -5,25 +5,27 @@ import { act } from "preact/test-utils";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { RepositoryQuery, RepositoryQueryData, RepositoryState } from "@/backend/types";
-import type { RequestMessage } from "@/types";
 import { refresh, selectRepo } from "@/webview/lib/actions";
 import { commitStatsFailed, requestCommitStats } from "@/webview/lib/commit-stats";
 import { useContainingRefs } from "@/webview/lib/containing-refs";
-import { resetGraphRequests } from "@/webview/lib/graph-requests";
-import { handleLoadBranches } from "@/webview/lib/handler/load-branches";
-import { handleLoadCommits } from "@/webview/lib/handler/load-commits";
-import {
-  handleRepositoryQuery,
-  repositoryState,
-  requestRepositoryState,
-  resetRepositoryState
-} from "@/webview/lib/repository-actions";
-import { initRpcHandler } from "@/webview/lib/rpc/rpc-handler";
+import { repositoryState, resetRepositoryState } from "@/webview/lib/repository-actions";
 import * as stores from "@/webview/lib/stores";
 import { useRepositoryQuery, useSettledRepositoryQuery } from "@/webview/lib/use-repository-query";
 
+import {
+  answer,
+  answerQuery,
+  latest,
+  latestQuery,
+  notify,
+  posted,
+  refuse,
+  sent,
+  sentQueries,
+  type Sent
+} from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
-import { latestGraphRequest, setupWebviewTest } from "@tests/webview/test-utils";
+import { setupWebviewTest } from "@tests/webview/test-utils";
 
 const REPO = "/work/app";
 const HEAD = "a".repeat(40);
@@ -55,48 +57,32 @@ const loaded: RepositoryState = {
   undo: null
 };
 
-type Read = Extract<RequestMessage, { command: "repositoryQuery" }>;
-const posted = () => vscodeApi.postMessage.mock.calls.map(([message]) => message as RequestMessage);
-const reads = (kind?: RepositoryQuery["kind"]) =>
-  posted().filter(
-    (message): message is Read =>
-      message.command === "repositoryQuery" && (kind === undefined || message.query.kind === kind)
-  );
-/** Everything asked for since the record was cleared: a command, or the kind of a query. */
+/** Everything asked for since the record was cleared: the kind of a query, or else the method. */
 const asked = () =>
-  posted().map((message) =>
-    message.command === "repositoryQuery" ? message.query.kind : message.command
-  );
+  posted().map((message) => {
+    if (message.kind === "rpc.cancel") {
+      return "cancel";
+    }
+    return message.method === "git.query" ? message.params.query.kind : message.method;
+  });
 
-function reply(read: Read, data: RepositoryQueryData | null, status: string | null = null) {
-  act(() => handleRepositoryQuery({ repo: read.repo, requestId: read.requestId!, data, status }));
-}
+const reply = (read: Sent<"git.query">, data: RepositoryQueryData) =>
+  act(() => answerQuery(read, data));
+const fail = (read: Sent<"git.query">) => act(() => refuse(read, "index.lock exists"));
 const replyState = (state: RepositoryState) =>
-  reply(reads("state").at(-1)!, { kind: "state", state: structuredClone(state) });
-
-function replyRows() {
+  reply(latestQuery("state"), { kind: "state", state: structuredClone(state) });
+const replyRows = () =>
   act(() =>
-    handleLoadCommits({
-      ...latestGraphRequest("loadCommits"),
+    answer(latest("git.commits"), {
       commits: [],
       head: HEAD,
       moreCommitsAvailable: false,
       uncommittedChanges: 1
-    } as Parameters<typeof handleLoadCommits>[0])
+    })
   );
-}
 
-function notify(message: Record<string, unknown>) {
-  act(() => {
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        data: { kind: "rpc.notify", id: "note", name: "repo.updated", message }
-      })
-    );
-  });
-}
 /** The extension's word that files in the work tree changed, and nothing else. */
-const filesChanged = () => notify({ path: REPO, workTree: true });
+const filesChanged = () => act(() => notify("repo.updated", { path: REPO, workTree: true }));
 
 let container: HTMLDivElement;
 
@@ -110,19 +96,14 @@ function show(...queries: RepositoryQuery[]) {
   );
 }
 
-beforeAll(() => {
-  setupWebviewTest();
-  initRpcHandler(new Map());
-});
+beforeAll(() => setupWebviewTest());
 beforeEach(() => {
-  resetGraphRequests();
-  resetRepositoryState();
-  stores.selectedRepo.value = REPO;
-  stores.selectedBranch.value = "*";
-  stores.commitList.value = [];
-  stores.graphErrors.value = {};
+  // The repository is selected anew, which gives up what an earlier test left waiting, and read.
+  stores.selectedRepo.value = undefined;
   stores.repoStates.value = {};
-  requestRepositoryState();
+  selectRepo(REPO);
+  answer(latest("git.branches"), { branches: ["main"], head: "main" });
+  replyRows();
   replyState(loaded);
   container = document.createElement("div");
   document.body.append(container);
@@ -145,17 +126,17 @@ const HISTORY_QUERIES: RepositoryQuery[] = [
 describe("a change to files in the work tree only", () => {
   it("reads the rows and the state again, and not the branches", () => {
     filesChanged();
-    expect(asked()).toStrictEqual(["state", "loadCommits"]);
+    expect(asked()).toStrictEqual(["state", "git.commits"]);
   });
 
   it("leaves what refs and history decide as it was read", () => {
     show(...HISTORY_QUERIES);
-    expect(reads()).toHaveLength(HISTORY_QUERIES.length);
+    expect(sent("git.query")).toHaveLength(HISTORY_QUERIES.length);
     vscodeApi.postMessage.mockClear();
 
     filesChanged();
     // The reads still under way go on.
-    expect(asked()).toStrictEqual(["state", "loadCommits"]);
+    expect(asked()).toStrictEqual(["state", "git.commits"]);
 
     act(() => refresh());
     expect(asked()).toEqual(expect.arrayContaining(HISTORY_QUERIES.map((query) => query.kind)));
@@ -173,14 +154,14 @@ describe("a change to files in the work tree only", () => {
     expect(asked().toSorted()).toStrictEqual(
       [
         "state",
-        "loadCommits",
+        "git.commits",
         "workingTree",
         "fastForwardPlan",
         "submodulePlan",
         // Each read still waiting for its answer is given up first.
-        "cancelRepositoryQuery",
-        "cancelRepositoryQuery",
-        "cancelRepositoryQuery"
+        "cancel",
+        "cancel",
+        "cancel"
       ].toSorted()
     );
   });
@@ -191,28 +172,28 @@ describe("a change to files in the work tree only", () => {
       return null;
     }
     act(() => render(h(Listing, {}), container));
-    reply(reads("workspace")[0]!, { kind: "workspace", entries: [] });
+    reply(latestQuery("workspace"), { kind: "workspace", entries: [] });
     vscodeApi.postMessage.mockClear();
 
     filesChanged();
-    expect(reads("workspace")).toHaveLength(1);
+    expect(sentQueries("workspace")).toHaveLength(1);
   });
 
   it("is taken as any change when the message does not say so with `true`", () => {
-    notify({ path: REPO });
-    notify({ path: REPO, workTree: "yes" });
-    expect(asked().filter((name) => name === "loadBranches")).toHaveLength(2);
+    notify("repo.updated", { path: REPO });
+    notify("repo.updated", { path: REPO, workTree: "yes" as never });
+    expect(sent("git.branches")).toHaveLength(2);
   });
 });
 
 describe("the full refresh in its place", () => {
-  const full = () => asked().includes("loadBranches");
+  const full = () => asked().includes("git.branches");
 
   it.each([
     ["no branch is chosen yet", () => (stores.selectedBranch.value = undefined)],
     ["the rows have not been read", () => (stores.commitList.value = undefined)],
-    ["the branches could not be read", () => (stores.graphErrors.value = { loadBranches: "no" })],
-    ["the rows could not be read", () => (stores.graphErrors.value = { loadCommits: "" })],
+    ["the branches could not be read", () => (stores.graphErrors.value = { branches: "no" })],
+    ["the rows could not be read", () => (stores.graphErrors.value = { commits: "" })],
     ["the state has not been read", () => resetRepositoryState()]
   ])("runs while %s", (_, prepare) => {
     prepare();
@@ -222,7 +203,7 @@ describe("the full refresh in its place", () => {
 
   it("runs after the state could not be read", () => {
     filesChanged();
-    reply(reads("state").at(-1)!, null, "index.lock exists");
+    fail(latestQuery("state"));
     vscodeApi.postMessage.mockClear();
     filesChanged();
     expect(full()).toBe(true);
@@ -230,13 +211,13 @@ describe("the full refresh in its place", () => {
 
   it("runs after something that refs decide could not be read, to try it again", () => {
     show({ kind: "stashes" });
-    reply(reads("stashes")[0]!, null, "index.lock exists");
+    fail(latestQuery("stashes"));
     vscodeApi.postMessage.mockClear();
 
     filesChanged();
     expect(full()).toBe(true);
-    expect(reads("stashes")).toHaveLength(1);
-    reply(reads("stashes")[0]!, { kind: "stashes", stashes: [] });
+    expect(sentQueries("stashes")).toHaveLength(1);
+    reply(latestQuery("stashes"), { kind: "stashes", stashes: [] });
     replyState(loaded);
     vscodeApi.postMessage.mockClear();
 
@@ -251,14 +232,14 @@ describe("the full refresh in its place", () => {
       return null;
     }
     act(() => render(h(Contained, {}), container));
-    reply(reads("containingRefs")[0]!, null, "index.lock exists");
+    fail(latestQuery("containingRefs"));
     expect(shown).toStrictEqual({ refs: null, loading: false });
     vscodeApi.postMessage.mockClear();
 
     filesChanged();
     expect(full()).toBe(true);
     const refs = { branches: ["main"], tags: [], follows: null };
-    reply(reads("containingRefs")[0]!, { kind: "containingRefs", ...refs });
+    reply(latestQuery("containingRefs"), { kind: "containingRefs", ...refs });
     expect(shown).toStrictEqual({ refs, loading: false });
     replyState(loaded);
     vscodeApi.postMessage.mockClear();
@@ -269,7 +250,7 @@ describe("the full refresh in its place", () => {
 
   it("runs after a commit's change counts could not be read, so that they can be asked for", () => {
     requestCommitStats(REPO, [HEAD]);
-    reply(reads("commitStats")[0]!, null, "index.lock exists");
+    fail(latestQuery("commitStats"));
     expect(commitStatsFailed(REPO, HEAD)).toBe(true);
 
     filesChanged();
@@ -280,7 +261,7 @@ describe("the full refresh in its place", () => {
 
     // Git answered that it has no such commit, which a change to files does not alter.
     requestCommitStats(REPO, [HEAD]);
-    reply(reads("commitStats")[0]!, { kind: "commitStats", stats: {} });
+    reply(latestQuery("commitStats"), { kind: "commitStats", stats: {} });
     filesChanged();
     expect(full()).toBe(false);
   });
@@ -296,14 +277,14 @@ describe("the full refresh in its place", () => {
     filesChanged();
     replyRows();
     const moved = { ...loaded, ...change };
-    const read = reads("state").at(-1)!;
+    const read = latestQuery("state");
     vscodeApi.postMessage.mockClear();
     reply(read, { kind: "state", state: structuredClone(moved) });
     expect(repositoryState.value).toStrictEqual(moved);
-    expect(asked()).toStrictEqual(["loadBranches", "state", "loadCommits"]);
+    expect(asked()).toStrictEqual(["git.branches", "state", "git.commits"]);
 
     // And once is enough.
-    const everything = reads("state").at(-1)!;
+    const everything = latestQuery("state");
     vscodeApi.postMessage.mockClear();
     reply(everything, { kind: "state", state: structuredClone(moved) });
     expect(asked()).toStrictEqual([]);
@@ -323,26 +304,19 @@ describe("a full refresh around it", () => {
   it("is not lost when it is still under way", () => {
     show({ kind: "stashes" });
     act(() => refresh());
-    const branches = latestGraphRequest("loadBranches");
-    const stashes = reads("stashes").at(-1)!;
+    const branches = latest("git.branches");
+    const stashes = latestQuery("stashes");
     vscodeApi.postMessage.mockClear();
 
     filesChanged();
     // Only what is read again stops the read before it.
-    expect(asked()).toStrictEqual(["cancelRepositoryQuery", "state", "loadCommits"]);
-    act(() =>
-      handleLoadBranches({
-        ...branches,
-        branches: ["topic", "main"],
-        head: "topic",
-        isRepo: true
-      })
-    );
+    expect(asked()).toStrictEqual(["cancel", "state", "cancel", "git.commits"]);
+    act(() => answer(branches, { branches: ["topic", "main"], head: "topic" }));
     expect(stores.headBranch.value).toBe("topic");
     reply(stashes, { kind: "stashes", stashes: [] });
 
     // What the state says has changed was asked for already.
-    const state = reads("state").at(-1)!;
+    const state = latestQuery("state");
     vscodeApi.postMessage.mockClear();
     reply(state, { kind: "state", state: moved });
     expect(repositoryState.value).toStrictEqual(moved);
@@ -353,12 +327,12 @@ describe("a full refresh around it", () => {
     show({ kind: "stashes" });
     vscodeApi.postMessage.mockClear();
     filesChanged();
-    notify({ path: REPO });
+    act(() => notify("repo.updated", { path: REPO }));
     expect(asked()).toEqual(
-      expect.arrayContaining(["loadBranches", "state", "loadCommits", "stashes"])
+      expect.arrayContaining(["git.branches", "state", "git.commits", "stashes"])
     );
     // The state it asked for replaces the one asked for before.
-    const state = reads("state").at(-1)!;
+    const state = latestQuery("state");
     vscodeApi.postMessage.mockClear();
     reply(state, { kind: "state", state: moved });
     expect(asked()).toStrictEqual([]);

@@ -17,7 +17,6 @@ let repo: string;
 let origin: string;
 let peer: string;
 let dirs: string[];
-const requestId = "test-request";
 
 function read(cwd: string, args: string[]) {
   return cp.execFileSync("git", args, { cwd, stdio: "pipe" }).toString().trim();
@@ -132,7 +131,7 @@ describe("fetchRemote", () => {
     const original = read(repo, ["rev-parse", "HEAD"]);
     const latest = advanceRemote();
     fs.writeFileSync(path.join(repo, "f"), "unfinished work");
-    await fetchRemote(createGit(repo, "git"), { requestId, remote: "origin", prune: false });
+    await fetchRemote(createGit(repo, "git"), { remote: "origin", prune: false });
     expect(read(repo, ["rev-parse", "origin/main"])).toBe(latest);
     expect(read(repo, ["rev-parse", "HEAD"])).toBe(original);
     expect(fs.readFileSync(path.join(repo, "f"), "utf8")).toBe("unfinished work");
@@ -143,9 +142,9 @@ describe("fetchRemote", () => {
     git(["fetch", "origin"], repo);
     git(["branch", "-D", "gone"], origin);
     git(["config", "fetch.prune", "true"], repo);
-    await fetchRemote(createGit(repo, "git"), { requestId, remote: "origin", prune: false });
+    await fetchRemote(createGit(repo, "git"), { remote: "origin", prune: false });
     expect(read(repo, ["branch", "--no-color", "-r", "--list", "origin/gone"])).toBe("origin/gone");
-    await fetchRemote(createGit(repo, "git"), { requestId, remote: "origin", prune: true });
+    await fetchRemote(createGit(repo, "git"), { remote: "origin", prune: true });
     expect(read(repo, ["branch", "--no-color", "-r", "--list", "origin/gone"])).toBe("");
   });
 
@@ -153,7 +152,7 @@ describe("fetchRemote", () => {
     const backup = addBackup();
     const latest = advanceRemote();
     git(["branch", "backup-only", "main"], backup);
-    await fetchRemote(createGit(repo, "git"), { requestId, remote: null, prune: false });
+    await fetchRemote(createGit(repo, "git"), { remote: null, prune: false });
     expect(read(repo, ["rev-parse", "origin/main"])).toBe(latest);
     expect(read(repo, ["branch", "--no-color", "-r", "--list", "backup/backup-only"])).toBe(
       "backup/backup-only"
@@ -166,7 +165,7 @@ describe("pulling a branch", () => {
     const latest = advanceRemote();
     git(["config", "pull.rebase", "true"], repo);
     git(["config", "merge.ff", "false"], repo);
-    await fetchRemote(createGit(repo, "git"), { requestId, remote: "origin", prune: false });
+    await fetchRemote(createGit(repo, "git"), { remote: "origin", prune: false });
     await sync("pull", "main", "origin", "main");
     expect(read(repo, ["rev-parse", "HEAD"])).toBe(latest);
     expect(fs.readFileSync(path.join(repo, "f"), "utf8")).toBe("remote update");

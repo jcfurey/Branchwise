@@ -4,8 +4,8 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ExtensionState } from "@/old-extension/extensionState";
-import { createRepoManager } from "@/old-extension/repoManager";
+import { createRepoManager } from "@/backend/repoManager";
+import type { ExtensionState } from "@/extension/extension-state";
 import type { GitRepoSet, GitRepoState } from "@/types";
 
 /** Paths whose existence check fails with the given error code, whatever the disk says. */

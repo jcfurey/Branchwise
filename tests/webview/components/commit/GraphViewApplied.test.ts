@@ -7,16 +7,13 @@ import { focusedCommit, selectedCommits } from "@/webview/lib/navigation";
 import * as stores from "@/webview/lib/stores";
 import { getWebviewConfig, updateWebviewConfig } from "@/webview/lib/webview-config";
 
-import { vscodeApi } from "@tests/webview/setup";
+import { answerQuery, latestQuery, posted, sentQueries } from "@tests/webview/protocol";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
 import {
   chain,
   hideGraphView,
-  lastQuery,
-  reply,
   resetGraphView,
-  sentQueries,
   showGraphView,
   view,
   withEnglish
@@ -50,27 +47,23 @@ function focusOn(branch: string) {
 
 /** The answer for `topic`, whose older commit main has as `COPY`. */
 function answer(equivalent: AppliedCommits["applied"][number]["equivalent"]) {
-  reply(lastQuery("appliedCommits"), {
-    data: {
+  act(() =>
+    answerQuery(latestQuery("appliedCommits"), {
       kind: "appliedCommits",
       head: COPY,
       tip: TOPIC_NEW,
       skipped: false,
       applied: [{ hash: TOPIC_OLD, equivalent }]
-    }
-  });
+    })
+  );
 }
 
 const row = (hash: string) => view().querySelector<HTMLElement>(`tr[data-commit-hash="${hash}"]`)!;
 const mark = (hash: string) => row(hash).querySelector<HTMLElement>("[data-applied-as]");
 
-/** The cancellations posted for the read `requestId`. */
-const cancels = (requestId: string) =>
-  vscodeApi.postMessage.mock.calls.filter(
-    ([message]) =>
-      (message as { command: string }).command === "cancelRepositoryQuery" &&
-      (message as { requestId: string }).requestId === requestId
-  );
+/** The cancellations posted for the read `id`. */
+const cancels = (id: string) =>
+  posted().filter((message) => message.kind === "rpc.cancel" && message.id === id);
 
 describe("which branch is compared", () => {
   it("asks only about a focused or filtered branch other than the checked-out one", () => {
@@ -81,13 +74,16 @@ describe("which branch is compared", () => {
     expect(sentQueries("appliedCommits")).toEqual([]);
 
     focusOn("topic");
-    expect(lastQuery("appliedCommits").query).toEqual({ kind: "appliedCommits", branch: "topic" });
+    expect(latestQuery("appliedCommits").params.query).toEqual({
+      kind: "appliedCommits",
+      branch: "topic"
+    });
 
     act(() => {
       stores.branchDisplay.value = "filter";
       stores.selectedBranch.value = "remotes/origin/topic";
     });
-    expect(lastQuery("appliedCommits").query).toEqual({
+    expect(latestQuery("appliedCommits").params.query).toEqual({
       kind: "appliedCommits",
       branch: "remotes/origin/topic"
     });
@@ -102,29 +98,29 @@ describe("which branch is compared", () => {
   it("cancels the question when the focus moves or pauses, and asks nothing with the setting off", () => {
     showGraphView();
     focusOn("topic");
-    const first = lastQuery("appliedCommits");
+    const first = latestQuery("appliedCommits");
 
     focusOn("other");
-    expect(cancels(first.requestId)).toHaveLength(1);
-    const second = lastQuery("appliedCommits");
-    expect(second.query.branch).toBe("other");
+    expect(cancels(first.id)).toHaveLength(1);
+    const second = latestQuery("appliedCommits");
+    expect(second.params.query.branch).toBe("other");
 
     act(() => {
       stores.focusPaused.value = true;
     });
-    expect(cancels(second.requestId)).toHaveLength(1);
-    expect(lastQuery("appliedCommits")).toBe(second);
+    expect(cancels(second.id)).toHaveLength(1);
+    expect(latestQuery("appliedCommits")).toBe(second);
 
     act(() => {
       stores.focusPaused.value = false;
     });
-    const third = lastQuery("appliedCommits");
-    expect(third.requestId).not.toBe(second.requestId);
+    const third = latestQuery("appliedCommits");
+    expect(third.id).not.toBe(second.id);
     act(() => {
       updateWebviewConfig({ ...getWebviewConfig(), markAppliedCommits: false });
     });
-    expect(cancels(third.requestId)).toHaveLength(1);
-    expect(lastQuery("appliedCommits")).toBe(third);
+    expect(cancels(third.id)).toHaveLength(1);
+    expect(latestQuery("appliedCommits")).toBe(third);
     expect(view().querySelector("[data-applied-as]")).toBeNull();
   });
 });

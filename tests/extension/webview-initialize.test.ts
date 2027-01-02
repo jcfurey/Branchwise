@@ -24,7 +24,7 @@ vi.mock("vscode", () => ({
     })
   }
 }));
-vi.mock("@/old-extension/l10n/webviewL10n", () => ({
+vi.mock("@/strings/webview", () => ({
   getWebviewLocalizedStrings: () => ({ a: "A" })
 }));
 

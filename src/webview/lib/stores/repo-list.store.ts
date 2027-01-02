@@ -1,7 +1,7 @@
 import { signal } from "@preact/signals";
 
 import type { GitRepo } from "@/types";
-import { rpcClient } from "@/webview/lib/rpc/rpc-client";
+import { rpcClient } from "@/webview/lib/rpc-client";
 
 // This module is part of an import cycle through the RPC client, so its top level creates
 // state only; the client is used inside `load`.

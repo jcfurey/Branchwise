@@ -16,6 +16,7 @@ import {
 } from "@/webview/lib/navigation";
 import * as stores from "@/webview/lib/stores";
 
+import { methods, paramsOf } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -125,7 +126,7 @@ describe("the toolbar", () => {
     pickerOptions("repo");
     choose("b");
     expect(stores.selectedRepo.value).toBe("/r/b");
-    expect(vscodeApi.postMessage).toHaveBeenCalledWith({ command: "selectRepo", repo: "/r/b" });
+    expect(paramsOf("repo.open")).toEqual([{ repo: "/r/b" }]);
   });
 
   it("lists branches without their remotes prefix and chooses one", () => {
@@ -367,20 +368,14 @@ describe("Refresh, Fetch and Compare", () => {
   it("reloads the repository", () => {
     mount();
     act(() => headerButton("refresh").click());
-    const sent = vscodeApi.postMessage.mock.calls.map(([message]) => message.command);
-    expect(sent).toEqual(expect.arrayContaining(["loadBranches", "repositoryQuery"]));
+    expect(methods()).toEqual(expect.arrayContaining(["git.branches", "git.query"]));
   });
 
   it("fetches through the remotes dialog", () => {
     mount();
     act(() => headerButton("fetch").click());
     expect(stores.dialog.value).toMatchObject({ kind: "running", message: "loadingRemotes" });
-    expect(vscodeApi.postMessage).toHaveBeenLastCalledWith({
-      command: "loadRemotes",
-      repo: "/r/a",
-      requestId: expect.stringMatching(/^remote-\d+$/),
-      branchName: null
-    });
+    expect(paramsOf("git.remotes")).toEqual([{ repo: "/r/a", branchName: null }]);
   });
 
   it.each([

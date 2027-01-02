@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
-import { registerFileHistoryCommand } from "@/old-extension/fileHistoryCommand";
+import { registerFileHistoryCommand } from "@/extension/file-history-command";
 
 import { makeRepo } from "@tests/backend/helpers";
 

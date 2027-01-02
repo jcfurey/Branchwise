@@ -1,4 +1,4 @@
-import type { LocalizedStrings } from "@/old-extension/l10n/webviewL10n";
+import type { LocalizedStrings } from "@/strings/webview";
 import { composing } from "@/webview/lib/composing";
 import { pagePlatform } from "@/webview/lib/platform";
 import { contextMenu, dialog } from "@/webview/lib/stores";

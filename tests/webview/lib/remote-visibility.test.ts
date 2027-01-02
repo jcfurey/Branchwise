@@ -4,22 +4,20 @@ import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import {
   focusBranchInGraph,
   receiveRepoState,
+  refresh,
   selectBranch,
   selectRepo,
   setRemoteVisible,
   setShowRemoteBranch
 } from "@/webview/lib/actions";
-import { resetGraphRequests } from "@/webview/lib/graph-requests";
-import { handleLoadBranches } from "@/webview/lib/handler/load-branches";
-import { handleLoadCommits } from "@/webview/lib/handler/load-commits";
 import * as stores from "@/webview/lib/stores";
 
+import { answer, latest, methods, paramsOf } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
-import { latestGraphRequest, setupWebviewTest } from "@tests/webview/test-utils";
+import { setupWebviewTest } from "@tests/webview/test-utils";
 
 beforeAll(() => setupWebviewTest());
 beforeEach(() => {
-  resetGraphRequests();
   stores.selectedRepo.value = "/repo";
   stores.selectedBranch.value = "*";
   stores.branchDisplay.value = "filter";
@@ -35,24 +33,18 @@ beforeEach(() => {
 it("persists individual choices per repository and preserves them through the global toggle", () => {
   setRemoteVisible("origin", false);
   expect(stores.hiddenRemotes.value).toEqual(["origin"]);
-  expect(vscodeApi.postMessage).toHaveBeenCalledWith(
-    expect.objectContaining({
-      command: "saveRepoState",
-      repo: "/repo",
-      state: { hiddenRemotes: ["origin"] }
-    })
-  );
+  expect(paramsOf("repo.save")).toContainEqual({
+    repo: "/repo",
+    state: { hiddenRemotes: ["origin"] }
+  });
   setShowRemoteBranch(false);
   setShowRemoteBranch(true);
   expect(stores.hiddenRemotes.value).toEqual(["origin"]);
-  expect(latestGraphRequest("loadCommits")).toEqual(
-    expect.objectContaining({
-      command: "loadCommits",
-      hiddenRemotes: ["origin"],
-      showRemoteBranches: true,
-      maxCommits: 600
-    })
-  );
+  expect(latest("git.commits").params).toMatchObject({
+    hiddenRemotes: ["origin"],
+    showRemoteBranches: true,
+    maxCommits: 600
+  });
   selectRepo("/other");
   expect(stores.hiddenRemotes.value).toEqual([]);
   selectRepo("/repo");
@@ -75,55 +67,31 @@ it("clears a hidden focus target and reveals only the requested remote when sele
   expect(stores.hiddenRemotes.value).toEqual(["other"]);
   expect(stores.branchFocusTarget.value).toBe("remotes/origin/main");
   expect(stores.headBranch.value).toBe("main");
-  expect(
-    vscodeApi.postMessage.mock.calls.every(([message]) =>
-      ["loadBranches", "loadCommits", "saveRepoState"].includes(message.command)
-    )
-  ).toBe(true);
+  expect(new Set(methods())).toEqual(new Set(["git.branches", "git.commits", "repo.save"]));
 });
 
 it("ignores history and branch replies from older remote visibility choices", () => {
-  const previousKey = stores.remoteVisibilityKey();
+  const page = { commits: [], moreCommitsAvailable: false, uncommittedChanges: 0 };
+  refresh();
+  const oldCommits = latest("git.commits");
+  const oldBranches = latest("git.branches");
   setRemoteVisible("origin", false);
   const rows = stores.commitList.value;
   const branches = stores.branchList.value;
-  const commitsReply = {
-    command: "loadCommits" as const,
-    requestId: latestGraphRequest("loadCommits").requestId,
-    repo: "/repo",
-    branchName: "",
-    commits: [],
-    head: "old",
-    hard: true,
-    moreCommitsAvailable: false,
-    uncommittedChanges: 0,
-    visibilityKey: previousKey
-  };
-  const branchesReply = {
-    command: "loadBranches" as const,
-    requestId: latestGraphRequest("loadBranches").requestId,
-    repo: "/repo",
-    branches: ["old"],
-    head: "old",
-    hard: true,
-    isRepo: true,
-    visibilityKey: previousKey
-  };
-  handleLoadCommits(commitsReply);
-  handleLoadBranches(branchesReply);
+  answer(oldCommits, { ...page, head: "old" });
+  answer(oldBranches, { branches: ["old"], head: "old" });
   expect(stores.commitList.value).toBe(rows);
   expect(stores.branchList.value).toBe(branches);
-  handleLoadCommits({
-    ...commitsReply,
-    head: "current",
-    visibilityKey: stores.remoteVisibilityKey()
-  });
-  handleLoadBranches({
-    ...branchesReply,
-    branches: ["main"],
-    head: "main",
-    visibilityKey: stores.remoteVisibilityKey()
-  });
+  answer(latest("git.commits"), { ...page, head: "current" });
+  answer(latest("git.branches"), { branches: ["main"], head: "main" });
+  expect(stores.commitHead.value).toBe("current");
+  expect(stores.branchList.value).toEqual(["main"]);
+
+  // A choice that is not followed by reads of its own makes the answers to come stale too.
+  refresh();
+  stores.showRemoteBranch.value = false;
+  answer(latest("git.commits"), { ...page, head: "old" });
+  answer(latest("git.branches"), { branches: ["old"], head: "old" });
   expect(stores.commitHead.value).toBe("current");
   expect(stores.branchList.value).toEqual(["main"]);
 });
@@ -132,39 +100,23 @@ it("restores saved remote choices and widths before accepting the graph for a re
   stores.repoStates.value = {};
   stores.selectedBranch.value = undefined;
   stores.commitList.value = undefined;
-  receiveRepoState({
-    command: "repoState",
-    repo: "/repo",
-    state: { columnWidths: [90, 80, 80, 80], hiddenRemotes: ["origin"] }
-  });
+  receiveRepoState("/repo", { columnWidths: [90, 80, 80, 80], hiddenRemotes: ["origin"] });
   expect(stores.hiddenRemotes.value).toEqual(["origin"]);
   expect(stores.columnWidths.value).toEqual([90, 80, 80, 80]);
-  expect(latestGraphRequest("loadBranches").hiddenRemotes).toEqual(["origin"]);
-  handleLoadBranches({
-    ...latestGraphRequest("loadBranches"),
-    branches: ["main"],
-    head: "main",
-    isRepo: true
-  });
-  expect(latestGraphRequest("loadCommits").hiddenRemotes).toEqual(["origin"]);
+  const read = latest("git.branches");
+  expect(read.params.hiddenRemotes).toEqual(["origin"]);
+  answer(read, { branches: ["main"], head: "main" });
+  expect(latest("git.commits").params.hiddenRemotes).toEqual(["origin"]);
 });
 
 it("applies migrated preferences without resetting column widths or another repository's graph", () => {
   stores.repoStates.value = { "/repo": { columnWidths: [90, 80, 80, 80] } };
   const widths = stores.columnWidths.value;
-  receiveRepoState({
-    command: "repoState",
-    repo: "/repo",
-    state: { columnWidths: null, hiddenRemotes: ["team/mirror"] }
-  });
+  receiveRepoState("/repo", { columnWidths: null, hiddenRemotes: ["team/mirror"] });
   expect(stores.columnWidths.value).toBe(widths);
-  expect(latestGraphRequest("loadCommits").hiddenRemotes).toEqual(["team/mirror"]);
+  expect(latest("git.commits").params.hiddenRemotes).toEqual(["team/mirror"]);
   vi.clearAllMocks();
-  receiveRepoState({
-    command: "repoState",
-    repo: "/other",
-    state: { columnWidths: null, hiddenRemotes: ["origin"] }
-  });
+  receiveRepoState("/other", { columnWidths: null, hiddenRemotes: ["origin"] });
   expect(stores.repoStates.value["/other"]?.hiddenRemotes).toEqual(["origin"]);
   expect(stores.hiddenRemotes.value).toEqual(["team/mirror"]);
   expect(vscodeApi.postMessage).not.toHaveBeenCalled();

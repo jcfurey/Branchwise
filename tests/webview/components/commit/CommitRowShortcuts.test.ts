@@ -30,6 +30,7 @@ import {
   speak,
   tableOf
 } from "@tests/webview/components/commit/commit-view-fixtures";
+import { posted } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -122,12 +123,7 @@ function textOf(children: ComponentChildren) {
 }
 
 /** Everything posted to the extension so far, without the ids each request makes up. */
-function posted() {
-  return vscodeApi.postMessage.mock.calls.map(([message]) => {
-    const { id: _id, requestId: _requestId, ...rest } = message as Record<string, unknown>;
-    return rest;
-  });
-}
+const postedWithoutIds = () => posted().map(({ id: _id, ...rest }) => rest);
 
 /**
  * What an action did: the dialog it opened, and what was posted once that dialog, if a form, was
@@ -149,7 +145,7 @@ function outcome() {
   } else if (shown !== null) {
     summary = { ...shown, token: undefined };
   }
-  const result = { summary, posted: posted() };
+  const result = { summary, posted: postedWithoutIds() };
   dialog.value = null;
   vscodeApi.postMessage.mockClear();
   return result;

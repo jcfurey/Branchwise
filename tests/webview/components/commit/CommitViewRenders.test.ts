@@ -8,13 +8,12 @@ import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
-import type { ConflictForecastEntry, HistoryEntry, RepositoryQuery } from "@/backend/types";
+import type { ConflictForecastEntry, HistoryEntry } from "@/backend/types";
 import { CommitTable } from "@/webview/components/commit/CommitTable";
 import { branchStrokes } from "@/webview/graph/strokes";
 import { graphHeight } from "@/webview/graph/utils";
 import { turnClock } from "@/webview/lib/clock";
 import { focusedCommit, selectedCommits } from "@/webview/lib/navigation";
-import { handleRepositoryQuery } from "@/webview/lib/repository-actions";
 import { contextMenu, dialog, expandedCommit, selectedRepo } from "@/webview/lib/stores";
 import { changeSummary } from "@/webview/utils/changes";
 import { getCommitDate } from "@/webview/utils/date";
@@ -26,6 +25,7 @@ import {
   speak,
   stubResizeObserver
 } from "@tests/webview/components/commit/commit-view-fixtures";
+import { answerQuery, latestQuery } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -341,21 +341,12 @@ it("renders only the Changes cells that an answer has counts for", () => {
   const restore = reconfigure({ showChangesColumn: true });
   const summaries = vi.mocked(changeSummary);
   const answer = (hashes: string[]) => {
-    type Read = { repo: string; requestId: string; query?: RepositoryQuery };
-    const sent = vscodeApi.postMessage.mock.calls
-      .map(([message]) => message as Read)
-      .findLast((message) => message.query?.kind === "commitStats")!;
     const counts = { files: 1, additions: 2, deletions: 3, body: "", bodyCut: false };
     summaries.mockClear();
     act(() =>
-      handleRepositoryQuery({
-        repo: sent.repo,
-        requestId: sent.requestId,
-        data: {
-          kind: "commitStats",
-          stats: Object.fromEntries(hashes.map((hash) => [hash, counts]))
-        },
-        status: null
+      answerQuery(latestQuery("commitStats"), {
+        kind: "commitStats",
+        stats: Object.fromEntries(hashes.map((hash) => [hash, counts]))
       })
     );
   };

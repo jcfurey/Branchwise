@@ -7,15 +7,11 @@ import type { HistoryEntry, RebasePlan, ReplayForecast } from "@/backend/types";
 import { BatchEditor } from "@/webview/components/history/HistoryTools";
 import { openRebase, RebaseEditor } from "@/webview/components/repository/RebaseEditor";
 import { Dialog } from "@/webview/components/ui/Dialog";
-import { handleRepositoryQuery } from "@/webview/lib/repository-actions";
 import { commitHead, dialog, headBranch, selectedRepo } from "@/webview/lib/stores";
 
+import { answerQuery, isCancelled, refuse, sentQueries, type Sent } from "@tests/webview/protocol";
+import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
-
-const mocks = vi.hoisted(() => ({ postMessage: vi.fn() }));
-vi.mock("@/webview/lib/vscode", () => ({
-  vscode: { postMessage: mocks.postMessage, getState: vi.fn(), setState: vi.fn() }
-}));
 
 /** The English text of the strings these tests read, so that the sentences can be checked. */
 const ENGLISH: Record<string, string> = {
@@ -53,7 +49,7 @@ beforeAll(() => {
   });
 });
 beforeEach(() => {
-  mocks.postMessage.mockClear();
+  vscodeApi.postMessage.mockClear();
   selectedRepo.value = "/repo";
   headBranch.value = "topic";
   commitHead.value = C;
@@ -67,21 +63,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-type Posted = { command: string; repo: string; requestId: string; query?: { kind: string } };
-const posted = (): Posted[] => mocks.postMessage.mock.calls.map((call) => call[0] as Posted);
-const forecastRequests = () =>
-  posted().filter(
-    (message) => message.command === "repositoryQuery" && message.query?.kind === "replayForecast"
-  );
-const answer = (request: Posted, forecast: ReplayForecast | null, status: string | null = null) =>
-  act(() =>
-    handleRepositoryQuery({
-      repo: request.repo,
-      requestId: request.requestId,
-      data: forecast === null ? null : { kind: "replayForecast", forecast },
-      status
-    })
-  );
+const forecastRequests = () => sentQueries("replayForecast");
+const answer = (request: Sent<"git.query">, forecast: ReplayForecast) =>
+  act(() => answerQuery(request, { kind: "replayForecast", forecast }));
 const line = () => container.querySelector<HTMLElement>("[data-replay-forecast]")!;
 
 describe("the rebase confirmation", () => {
@@ -93,7 +77,7 @@ describe("the rebase confirmation", () => {
   it("says Checking while the forecast runs, then names the commit and files it stops at", () => {
     open();
     const [request] = forecastRequests();
-    expect(request?.query).toEqual({ kind: "replayForecast", mode: "rebase", onto: "main" });
+    expect(request?.params.query).toEqual({ kind: "replayForecast", mode: "rebase", onto: "main" });
     expect(line().textContent).toBe("Checking for conflicts…");
     expect(line().getAttribute("role")).toBe("status");
 
@@ -147,7 +131,7 @@ describe("the rebase confirmation", () => {
 
   it("shows nothing when the forecast fails", () => {
     open();
-    answer(forecastRequests()[0]!, null, "fatal: bad revision");
+    act(() => refuse(forecastRequests()[0]!, "fatal: bad revision"));
     expect(line().dataset["replayForecast"]).toBe("none");
     expect(line().textContent).toBe("");
   });
@@ -176,7 +160,11 @@ describe("the interactive rebase editor", () => {
       vi.advanceTimersByTime(300);
     });
     const [first] = forecastRequests();
-    expect(first?.query).toMatchObject({ mode: "pick", onto: plan.base, commits: [A, B, C] });
+    expect(first?.params.query).toMatchObject({
+      mode: "pick",
+      onto: plan.base,
+      commits: [A, B, C]
+    });
 
     answer(first!, { stop: { hash: B, subject: "commit b", files: ["f"] }, replayed: 1 });
     const marked = container.querySelectorAll("[data-forecast-stop]");
@@ -199,18 +187,14 @@ describe("the interactive rebase editor", () => {
       vi.advanceTimersByTime(1);
     });
     const [, second] = forecastRequests();
-    expect(second?.query).toMatchObject({ commits: [B, C, A] });
+    expect(second?.params.query).toMatchObject({ commits: [B, C, A] });
 
     moveLater(B);
     act(() => {
       vi.advanceTimersByTime(300);
     });
-    expect(posted()).toContainEqual({
-      command: "cancelRepositoryQuery",
-      repo: "/repo",
-      requestId: second!.requestId
-    });
-    expect(forecastRequests().at(-1)?.query).toMatchObject({ commits: [C, B, A] });
+    expect(isCancelled(second!)).toBe(true);
+    expect(forecastRequests().at(-1)?.params.query).toMatchObject({ commits: [C, B, A] });
   });
 
   it("tells which commits fold into the one before them, and marks a stop for an empty one", () => {
@@ -222,7 +206,7 @@ describe("the interactive rebase editor", () => {
       });
       return forecastRequests().at(-1)!;
     };
-    expect(settle().query).not.toHaveProperty("folded");
+    expect(settle().params.query).not.toHaveProperty("folded");
     for (const [index, action] of [
       [1, "squash"],
       [2, "fixup"]
@@ -234,7 +218,7 @@ describe("the interactive rebase editor", () => {
       });
     }
     const request = settle();
-    expect(request.query).toMatchObject({ commits: [A, B, C], folded: [B, C] });
+    expect(request.params.query).toMatchObject({ commits: [A, B, C], folded: [B, C] });
     answer(request, {
       stop: { hash: A, subject: "commit a", files: [], empty: true },
       replayed: 0
@@ -258,7 +242,7 @@ describe("the interactive rebase editor", () => {
     act(() => {
       vi.advanceTimersByTime(300);
     });
-    expect(forecastRequests().at(-1)?.query).toMatchObject({ commits: [A, C] });
+    expect(forecastRequests().at(-1)?.params.query).toMatchObject({ commits: [A, C] });
   });
 });
 
@@ -288,7 +272,12 @@ describe("the cherry-pick and revert editors", () => {
       vi.advanceTimersByTime(300);
     });
     const [request] = forecastRequests();
-    expect(request?.query).toEqual({ kind: "replayForecast", mode, onto: C, commits: [A, B] });
+    expect(request?.params.query).toEqual({
+      kind: "replayForecast",
+      mode,
+      onto: C,
+      commits: [A, B]
+    });
     answer(request!, { stop: { hash: A, subject: "commit a", files: ["g"] }, replayed: 0 });
     expect(line().textContent).toBe(text);
     expect(

@@ -1,9 +1,13 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { createViewCommand } from "@/extension/view-command";
 
 const mocks = vi.hoisted(() => ({
   createPanel: vi.fn(),
+  /** Say that the page listens, as its first message does. */
+  pageReady: (): void => {
+    throw new Error("No page is served");
+  },
   notify: vi.fn(),
   disposable: () => ({ dispose: vi.fn() }),
   workTreeRoot: vi.fn(async (directory: string): Promise<string | null> => directory),
@@ -24,11 +28,13 @@ vi.mock("@/extension/workspace-scan", () => ({
   invalidateWorkspaceScan: vi.fn()
 }));
 vi.mock("@/extension/html", () => ({ createWebviewHtml: () => "<html>graph</html>" }));
-vi.mock("@/extension/legacy", () => ({
-  createMessageProtocol: () => ({ attach: mocks.disposable })
-}));
-vi.mock("@/extension/rpc/rpc-server", () => ({
-  createRpcServer: () => ({ attach: mocks.disposable })
+vi.mock("@/extension/graph-page", () => ({
+  createGraphPages: () => ({
+    attach(_panel: unknown, onReady: () => void) {
+      mocks.pageReady = onReady;
+      return mocks.disposable();
+    }
+  })
 }));
 vi.mock("@/extension/rpc/rpc-notify", () => ({
   initRpcNotify: mocks.disposable,
@@ -38,10 +44,6 @@ vi.mock("@/extension/watchers/config.watcher", () => ({ initConfigWatcher: mocks
 vi.mock("@/extension/watchers/git.watcher", () => ({ watchGitDir: mocks.disposable }));
 vi.mock("@/extension/watchers/git-repo.watcher", () => ({ watchGitRepo: mocks.disposable }));
 
-beforeEach(() => {
-  vi.clearAllMocks();
-});
-
 /** Let pending top-level lookups finish. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -50,15 +52,8 @@ function sourceControl(fsPath: string) {
 }
 
 it("honors SCM clicks on a new or existing panel, including clicks before initialization", async () => {
-  let receive: ((message: unknown) => void) | undefined;
   const panel = {
-    webview: {
-      html: "",
-      onDidReceiveMessage: (handler: (message: unknown) => void) => {
-        receive = handler;
-        return mocks.disposable();
-      }
-    },
+    webview: { html: "" },
     reveal: vi.fn(),
     onDidDispose: mocks.disposable
   };
@@ -70,7 +65,7 @@ it("honors SCM clicks on a new or existing panel, including clicks before initia
   command(sourceControl("/workspace/second"));
   await settle();
   expect(mocks.notify).not.toHaveBeenCalled();
-  receive?.({ command: "viewReady" });
+  mocks.pageReady();
   expect(mocks.notify).toHaveBeenLastCalledWith("repo.select", {
     name: "second",
     path: "/workspace/second"
@@ -91,15 +86,8 @@ it("honors SCM clicks on a new or existing panel, including clicks before initia
 });
 
 it("selects the top level of a clicked subfolder, and the latest click wins", async () => {
-  let receive: ((message: unknown) => void) | undefined;
   mocks.createPanel.mockReturnValue({
-    webview: {
-      html: "",
-      onDidReceiveMessage: (handler: (message: unknown) => void) => {
-        receive = handler;
-        return mocks.disposable();
-      }
-    },
+    webview: { html: "" },
     reveal: vi.fn(),
     onDidDispose: mocks.disposable
   });
@@ -112,7 +100,7 @@ it("selects the top level of a clicked subfolder, and the latest click wins", as
   } as unknown as import("vscode").ExtensionContext);
   command(sourceControl("/workspace/slow"));
   command(sourceControl("/workspace/link/packages"));
-  receive?.({ command: "viewReady" });
+  mocks.pageReady();
   await settle();
   slow.resolve("/other");
   await settle();

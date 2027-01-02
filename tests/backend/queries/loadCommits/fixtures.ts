@@ -19,7 +19,6 @@ export const defaults: Readonly<GraphInput> = Object.freeze({
   branchName: "",
   maxCommits: 300,
   showRemoteBranches: true,
-  hard: false,
   dateType: "Author Date",
   showUncommittedChanges: true
 });

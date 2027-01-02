@@ -1,6 +1,6 @@
-export * from "./actions.types";
+export type * from "./actions.types";
 export * from "./git.types";
-export * from "./queries.types";
+export type * from "./queries.types";
 export * from "./repository.types";
 export type * from "./history.types";
 export type * from "./workflow.types";

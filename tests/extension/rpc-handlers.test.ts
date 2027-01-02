@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, expectTypeOf, test, vi } from "vitest";
 
-import { rpcHandlers } from "@/extension/rpc/handlers";
+import type { RpcHandlers } from "@/backend/rpcServer";
+import { editorHandlers } from "@/extension/rpc/handlers";
 import type { RpcMethod, RpcMethodMap } from "@/types";
 
 const delegates = vi.hoisted(() => ({
@@ -42,14 +43,14 @@ beforeEach(() => {
 
 /** Call a handler the way the RPC server does: through the loosely typed table. */
 function call(method: string, params: unknown) {
-  const table: Readonly<Record<string, (params: unknown) => unknown>> = rpcHandlers;
+  const table = editorHandlers as Readonly<Record<string, (params: unknown) => unknown>>;
   return table[method]!(params);
 }
 
-describe("the RPC handler table", () => {
+describe("the editor's handlers", () => {
   test("is a plain object with one function per method", () => {
-    expect(Object.getPrototypeOf(rpcHandlers)).toBe(Object.prototype);
-    expect(Object.keys(rpcHandlers).toSorted()).toEqual([
+    expect(Object.getPrototypeOf(editorHandlers)).toBe(Object.prototype);
+    expect(Object.keys(editorHandlers).toSorted()).toEqual([
       "clipboard.copy",
       "docs.open",
       "folder.open",
@@ -63,15 +64,27 @@ describe("the RPC handler table", () => {
       "walkthrough.open",
       "webview.initialize"
     ]);
-    for (const handler of Object.values(rpcHandlers)) {
+    for (const handler of Object.values(editorHandlers)) {
       expect(handler).toBeTypeOf("function");
     }
   });
 
   test("matches the method map at compile time", () => {
-    expectTypeOf(rpcHandlers).toExtend<Readonly<Record<string, (params: unknown) => unknown>>>();
-    expectTypeOf<keyof typeof rpcHandlers>().toEqualTypeOf<RpcMethod>();
-    expectTypeOf<Awaited<ReturnType<(typeof rpcHandlers)["repo.scan"]>>>().toEqualTypeOf<
+    expectTypeOf(editorHandlers).toExtend<Partial<RpcHandlers>>();
+    // The rest is answered by the graph page and the Git service.
+    expectTypeOf<Exclude<RpcMethod, keyof typeof editorHandlers>>().toEqualTypeOf<
+      | "page.ready"
+      | "diff.open"
+      | "repo.open"
+      | "repo.save"
+      | "git.branches"
+      | "git.commits"
+      | "git.commitDetails"
+      | "git.remotes"
+      | "git.query"
+      | "git.action"
+    >();
+    expectTypeOf<Awaited<ReturnType<(typeof editorHandlers)["repo.scan"]>>>().toEqualTypeOf<
       RpcMethodMap["repo.scan"]["result"]
     >();
   });

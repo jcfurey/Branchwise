@@ -24,7 +24,6 @@ const EMPTY = {
   commits: [],
   head: null,
   moreCommitsAvailable: false,
-  hard: false,
   uncommittedChanges: 0
 };
 
@@ -127,7 +126,6 @@ describe("uncommitted changes row", () => {
       commits: [expect.objectContaining({ hash: F1 })],
       head: M2,
       moreCommitsAvailable: true,
-      hard: false,
       uncommittedChanges: 0
     });
     expect(statusRuns()).toBe(0);
@@ -165,7 +163,6 @@ describe("uncommitted changes row", () => {
       ],
       head: null,
       moreCommitsAvailable: false,
-      hard: false,
       uncommittedChanges: 0
     });
     expect(statusRuns()).toBe(0);

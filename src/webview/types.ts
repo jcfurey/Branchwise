@@ -1,6 +1,5 @@
 import type { ComponentChildren } from "preact";
 
-import type { ActionRequest } from "@/backend/types";
 import type { ShortcutId } from "@/webview/lib/shortcuts";
 
 export type { BranchDisplay, FocusDimming } from "@/types";
@@ -103,14 +102,3 @@ export type DialogBody =
  * dialog start afresh.
  */
 export type DialogState = DialogBody & { token: number };
-
-/* Actions */
-
-/** Takes `repo` off each request separately, so that every command keeps its own fields. */
-type WithoutRepository<Request> = Request extends { repo: string } ? Omit<Request, "repo"> : never;
-
-/**
- * An action as the page's code asks for it. `runAction` adds the selected repository, so the
- * command names everything else its request needs.
- */
-export type ActionCommand = WithoutRepository<ActionRequest>;

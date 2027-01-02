@@ -6,12 +6,9 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import type { RepositoryState } from "@/backend/types";
 
+import { answerQuery, latestQuery, paramsOf, sentQueries } from "@tests/webview/protocol";
+import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
-
-const mocks = vi.hoisted(() => ({ postMessage: vi.fn() }));
-vi.mock("@/webview/lib/vscode", () => ({
-  vscode: { postMessage: mocks.postMessage, getState: vi.fn(), setState: vi.fn() }
-}));
 
 let RefsPane: typeof import("@/webview/components/repository/RefsPane").RefsPane;
 let groupRemoteBranches: typeof import("@/webview/components/repository/RefsPane").groupRemoteBranches;
@@ -90,7 +87,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  mocks.postMessage.mockClear();
+  vscodeApi.postMessage.mockClear();
   stores.selectedRepo.value = "/repo";
   stores.selectedBranch.value = "*";
   stores.showRemoteBranch.value = true;
@@ -100,18 +97,10 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.append(container);
   act(() => render(h(RefsPane, {}), container));
-  const request = mocks.postMessage.mock.calls
-    .map((call) => call[0] as { command: string; requestId: string; query?: { kind: string } })
-    .find((message) => message.command === "repositoryQuery" && message.query?.kind === "stashes");
   act(() =>
-    actions.handleRepositoryQuery({
-      repo: "/repo",
-      requestId: request!.requestId,
-      data: {
-        kind: "stashes",
-        stashes: [{ ref: "stash@{0}", hash: "5".repeat(40), message: "WIP on main: work" }]
-      },
-      status: null
+    answerQuery(latestQuery("stashes"), {
+      kind: "stashes",
+      stashes: [{ ref: "stash@{0}", hash: "5".repeat(40), message: "WIP on main: work" }]
     })
   );
 });
@@ -132,14 +121,12 @@ describe("a repository whose state cannot be read", () => {
         "fatal: not a git repository"
       );
       expect(container.querySelector("nav [role=status]")).toBeNull();
-      mocks.postMessage.mockClear();
+      vscodeApi.postMessage.mockClear();
       const retry = [...container.querySelectorAll("button")].find(
         (button) => button.textContent === "retry"
       );
       act(() => retry!.click());
-      expect(mocks.postMessage.mock.calls.map((call) => call[0])).toContainEqual(
-        expect.objectContaining({ command: "repositoryQuery", query: { kind: "state" } })
-      );
+      expect(sentQueries("state")).toHaveLength(1);
     } finally {
       act(() => {
         actions.repositoryStateError.value = null;
@@ -211,11 +198,7 @@ describe("RefsPane", () => {
       row("main").parentElement!.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
     expect(pin.getAttribute("aria-pressed")).toBe("false");
     act(() => pin.click());
-    expect(mocks.postMessage).toHaveBeenCalledWith({
-      command: "saveRepoState",
-      repo: "/repo",
-      state: { pinnedBranches: ["main"] }
-    });
+    expect(paramsOf("repo.save")).toEqual([{ repo: "/repo", state: { pinnedBranches: ["main"] } }]);
     expect(labels()).toEqual(["showAll", "main", "feature"]);
     expect(row("main").querySelector('[aria-label="pinnedBranch"]')).not.toBeNull();
 
@@ -241,11 +224,7 @@ describe("RefsPane", () => {
       };
     });
     act(() => sortButton.click());
-    expect(mocks.postMessage).toHaveBeenCalledWith({
-      command: "saveRepoState",
-      repo: "/repo",
-      state: { branchSort: "recent" }
-    });
+    expect(paramsOf("repo.save")).toEqual([{ repo: "/repo", state: { branchSort: "recent" } }]);
     expect(sortButton.getAttribute("aria-pressed")).toBe("true");
     const order = [...container.querySelectorAll("section")][0]!.textContent!;
     expect(order.indexOf("main")).toBeLessThan(order.indexOf("feature"));
@@ -297,9 +276,7 @@ describe("RefsPane", () => {
   it("limits the graph to a clicked branch", () => {
     act(() => row("feature\norigin/feature").click());
     expect(stores.selectedBranch.value).toBe("feature");
-    expect(mocks.postMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ command: "loadCommits", branchName: "feature" })
-    );
+    expect(paramsOf("git.commits")).toEqual([expect.objectContaining({ branchName: "feature" })]);
   });
 
   it("shows rows only once the repository state arrives, and keeps them while the rest loads", () => {
@@ -315,23 +292,10 @@ describe("RefsPane", () => {
     const button = row("feature\norigin/feature");
 
     // The forecast, a new HEAD, the saved pins and a fresh state all arrive after the rows.
-    const forecast = mocks.postMessage.mock.calls
-      .map((call) => call[0] as { command: string; requestId: string; query?: { kind: string } })
-      .findLast(
-        (message) =>
-          message.command === "repositoryQuery" && message.query?.kind === "conflictForecast"
-      );
     act(() =>
-      actions.handleRepositoryQuery({
-        repo: "/repo",
-        requestId: forecast!.requestId,
-        data: {
-          kind: "conflictForecast",
-          conflicts: [
-            { branch: "feature", remote: false, files: ["a.ts"], committer: "T", date: 0 }
-          ]
-        },
-        status: null
+      answerQuery(latestQuery("conflictForecast"), {
+        kind: "conflictForecast",
+        conflicts: [{ branch: "feature", remote: false, files: ["a.ts"], committer: "T", date: 0 }]
       })
     );
     act(() => {
@@ -395,10 +359,8 @@ describe("RefsPane", () => {
   });
 
   it("marks local and remote rows that would conflict, asking for remote branches the graph shows", () => {
-    const sent = mocks.postMessage.mock.calls
-      .map((call) => call[0] as { command: string; requestId: string; query?: { kind: string } })
-      .filter((message) => message.query?.kind === "conflictForecast");
-    expect(sent.at(-1)?.query).toEqual({
+    const forecast = latestQuery("conflictForecast");
+    expect(forecast.params.query).toEqual({
       kind: "conflictForecast",
       scope: "localAndRemote",
       hiddenRemotes: [],
@@ -406,17 +368,12 @@ describe("RefsPane", () => {
     });
     const entry = { committer: "Alice", date: 0 };
     act(() =>
-      actions.handleRepositoryQuery({
-        repo: "/repo",
-        requestId: sent.at(-1)!.requestId,
-        data: {
-          kind: "conflictForecast",
-          conflicts: [
-            { ...entry, branch: "feature", remote: false, files: ["a"] },
-            { ...entry, branch: "origin/feature", remote: true, files: ["a", "b"] }
-          ]
-        },
-        status: null
+      answerQuery(forecast, {
+        kind: "conflictForecast",
+        conflicts: [
+          { ...entry, branch: "feature", remote: false, files: ["a"] },
+          { ...entry, branch: "origin/feature", remote: true, files: ["a", "b"] }
+        ]
       })
     );
     const badge = (title: string) =>

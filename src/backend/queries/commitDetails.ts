@@ -5,7 +5,7 @@ import type {
   GitCommitDetails,
   GitFileChange,
   GitFileChangeType,
-  QueryResult
+  CommitDetailsResult
 } from "@/backend/types";
 
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -174,7 +174,7 @@ function parseFileChanges(output: string): GitFileChange[] {
 export async function commitDetails(
   git: SimpleGit,
   input: { commitHash: string; dateType: DateType }
-): Promise<QueryResult<"commitDetails">> {
+): Promise<CommitDetailsResult> {
   try {
     if (RANGE.test(input.commitHash)) {
       return { commitDetails: null };

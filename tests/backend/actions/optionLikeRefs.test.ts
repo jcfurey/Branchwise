@@ -64,7 +64,6 @@ describe("refs whose names look like options", () => {
       branchName: "--output=x",
       maxCommits: 10,
       showRemoteBranches: true,
-      hard: false,
       dateType: "Author Date",
       showUncommittedChanges: false
     });
@@ -82,7 +81,6 @@ describe("refs whose names look like options", () => {
       branchName: "same",
       maxCommits: 10,
       showRemoteBranches: true,
-      hard: false,
       dateType: "Author Date",
       showUncommittedChanges: false
     });

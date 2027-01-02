@@ -6,9 +6,9 @@ import { afterAll, describe, expect, test, vi } from "vitest";
 import type { Uri } from "vscode";
 
 import { createGit } from "@/backend/gitClient";
+import { encodeDiffBlobUri, encodeDiffDocUri } from "@/extension/diff-doc-provider";
+import { asFileUri, DiffFileProvider } from "@/extension/diff-file-provider";
 import { IMAGE_SIZE_LIMIT, loadImageSide } from "@/extension/image-diff";
-import { encodeDiffBlobUri, encodeDiffDocUri } from "@/old-extension/diffDocProvider";
-import { asFileUri, DiffFileProvider } from "@/old-extension/diffFileProvider";
 
 import { git, gitOutput, makeRepo } from "@tests/backend/helpers";
 

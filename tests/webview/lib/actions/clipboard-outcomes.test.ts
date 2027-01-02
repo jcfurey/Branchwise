@@ -9,9 +9,10 @@ import { Dialog } from "@/webview/components/ui/Dialog";
 import { closeDialog, openErrorDialog } from "@/webview/lib/actions";
 import { copyToClipboard } from "@/webview/lib/actions/clipboard";
 import { activity } from "@/webview/lib/activity";
-import { rpcClient } from "@/webview/lib/rpc/rpc-client";
+import { rpcClient } from "@/webview/lib/rpc-client";
 import { dialog } from "@/webview/lib/stores";
 
+import { answer, latest } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -50,7 +51,7 @@ describe("the request", () => {
     const copying = copyToClipboard("Commit Hash", "abc");
 
     expect(request).toHaveBeenCalledWith("clipboard.copy", "abc");
-    const [posted] = vscodeApi.postMessage.mock.lastCall as [{ id: string }];
+    const posted = latest("clipboard.copy");
     expect(posted).toEqual({
       kind: "rpc.request",
       id: expect.any(String),
@@ -58,8 +59,7 @@ describe("the request", () => {
       params: "abc"
     });
 
-    const data = { kind: "rpc.response", id: posted.id, success: true, result: true };
-    window.dispatchEvent(new MessageEvent("message", { data }));
+    answer(posted, true);
     await copying;
     expect(dialog.value).toBeNull();
   });
@@ -96,7 +96,6 @@ describe("the outcome", () => {
   it("of a request that is never answered comes at the deadline, with its text", async () => {
     vi.useFakeTimers();
     document.documentElement.dataset["rpcTimeout"] = "Nothing heard from {0}";
-    rpcClient.init();
     let settled = false;
     const copying = copyToClipboard("T", "d").then(() => {
       settled = true;
@@ -174,7 +173,7 @@ describe("copying error details", () => {
       () => {
         activity.value = [
           {
-            id: "a1",
+            id: 1,
             repo: "/r",
             title: "Fetch",
             detail: "",

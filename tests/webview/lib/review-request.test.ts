@@ -5,11 +5,11 @@ import { beforeAll, beforeEach, expect, it } from "vitest";
 import type { GitRef, RepositoryState } from "@/backend/types";
 import type { SyncOptions } from "@/webview/components/history/WorkflowTools";
 import { refMenu } from "@/webview/lib/menus";
-import { handleLoadRemotes } from "@/webview/lib/remote-actions";
 import { repositoryState } from "@/webview/lib/repository-actions";
 import { dialog, selectedRepo } from "@/webview/lib/stores";
 import type { DialogState } from "@/webview/types";
 
+import { answer, latest, methods, paramsOf } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -57,9 +57,6 @@ type Review = {
   onDone: (() => void) | undefined;
 };
 
-const posted = () =>
-  vscodeApi.postMessage.mock.calls.map(([message]) => message as Record<string, unknown>);
-
 beforeAll(() => setupWebviewTest());
 beforeEach(() => {
   selectedRepo.value = "/repo";
@@ -73,15 +70,7 @@ function push(title: string, values: [string, string, boolean, boolean]) {
   refMenu(FRESH, true)
     .find((entry) => entry?.title === title)!
     .onClick();
-  const load = posted().at(-1) as { requestId: string };
-  handleLoadRemotes({
-    repo: "/repo",
-    requestId: load.requestId,
-    remotes: ["origin"],
-    upstream: null,
-    pushRemote: null,
-    status: null
-  });
+  answer(latest("git.remotes"), { remotes: ["origin"], upstream: null, pushRemote: null });
   const form = dialog.value as Extract<DialogState, { kind: "form" }>;
   const setUpstream = form.inputs[2];
   form.onSubmit(values);
@@ -105,21 +94,19 @@ it("ticks set upstream and opens the pull request page once the push has succeed
     options: { operation: "push", setUpstream: true, force: false }
   });
   // Nothing opens before the push has gone through.
-  expect(posted().some((message) => message.method === "url.open")).toBe(false);
+  expect(methods()).not.toContain("url.open");
 
   review.onDone!();
-  expect(posted().at(-1)).toMatchObject({
-    kind: "rpc.request",
-    method: "url.open",
-    params: "https://github.com/owner/repo/compare/main...feature/new?expand=1"
-  });
+  expect(paramsOf("url.open")).toEqual([
+    "https://github.com/owner/repo/compare/main...feature/new?expand=1"
+  ]);
 });
 
 it("opens the page for the name the branch was pushed under", () => {
   push("pushAndCreatePullRequest…", ["origin", "renamed", true, false]).review.onDone!();
-  expect(posted().at(-1)).toMatchObject({
-    params: "https://github.com/owner/repo/compare/main...renamed?expand=1"
-  });
+  expect(latest("url.open").params).toBe(
+    "https://github.com/owner/repo/compare/main...renamed?expand=1"
+  );
 });
 
 it("leaves a plain push without a page to open", () => {

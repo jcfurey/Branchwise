@@ -1,6 +1,8 @@
 import { beforeEach, expect, test, vi } from "vitest";
 
-import { createRpcServer } from "@/extension/rpc/rpc-server";
+import type { RpcMethod } from "@/types";
+
+import { hostPage } from "@tests/extension/host-page";
 
 import { themeGraphColours } from "./manifest";
 
@@ -22,35 +24,26 @@ vi.mock("vscode", () => ({
   }
 }));
 
-let deliver: (message: unknown) => Promise<void>;
-const responses: unknown[] = [];
-
 beforeEach(() => {
-  vi.clearAllMocks();
-  responses.length = 0;
   host.executeCommand.mockResolvedValue(undefined);
   host.writeText.mockResolvedValue(undefined);
-  createRpcServer().attach({
-    onDidReceiveMessage(listener: (message: unknown) => Promise<void>) {
-      deliver = listener;
-      return { dispose() {} };
-    },
-    async postMessage(message: unknown) {
-      responses.push(message);
-      return true;
-    }
-  } as unknown as import("vscode").Webview);
 });
 
-/** Send one request from the page and return the one response it gets. */
-async function ask(method: string, params: unknown = null) {
-  await deliver({ kind: "rpc.request", id: "7", method, params });
-  expect(responses).toHaveLength(1);
-  return responses[0];
+/** Send one request from the page and return the one response it gets, whatever its params. */
+async function ask(method: RpcMethod, params: unknown = null) {
+  const page = hostPage();
+  await page.deliver({ kind: "rpc.request", id: "7", method, params });
+  expect(page.received).toHaveLength(1);
+  return page.received[0];
 }
 
 const success = (result: unknown) => ({ kind: "rpc.response", id: "7", success: true, result });
-const failure = (error: string) => ({ kind: "rpc.response", id: "7", success: false, error });
+const failure = (message: string) => ({
+  kind: "rpc.response",
+  id: "7",
+  success: false,
+  error: { message }
+});
 
 test("copies text the page sends", async () => {
   expect(await ask("clipboard.copy", "abc")).toEqual(success(true));
@@ -83,7 +76,7 @@ test.each([
   ["scm.show", ["workbench.view.scm"]],
   ["git.clone", ["git.clone"]],
   ["folder.open", ["vscode.openFolder"]]
-])("opens what %s asks for", async (method, command) => {
+] as const)("opens what %s asks for", async (method, command) => {
   expect(await ask(method)).toEqual(success(true));
   expect(host.executeCommand).toHaveBeenCalledExactlyOnceWith(...command);
 });

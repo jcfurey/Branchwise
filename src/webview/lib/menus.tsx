@@ -21,8 +21,7 @@ import {
   closeDialog,
   focusBranchInGraph,
   openAllCommitChanges,
-  openFormDialog,
-  runAction
+  openFormDialog
 } from "@/webview/lib/actions";
 import { copyToClipboard } from "@/webview/lib/actions/clipboard";
 import { openUrl } from "@/webview/lib/actions/open-url";
@@ -252,8 +251,8 @@ function addTag(hash: string) {
     onSubmit: ([tagName, type, message]) => {
       // A lightweight tag has no message, whatever was left in the field.
       const lightweight = type === "lightweight";
-      runAction({
-        command: "addTag",
+      sendRepositoryAction({
+        kind: "addTag",
         tagName,
         commitHash: hash,
         lightweight,
@@ -269,7 +268,8 @@ function createBranch(hash: string) {
     inputs: [{ kind: "ref", value: "" }],
     action: window.l10n.dialogCreateBranchSubmit,
     source: commitMenuSource(hash),
-    onSubmit: ([branchName]) => runAction({ command: "createBranch", branchName, commitHash: hash })
+    onSubmit: ([branchName]) =>
+      sendRepositoryAction({ kind: "createBranch", branchName, commitHash: hash })
   });
 }
 
@@ -282,7 +282,7 @@ export function checkoutCommit(hash: string) {
     inputs: [],
     action: window.l10n.checkout,
     source: commitMenuSource(hash),
-    onSubmit: () => runAction({ command: "checkoutCommit", commitHash: hash })
+    onSubmit: () => sendRepositoryAction({ kind: "checkoutCommit", commitHash: hash })
   });
 }
 
@@ -294,10 +294,10 @@ export function checkoutCommit(hash: string) {
 function applyCommit(
   commit: GitCommitNode,
   messages: CommitMessages,
-  command: "cherrypickCommit" | "revertCommit"
+  kind: "cherrypickCommit" | "revertCommit"
 ) {
   const commitHash = commit.hash;
-  const cherryPick = command === "cherrypickCommit";
+  const cherryPick = kind === "cherrypickCommit";
   const question = format(
     cherryPick ? window.l10n.dialogCherryPickConfirm : window.l10n.dialogRevertConfirm,
     named(abbrevCommit(commitHash))
@@ -324,7 +324,7 @@ function applyCommit(
       inputs: [],
       action,
       source,
-      onSubmit: () => runAction({ command, commitHash, parentIndex: 0 })
+      onSubmit: () => sendRepositoryAction({ kind, commitHash, parentIndex: 0 })
     });
     return;
   }
@@ -342,7 +342,7 @@ function applyCommit(
     inputs: [{ kind: "select", value: "1", options }],
     action,
     source,
-    onSubmit: ([parent]) => runAction({ command, commitHash, parentIndex: Number(parent) })
+    onSubmit: ([parent]) => sendRepositoryAction({ kind, commitHash, parentIndex: Number(parent) })
   });
 }
 
@@ -353,7 +353,7 @@ function mergeCommit(hash: string) {
     action: window.l10n.dialogYesMerge,
     source: commitMenuSource(hash),
     onSubmit: ([createNewCommit]) =>
-      runAction({ command: "mergeCommit", commitHash: hash, createNewCommit })
+      sendRepositoryAction({ kind: "mergeCommit", commitHash: hash, createNewCommit })
   });
 }
 
@@ -378,7 +378,11 @@ export function resetToCommit(hash: string) {
     source: commitMenuSource(hash),
     destructive: true,
     onSubmit: ([mode]) =>
-      runAction({ command: "resetToCommit", commitHash: hash, resetMode: mode as GitResetMode })
+      sendRepositoryAction({
+        kind: "resetToCommit",
+        commitHash: hash,
+        resetMode: mode as GitResetMode
+      })
   });
 }
 
@@ -475,7 +479,7 @@ export function commitMenu(
 /** Check out a local branch now, or ask how to check out a remote one. Tags are ignored. */
 export function checkoutBranchAction(gitRef: GitRef) {
   if (gitRef.type === "head") {
-    runAction({ command: "checkoutBranch", branchName: gitRef.name, remoteBranch: null });
+    sendRepositoryAction({ kind: "checkoutBranch", branchName: gitRef.name, remoteBranch: null });
   } else if (gitRef.type === "remote" && !isRemoteHead(gitRef)) {
     openRemoteAction("checkout", "", gitRef.name);
   }
@@ -493,7 +497,7 @@ function renameBranch(gitRef: GitRef) {
         closeDialog();
         return;
       }
-      runAction({ command: "renameBranch", oldName, newName });
+      sendRepositoryAction({ kind: "renameBranch", oldName, newName });
     }
   });
 }
@@ -509,7 +513,7 @@ function deleteBranch(gitRef: GitRef) {
     source: refMenuSource(gitRef),
     destructive: true,
     onSubmit: ([forceDelete]) =>
-      runAction({ command: "deleteBranch", branchName: gitRef.name, forceDelete })
+      sendRepositoryAction({ kind: "deleteBranch", branchName: gitRef.name, forceDelete })
   });
 }
 
@@ -520,7 +524,7 @@ function mergeBranch(gitRef: GitRef) {
     action: window.l10n.dialogYesMerge,
     source: refMenuSource(gitRef),
     onSubmit: ([createNewCommit]) =>
-      runAction({ command: "mergeBranch", branchName: gitRef.name, createNewCommit })
+      sendRepositoryAction({ kind: "mergeBranch", branchName: gitRef.name, createNewCommit })
   });
 }
 
@@ -531,7 +535,7 @@ function deleteTag(gitRef: GitRef) {
     action: window.l10n.deleteTag,
     source: refMenuSource(gitRef),
     destructive: true,
-    onSubmit: () => runAction({ command: "deleteTag", tagName: gitRef.name })
+    onSubmit: () => sendRepositoryAction({ kind: "deleteTag", tagName: gitRef.name })
   });
 }
 

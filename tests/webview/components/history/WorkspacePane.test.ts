@@ -4,16 +4,25 @@ import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { BulkSyncPlan, RepositoryQueryData, SyncPlan, WorkspaceEntry } from "@/backend/types";
-import type { LocalizedStrings } from "@/old-extension/l10n/webviewL10n";
+import type { LocalizedStrings } from "@/strings/webview";
 import { WorkspacePane } from "@/webview/components/history/WorkspacePane";
 import { Dialog } from "@/webview/components/ui/Dialog";
 import { closeDialog } from "@/webview/lib/actions";
 import { setWorkspaceFilter, setWorkspaceOrder, workspaceFilter } from "@/webview/lib/navigation";
-import { acceptRemoteActionResult } from "@/webview/lib/remote-actions";
-import { handleRepositoryQuery, repositoryRevision } from "@/webview/lib/repository-actions";
+import { repositoryRevision } from "@/webview/lib/repository-actions";
 import { dialog, selectedRepo } from "@/webview/lib/stores";
 import { workspaceJobs } from "@/webview/lib/workspace-actions";
 
+import {
+  actions,
+  answerQuery,
+  paramsOf,
+  refuse,
+  sent,
+  sentQueries,
+  settle,
+  type Sent
+} from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -129,17 +138,11 @@ const workspace = [
   repo("/ws/tools", { aheadBranches: 2 })
 ];
 
-const requests = () => vscodeApi.postMessage.mock.calls.map(([request]) => request);
-function respond(data: RepositoryQueryData, request = requests().at(-1)) {
-  act(() =>
-    handleRepositoryQuery({ repo: request.repo, requestId: request.requestId, data, status: null })
-  );
-}
+const respond = (data: RepositoryQueryData, request: Sent<"git.query">) =>
+  act(() => answerQuery(request, data));
 /** The pane's last read of the whole workspace, or with `refresh`, of the selected repository. */
 const workspaceRead = (refresh?: "selected") =>
-  requests()
-    .filter((request) => request.command === "repositoryQuery")
-    .findLast((request) => request.query.kind === "workspace" && request.query.refresh === refresh);
+  sentQueries("workspace").findLast(({ params }) => params.query.refresh === refresh)!;
 /** Show the pane, and answer both its reads with `entries`. */
 function show(entries = workspace) {
   act(() => render(h("div", {}, h(WorkspacePane, {}), h(Dialog, {})), container));
@@ -158,7 +161,7 @@ const rows = () =>
 const rowOf = (path: string) =>
   container.querySelector(`aside button[title="${path}"]`)!.closest<HTMLElement>("[style]")!;
 /** Let the page finish what answers set off, such as reading plans four at a time. */
-async function settle() {
+async function finish() {
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 }
 function click(label: string) {
@@ -318,11 +321,10 @@ describe("bulk actions", () => {
     ...patch
   });
   const dialogText = () => container.querySelector("[role=dialog]")?.textContent ?? "";
-  const planQueries = () =>
-    requests().filter(
-      (request) => request.command === "repositoryQuery" && request.query.kind === "bulkSyncPlan"
-    );
-  const actions = () => requests().filter((request) => request.command === "repositoryAction");
+  const planQueries = () => sentQueries("bulkSyncPlan");
+  /** Answer the action sent at this position, with a reason when it failed. */
+  const finishAction = (at: number, error: string | null) =>
+    act(() => settle(sent("git.action")[at]!, error));
 
   it("pulls the filtered repositories after listing what happens in each", async () => {
     show([
@@ -333,16 +335,16 @@ describe("bulk actions", () => {
     act(() => chip("behind").click());
     click("bulkPull");
     // Repositories that cannot be pulled are skipped without asking them.
-    expect(planQueries().map((request) => [request.repo, request.query.operation])).toStrictEqual([
-      ["/ws/app/lib", "pull"]
+    expect(planQueries().map(({ params }) => params)).toStrictEqual([
+      { repo: "/ws/app/lib", query: { kind: "bulkSyncPlan", operation: "pull" } }
     ]);
     const pull: BulkSyncPlan = {
       operation: "pull",
       syncs: [sync("main", { behind: 2 })],
       skipped: []
     };
-    respond({ kind: "bulkSyncPlan", plan: pull }, planQueries()[0]);
-    await settle();
+    respond({ kind: "bulkSyncPlan", plan: pull }, planQueries()[0]!);
+    await finish();
     // The clean parent shown for context is not part of the set.
     expect(
       [...container.querySelectorAll<HTMLElement>("[role=dialog] li[data-repo]")].map(
@@ -354,16 +356,20 @@ describe("bulk actions", () => {
     expect(dialogText()).toContain("Skip: no remote");
 
     click("Fast-forward 1 Branch");
-    expect(actions().map((request) => [request.repo, request.action])).toStrictEqual([
-      [
-        "/ws/app/lib",
-        { kind: "sync", operation: "pull", plan: pull.syncs[0], force: false, setUpstream: false }
-      ]
+    expect(actions()).toStrictEqual([
+      {
+        repo: "/ws/app/lib",
+        action: {
+          kind: "sync",
+          operation: "pull",
+          plan: pull.syncs[0],
+          force: false,
+          setUpstream: false
+        }
+      }
     ]);
-    act(() => {
-      acceptRemoteActionResult({ ...actions()[0], status: null });
-    });
-    await settle();
+    finishAction(0, null);
+    await finish();
     expect(dialogText()).toContain("1 completed · 2 skipped · 0 failed");
   });
 
@@ -392,9 +398,9 @@ describe("bulk actions", () => {
       "/ws/svc": { operation: "pull", syncs: [sync("dev", { behind: 3 })], skipped: [] }
     };
     for (const request of planQueries()) {
-      respond({ kind: "bulkSyncPlan", plan: plans[request.repo]! }, request);
+      respond({ kind: "bulkSyncPlan", plan: plans[request.params.repo]! }, request);
     }
-    await settle();
+    await finish();
     const listed = () =>
       [...container.querySelectorAll<HTMLElement>("[role=dialog] li[data-repo]")].map((item) => [
         item.dataset.repo,
@@ -411,13 +417,9 @@ describe("bulk actions", () => {
 
     click("Fast-forward 2 Branches");
     expect(actions().map((request) => request.repo)).toStrictEqual(["/ws/lib", "/ws/svc"]);
-    act(() => {
-      acceptRemoteActionResult({ ...actions()[0], status: "Not possible to fast-forward" });
-    });
-    act(() => {
-      acceptRemoteActionResult({ ...actions()[1], status: null });
-    });
-    await settle();
+    finishAction(0, "Not possible to fast-forward");
+    finishAction(1, null);
+    await finish();
     expect(dialogText()).toContain("1 completed · 4 skipped · 1 failed");
     expect(dialogText()).toContain("Not possible to fast-forward");
   });
@@ -426,7 +428,7 @@ describe("bulk actions", () => {
     show();
     act(() => chip("unpushed").click());
     click("bulkPush");
-    expect(planQueries().map((request) => request.repo)).toStrictEqual([
+    expect(planQueries().map(({ params }) => params.repo)).toStrictEqual([
       "/ws/publish",
       "/ws/spike",
       "/ws/tools"
@@ -445,18 +447,16 @@ describe("bulk actions", () => {
       }
     };
     for (const request of planQueries()) {
-      respond({ kind: "bulkSyncPlan", plan: plans[request.repo]! }, request);
+      respond({ kind: "bulkSyncPlan", plan: plans[request.params.repo]! }, request);
     }
-    await settle();
+    await finish();
     expect(dialogText()).toContain("Skip main: no upstream");
     expect(dialogText()).toContain("two → origin/two, 4 commits");
     expect(dialogText()).toContain("Skip main: nothing to push");
     click("Push 3 Branches");
-    expect(
-      actions().map((request) => [request.repo, request.action.plan.branch, request.action.force])
-    ).toStrictEqual([
-      ["/ws/publish", "main", false],
-      ["/ws/tools", "one", false]
+    expect(actions()).toMatchObject([
+      { repo: "/ws/publish", action: { kind: "sync", plan: { branch: "main" }, force: false } },
+      { repo: "/ws/tools", action: { kind: "sync", plan: { branch: "one" }, force: false } }
     ]);
   });
 
@@ -471,14 +471,14 @@ describe("bulk actions", () => {
     click("bulkPush");
     const shared = [sync("feature", { ahead: 2 }), sync("main", { ahead: 1 })];
     for (const request of planQueries()) {
-      const syncs = request.repo === "/ws/copy" ? [sync("main", { ahead: 1 })] : shared;
+      const syncs = request.params.repo === "/ws/copy" ? [sync("main", { ahead: 1 })] : shared;
       const skipped: BulkSyncPlan["skipped"] = [{ branch: "new", reason: "sharedUpstream" }];
       respond(
         { kind: "bulkSyncPlan", plan: { operation: "push", syncs, skipped: [...skipped] } },
         request
       );
     }
-    await settle();
+    await finish();
     // Each branch is listed where it is checked out.
     const skip = "Skip new: shared branch of another name";
     expect(
@@ -494,18 +494,16 @@ describe("bulk actions", () => {
     ]);
 
     click("Push 3 Branches");
-    const pushes = () =>
-      actions().map((request) => [request.repo, request.action.plan.branch] as const);
     // The two worktrees take turns; the other repository does not wait for them.
-    expect(pushes()).toStrictEqual([
-      ["/ws/app", "main"],
-      ["/ws/copy", "main"]
+    expect(actions()).toMatchObject([
+      { repo: "/ws/app", action: { plan: { branch: "main" } } },
+      { repo: "/ws/copy", action: { plan: { branch: "main" } } }
     ]);
-    act(() => {
-      acceptRemoteActionResult({ ...actions()[0], status: null });
-    });
-    await settle();
-    expect(pushes().slice(2)).toStrictEqual([["/ws/app-feature", "feature"]]);
+    finishAction(0, null);
+    await finish();
+    expect(actions().slice(2)).toMatchObject([
+      { repo: "/ws/app-feature", action: { plan: { branch: "feature" } } }
+    ]);
   });
 
   it("says that a worktree whose branches another one pushes has nothing to push", async () => {
@@ -523,7 +521,7 @@ describe("bulk actions", () => {
       };
       respond({ kind: "bulkSyncPlan", plan }, request);
     }
-    await settle();
+    await finish();
     expect(dialogText()).toContain("/ws/app-idleSkip: nothing to push");
     expect(dialogText()).toContain("Push 1 Branch");
   });
@@ -533,11 +531,9 @@ describe("bulk actions", () => {
     click("bulkFetch");
     expect(dialogText()).toContain("Skip: no remote");
     click("Fetch 7 Repositories");
-    expect(
-      actions().map((request) => [request.repo, request.action.kind, request.action.remote])
-    ).toStrictEqual([
-      ["/ws/app", "fetch", null],
-      ["/ws/app/lib", "fetch", null]
+    expect(actions()).toStrictEqual([
+      { repo: "/ws/app", action: { kind: "fetch", remote: null } },
+      { repo: "/ws/app/lib", action: { kind: "fetch", remote: null } }
     ]);
   });
 });
@@ -550,7 +546,7 @@ describe("choosing a repository in the pane", () => {
     show();
     choose("/ws/app/lib");
     expect(selectedRepo.value).toBe("/ws/app/lib");
-    expect(workspaceRead()).toMatchObject({ repo: "/ws/app/lib" });
+    expect(workspaceRead().params.repo).toBe("/ws/app/lib");
     // Every repository's status takes a while to read; the parent must not vanish meanwhile.
     expect(rows()).toStrictEqual(workspace.map((entry) => entry.path));
     expect(container.querySelector("aside [role=status]")).not.toBeNull();
@@ -579,15 +575,7 @@ describe("choosing a repository in the pane", () => {
   it("shows the newly selected repository's error rather than the earlier listing", () => {
     show();
     choose("/ws/docs");
-    const request = workspaceRead();
-    act(() =>
-      handleRepositoryQuery({
-        repo: request.repo,
-        requestId: request.requestId,
-        data: null,
-        status: "fatal: not a git repository"
-      })
-    );
+    act(() => refuse(workspaceRead(), "fatal: not a git repository"));
     expect(rows()).toStrictEqual([]);
     expect(container.querySelector("aside [role=alert]")!.textContent).toBe(
       "fatal: not a git repository"
@@ -602,13 +590,9 @@ describe("reading the selected repository on its own", () => {
 
   it("shows its status before the whole workspace is read", () => {
     act(() => render(h(WorkspacePane, {}), container));
-    expect(
-      requests()
-        .filter((request) => request.command === "repositoryQuery")
-        .map((request) => [request.repo, request.query])
-    ).toStrictEqual([
-      ["/ws/app", { kind: "workspace" }],
-      ["/ws/app", { kind: "workspace", refresh: "selected" }]
+    expect(paramsOf("git.query")).toStrictEqual([
+      { repo: "/ws/app", query: { kind: "workspace" } },
+      { repo: "/ws/app", query: { kind: "workspace", refresh: "selected" } }
     ]);
 
     respond({ kind: "workspace", entries: [repo("/ws/app")] }, workspaceRead("selected"));

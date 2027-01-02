@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
 
-import type { GitRepoSet, GraphPreferences, RequestMessage } from "@/types";
+import type { GitRepoSet, GraphPreferences } from "@/types";
 
+import { answer, latest, type Sent } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 
 const preferences: GraphPreferences = {
@@ -13,21 +14,18 @@ const preferences: GraphPreferences = {
   showRemoteBranches: false
 };
 let disk: GitRepoSet;
-const messages = () =>
-  vscodeApi.postMessage.mock.calls.map(([message]) => message as RequestMessage);
 
 beforeEach(() => {
   disk = {};
   vi.clearAllMocks();
   vscodeApi.setState.mockReset();
   vscodeApi.getState.mockReturnValue(undefined);
-  vscodeApi.postMessage.mockImplementation((message: RequestMessage) => {
-    if (message.command === "saveRepoState") {
+  // The host's side of `repo.save`.
+  vscodeApi.postMessage.mockImplementation((message: Sent) => {
+    if (message.method === "repo.save") {
+      const { repo, state } = (message as Sent<"repo.save">).params;
       disk = JSON.parse(
-        JSON.stringify({
-          ...disk,
-          [message.repo]: { columnWidths: null, ...disk[message.repo], ...message.state }
-        })
+        JSON.stringify({ ...disk, [repo]: { columnWidths: null, ...disk[repo], ...state } })
       );
     }
   });
@@ -38,7 +36,6 @@ async function freshPanel() {
   const stores = await import("@/webview/lib/stores");
   const actions = await import("@/webview/lib/actions");
   const navigation = await import("@/webview/lib/navigation");
-  const { handleLoadBranches } = await import("@/webview/lib/handler/load-branches");
   const { initializeWebviewConfig } = await import("@/webview/lib/webview-config");
   initializeWebviewConfig({
     autoCenterCommitDetailsView: true,
@@ -65,21 +62,13 @@ async function freshPanel() {
     singleKeyShortcuts: true
   });
   function branches(names = ["main", "topic"], head: string | null = "main") {
-    const request = messages().findLast((message) => message.command === "loadBranches");
-    if (request?.command !== "loadBranches") {
-      throw new Error("No branches request");
-    }
-    handleLoadBranches({ ...request, branches: names, head, isRepo: true });
+    answer(latest("git.branches"), { branches: names, head });
   }
   function open(repo: string) {
     actions.selectRepo(repo);
-    actions.receiveRepoState({
-      command: "repoState",
-      repo,
-      state: structuredClone(disk[repo] ?? { columnWidths: null })
-    });
+    answer(latest("repo.open"), structuredClone(disk[repo] ?? { columnWidths: null }));
   }
-  return { stores, actions, navigation, messages, branches, open };
+  return { stores, actions, navigation, branches, open };
 }
 
 it("keeps focus and both remote choices per repository across switches and a fresh panel", async () => {
@@ -113,8 +102,10 @@ it("keeps focus and both remote choices per repository across switches and a fre
   panel = await freshPanel();
   panel.open("/first");
   expect(panel.stores.branchDisplay.value).toBe("ancestors");
-  const request = panel.messages().findLast((message) => message.command === "loadBranches");
-  expect(request).toMatchObject({ showRemoteBranches: false, hiddenRemotes: ["origin"] });
+  expect(latest("git.branches").params).toMatchObject({
+    showRemoteBranches: false,
+    hiddenRemotes: ["origin"]
+  });
   panel.branches();
   expect(panel.stores.branchFocusTarget.value).toBe("topic");
   expect(panel.stores.focusPaused.value).toBe(true);
@@ -179,11 +170,8 @@ it("keeps a newer local choice when an older preference snapshot arrives", async
   panel.branches();
   panel.actions.focusBranchInGraph("main");
   panel.actions.setFocusDimming("strong");
-  panel.actions.receiveRepoState({
-    command: "repoState",
-    repo: "/repo",
-    state: { columnWidths: null, graphPreferences: preferences }
-  });
+  // Not as a notification, which the panels of the tests before would hear too.
+  panel.actions.receiveRepoState("/repo", { columnWidths: null, graphPreferences: preferences });
   expect(panel.stores.branchDisplay.value).toBe("focus");
   expect(panel.stores.branchFocusTarget.value).toBe("main");
   expect(panel.stores.showRemoteBranch.value).toBe(true);

@@ -29,6 +29,7 @@ import {
   speak,
   stubResizeObserver
 } from "@tests/webview/components/commit/commit-view-fixtures";
+import { paramsOf } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -486,8 +487,8 @@ describe("other uses of the mouse", () => {
     act(() => {
       label("topic").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     });
-    expect(vscodeApi.postMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ command: "checkoutBranch", branchName: "topic" })
-    );
+    expect(paramsOf("git.action")).toMatchObject([
+      { action: { kind: "checkoutBranch", branchName: "topic" } }
+    ]);
   });
 });

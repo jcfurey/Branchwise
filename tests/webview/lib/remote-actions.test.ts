@@ -1,89 +1,84 @@
 // @vitest-environment jsdom
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
-
-import type { QueryResult } from "@/backend/types";
+import type { RemoteSettings } from "@/backend/types";
 import { closeDialog, openErrorDialog } from "@/webview/lib/actions";
-import { handleActionResult } from "@/webview/lib/handler/action-result";
 import { refMenu } from "@/webview/lib/menus";
-import {
-  handleLoadRemotes,
-  openRemoteAction,
-  sendRemoteAction
-} from "@/webview/lib/remote-actions";
-import { handleRepositoryQuery } from "@/webview/lib/repository-actions";
+import { openRemoteAction } from "@/webview/lib/remote-actions";
 import { dialog, selectedRepo } from "@/webview/lib/stores";
 
-const mocks = vi.hoisted(() => {
-  vi.stubGlobal("viewState", {
-    initialLoadCommits: 300,
-    issueLinks: [],
-    lastActiveRepo: null,
-    repos: {},
-    rowDensity: "default",
-    showCurrentBranchByDefault: false
-  });
-  return { postMessage: vi.fn() };
-});
-vi.mock("@/webview/lib/vscode", () => ({
-  vscode: { postMessage: mocks.postMessage, getState: vi.fn(), setState: vi.fn() }
-}));
+import {
+  actions,
+  answer,
+  isCancelled,
+  latest,
+  latestQuery,
+  methods,
+  paramsOf,
+  posted,
+  refuse,
+  sent,
+  settle
+} from "@tests/webview/protocol";
+import { vscodeApi } from "@tests/webview/setup";
+import { setupWebviewTest } from "@tests/webview/test-utils";
+
+beforeAll(setupWebviewTest);
 
 beforeEach(() => {
-  mocks.postMessage.mockClear();
+  vscodeApi.postMessage.mockClear();
   selectedRepo.value = "/repo";
   dialog.value = null;
-  Object.defineProperty(window, "l10n", {
-    configurable: true,
-    value: new Proxy({}, { get: (_target, key) => String(key) })
-  });
 });
 
-function respond(
-  request: { repo: string; requestId: string },
-  overrides: Partial<QueryResult<"loadRemotes">> = {}
-) {
-  handleLoadRemotes({
-    ...request,
+/** Answer a read of the remotes: the latest, unless `request` is another. */
+function respond(settings: Partial<RemoteSettings> = {}, request = latest("git.remotes")) {
+  answer(request, {
     remotes: ["origin", "upstream"],
     upstream: null,
     pushRemote: null,
-    status: null,
-    ...overrides
+    ...settings
   });
 }
 
-function prepare(
-  action: "push" | "pull" | "fetch",
-  overrides: Partial<QueryResult<"loadRemotes">> = {}
-) {
-  openRemoteAction(action, "feature/navigation");
-  const request = mocks.postMessage.mock.lastCall![0] as { repo: string; requestId: string };
-  respond(request, overrides);
+/** The form on screen. Anything else there fails the test. */
+function shownForm() {
   const form = dialog.value;
   if (form?.kind !== "form") {
-    throw new Error("Expected a remote action form");
+    throw new Error("Expected a form");
   }
-  return { form, request };
+  return form;
+}
+
+function prepare(action: "push" | "pull" | "fetch", settings: Partial<RemoteSettings> = {}) {
+  openRemoteAction(action, "feature/navigation");
+  respond(settings);
+  return shownForm();
+}
+
+/** Fetch every remote, through the dialog, and return the request. */
+function fetchAll() {
+  prepare("fetch").onSubmit(["", false]);
+  return latest("git.action");
 }
 
 describe("remote action dialogs", () => {
   it("opens a review before publishing the clicked branch", () => {
-    const { form } = prepare("push");
+    const form = prepare("push");
     expect(form.inputs.map((input) => input.value)).toEqual([
       "origin",
       "feature/navigation",
       true,
       false
     ]);
-    mocks.postMessage.mockClear();
+    vscodeApi.postMessage.mockClear();
     form.onSubmit(["upstream", "review/navigation", true, false]);
     expect(dialog.value).toMatchObject({ kind: "content", message: "syncPreview" });
-    expect(mocks.postMessage).not.toHaveBeenCalled();
+    expect(posted()).toEqual([]);
   });
 
   it("uses an existing upstream name and preserves tracking by default", () => {
-    const { form } = prepare("push", {
+    const form = prepare("push", {
       upstream: { remote: "upstream", branchName: "release/stable" },
       pushRemote: "upstream"
     });
@@ -96,7 +91,7 @@ describe("remote action dialogs", () => {
   });
 
   it("uses the local branch name when pushing to a different default remote", () => {
-    const { form } = prepare("push", {
+    const form = prepare("push", {
       upstream: { remote: "upstream", branchName: "release/stable" },
       pushRemote: "origin"
     });
@@ -108,113 +103,127 @@ describe("remote action dialogs", () => {
     ]);
   });
 
-  it("fetches the chosen upstream before offering a pull preview", async () => {
-    const { form } = prepare("pull", {
+  it("fetches the chosen upstream before offering a pull preview", () => {
+    const form = prepare("pull", {
       upstream: { remote: "upstream", branchName: "release/stable" }
     });
     expect(form.inputs.map((input) => input.value)).toEqual(["upstream", "release/stable"]);
     form.onSubmit(["upstream", "release/stable"]);
-    const request = mocks.postMessage.mock.lastCall![0];
-    expect(request).toMatchObject({
-      command: "repositoryAction",
-      repo: "/repo",
-      action: { kind: "fetch", remote: "upstream" }
-    });
-    handleActionResult({ ...request, status: null });
-    await Promise.resolve();
+    const fetch = { repo: "/repo", action: { kind: "fetch", remote: "upstream" } };
+    expect(actions()).toEqual([fetch]);
+    settle(latest("git.action"), null);
     expect(dialog.value).toMatchObject({ kind: "content", message: "syncPreview" });
-    expect(mocks.postMessage.mock.calls.some(([message]) => message.action?.kind === "sync")).toBe(
-      false
-    );
+    // The pull itself waits for the review.
+    expect(actions()).toEqual([fetch]);
   });
 
   it("offers fetch for all remotes with explicit pruning", () => {
-    const { form, request } = prepare("fetch");
+    const form = prepare("fetch");
     expect(form.inputs.map((input) => input.value)).toEqual(["", false]);
     form.onSubmit(["", true]);
-    expect(mocks.postMessage).toHaveBeenLastCalledWith({
-      command: "fetchRemote",
-      repo: "/repo",
-      requestId: request.requestId,
-      remote: null,
-      prune: true
-    });
+    expect(actions()).toEqual([
+      { repo: "/repo", action: { kind: "fetchRemote", remote: null, prune: true } }
+    ]);
   });
 
   it("identifies a remote containing slashes when fetching from a remote branch menu", () => {
     openRemoteAction("fetch", "", "team/origin/feature/navigation");
-    const request = mocks.postMessage.mock.lastCall![0] as { repo: string; requestId: string };
-    respond(request, { remotes: ["team", "team/origin"] });
-    const form = dialog.value;
-    expect(form?.kind === "form" && form.inputs[0]?.value).toBe("team/origin");
+    respond({ remotes: ["team", "team/origin"] });
+    expect(shownForm().inputs[0]?.value).toBe("team/origin");
   });
 
   it("does not submit an action to a different repository after an SCM switch", () => {
-    const { form } = prepare("push");
+    const form = prepare("push");
     selectedRepo.value = "/another-repo";
-    mocks.postMessage.mockClear();
+    vscodeApi.postMessage.mockClear();
     form.onSubmit(["origin", "feature/navigation", true]);
-    expect(mocks.postMessage).not.toHaveBeenCalled();
+    expect(posted()).toEqual([]);
     expect(dialog.value).toBeNull();
   });
 
-  it("ignores late discovery results after another dialog opens", () => {
+  it.each<[string, () => void]>([
+    ["another dialog opens", () => openErrorDialog("new dialog")],
+    ["its dialog was hidden", closeDialog]
+  ])("ignores late discovery results after %s", (_, leave) => {
     openRemoteAction("push", "main");
-    const request = mocks.postMessage.mock.lastCall![0] as { repo: string; requestId: string };
-    openErrorDialog("new dialog");
+    leave();
     const current = dialog.value;
-    respond(request);
+    respond();
     expect(dialog.value).toBe(current);
   });
 
+  it("closes its loading dialog when the answer finds another repository shown", () => {
+    openRemoteAction("push", "main");
+    selectedRepo.value = "/another-repo";
+    respond();
+    expect(dialog.value).toBeNull();
+  });
+
+  it("takes the answer to the newest discovery only, and has the host stop the older", () => {
+    openRemoteAction("push", "main");
+    const older = latest("git.remotes");
+    openRemoteAction("fetch");
+    expect(sent("git.remotes").map(isCancelled)).toEqual([true, false]);
+    const loading = dialog.value;
+
+    respond({}, older);
+    expect(dialog.value).toBe(loading);
+
+    respond();
+    expect(shownForm().message).toBe("dialogFetchTitle");
+  });
+
+  it("asks for the branch's upstream only where the dialog offers one", () => {
+    openRemoteAction("push", "main");
+    openRemoteAction("pull", "topic");
+    openRemoteAction("fetch", "main");
+    expect(paramsOf("git.remotes")).toEqual([
+      { repo: "/repo", branchName: "main" },
+      { repo: "/repo", branchName: "topic" },
+      { repo: "/repo", branchName: null }
+    ]);
+  });
+
+  it("does nothing without a repository", () => {
+    selectedRepo.value = undefined;
+    openRemoteAction("push", "main");
+    expect(methods()).toEqual([]);
+    expect(dialog.value).toBeNull();
+  });
+
   it("does not let a late action result replace another repository's dialog", () => {
-    const { request } = prepare("push");
-    sendRemoteAction(
-      { command: "fetchRemote", requestId: request.requestId, remote: null, prune: false },
-      "/repo",
-      "fetch"
-    );
+    const request = fetchAll();
     selectedRepo.value = "/another-repo";
     openErrorDialog("new dialog");
     const current = dialog.value;
-    handleActionResult({
-      command: "fetchRemote",
-      repo: "/repo",
-      requestId: request.requestId,
-      status: "push rejected"
-    });
+    settle(request, "push rejected");
     expect(dialog.value).toBe(current);
   });
 
   it("does not let an older result close a newer action in the same repository", () => {
-    const first = prepare("push");
-    sendRemoteAction(
-      { command: "fetchRemote", requestId: first.request.requestId, remote: null, prune: false },
-      "/repo",
-      "fetch"
-    );
+    const first = fetchAll();
     closeDialog();
-    const second = prepare("push");
-    sendRemoteAction(
-      { command: "fetchRemote", requestId: second.request.requestId, remote: null, prune: false },
-      "/repo",
-      "fetch"
-    );
+    fetchAll();
     const current = dialog.value;
-    handleActionResult({
-      command: "fetchRemote",
-      repo: "/repo",
-      requestId: first.request.requestId,
-      status: null
-    });
+    expect(current?.kind).toBe("running");
+    settle(first, null);
     expect(dialog.value).toBe(current);
   });
 
   it("explains when a repository has no remotes", () => {
     openRemoteAction("push", "main");
-    const request = mocks.postMessage.mock.lastCall![0] as { repo: string; requestId: string };
-    respond(request, { remotes: [] });
+    respond({ remotes: [] });
     expect(dialog.value).toMatchObject({ kind: "error", message: "noRemotesConfigured" });
+  });
+
+  it("shows why the remotes could not be read", () => {
+    openRemoteAction("push", "main");
+    refuse(latest("git.remotes"), "not a repository");
+    expect(dialog.value).toMatchObject({
+      kind: "error",
+      message: "unableToLoadRemotes",
+      reason: "not a repository"
+    });
   });
 
   it("offers push on every local branch and pull on the checked-out branch", () => {
@@ -234,57 +243,39 @@ describe("remote action dialogs", () => {
   describe("remote-tracking refs", () => {
     function open(action: "branchDelete" | "checkout", ref: string, remotes: string[]) {
       openRemoteAction(action, "", ref);
-      const request = mocks.postMessage.mock.lastCall![0] as { repo: string; requestId: string };
-      mocks.postMessage.mockClear();
-      respond(request, { remotes });
-      return dialog.value;
+      const request = latest("git.remotes");
+      vscodeApi.postMessage.mockClear();
+      respond({ remotes }, request);
     }
 
     it.each([
       ["a plain", "upstream/topic"],
       ["a slash-containing", "team/mirror/topic"]
     ])("explains deleting a ref of %s removed remote instead of using another", (_, ref) => {
-      expect(open("branchDelete", ref, ["origin"])).toMatchObject({
+      open("branchDelete", ref, ["origin"]);
+      expect(dialog.value).toMatchObject({
         kind: "error",
         message: "remoteNotConfigured"
       });
-      expect(mocks.postMessage).not.toHaveBeenCalled();
+      expect(posted()).toEqual([]);
     });
 
     it.each([
       ["origin/topic", ["origin"], "origin"],
       ["team/mirror/topic", ["origin", "team", "team/mirror"], "team/mirror"]
     ])("deletes %s from its own remote", (ref, remotes, remote) => {
-      const picker = open("branchDelete", ref, remotes);
-      if (picker?.kind !== "form") {
-        throw new Error("Expected a remote picker");
-      }
+      open("branchDelete", ref, remotes);
+      const picker = shownForm();
       expect(picker.inputs[0]?.value).toBe(remote);
       picker.onSubmit([remote]);
-      const lease = mocks.postMessage.mock.lastCall![0];
-      expect(lease.query).toEqual({ kind: "lease", remote, branch: "topic" });
+      const lease = latestQuery("lease");
+      expect(lease.params.query).toEqual({ kind: "lease", remote, branch: "topic" });
       const expectedRemoteHash = "a".repeat(40);
-      handleRepositoryQuery({
-        ...lease,
-        status: null,
-        data: { kind: "lease", hash: expectedRemoteHash }
-      });
-      const confirmation = dialog.value;
-      if (confirmation?.kind !== "form") {
-        throw new Error("Expected a confirmation");
-      }
-      confirmation.onSubmit([]);
-      expect(mocks.postMessage).toHaveBeenCalledWith(
-        expect.objectContaining({
-          action: {
-            kind: "deleteRemoteRef",
-            remote,
-            name: "topic",
-            refType: "branch",
-            expectedRemoteHash
-          }
-        })
-      );
+      answer(lease, { kind: "lease", hash: expectedRemoteHash });
+      shownForm().onSubmit([]);
+      expect(actions().map(({ action }) => action)).toEqual([
+        { kind: "deleteRemoteRef", remote, name: "topic", refType: "branch", expectedRemoteHash }
+      ]);
     });
 
     it.each([
@@ -293,11 +284,8 @@ describe("remote action dialogs", () => {
       ["team/mirror/topic", [], "mirror/topic", false],
       ["team/mirror/topic", ["team/mirror"], "topic", true]
     ])("suggests the local name of %s with remotes %j", (ref, remotes, suggestion, fetch) => {
-      const form = open("checkout", ref, remotes);
-      if (form?.kind !== "form") {
-        throw new Error("Expected a checkout form");
-      }
-      expect(form.inputs.map((input) => input.value)).toEqual([suggestion, fetch]);
+      open("checkout", ref, remotes);
+      expect(shownForm().inputs.map((input) => input.value)).toEqual([suggestion, fetch]);
     });
   });
 });

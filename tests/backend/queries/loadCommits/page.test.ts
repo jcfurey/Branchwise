@@ -22,7 +22,7 @@ vi.mock(import("@/backend/utils/runGit"), { spy: true });
 
 const tempDir = useTempDirs();
 
-const RESULT_KEYS = ["commits", "hard", "head", "moreCommitsAvailable", "uncommittedChanges"];
+const RESULT_KEYS = ["commits", "head", "moreCommitsAvailable", "uncommittedChanges"];
 
 /** The graph, and the `--max-count` its log asked Git for. */
 async function page(repo: string, input: GraphInput) {
@@ -93,13 +93,13 @@ describe("graph order and page", () => {
     expect(first.moreCommitsAvailable).toBe(true);
   });
 
-  it("returns exactly the five result keys", async () => {
+  it("returns exactly the four result keys", async () => {
     const { repo } = repoB(tempDir());
     const empty = tempDir();
     git(empty, ["init", "-q", "-b", "main"]);
     const cases: [string, GraphInput][] = [
       [repo, defaults],
-      [repo, { ...defaults, branchName: "feature", hard: true }],
+      [repo, { ...defaults, branchName: "feature" }],
       [repo, { ...defaults, showRemoteBranches: false, hiddenRemotes: ["origin"] }],
       [empty, defaults]
     ];
@@ -110,7 +110,6 @@ describe("graph order and page", () => {
       expect(Object.keys(result).toSorted(), JSON.stringify(cases[index]?.[1])).toEqual(
         RESULT_KEYS
       );
-      expect("visibilityKey" in result).toBe(false);
     }
   });
 });
@@ -156,7 +155,6 @@ describe("page size", () => {
       commits: [],
       head: null,
       moreCommitsAvailable: false,
-      hard: false,
       uncommittedChanges: 0
     });
   });

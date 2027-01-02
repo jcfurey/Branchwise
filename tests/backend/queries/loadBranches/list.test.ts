@@ -40,14 +40,9 @@ async function confined<T>(folder: string, body: () => Promise<T>) {
   }
 }
 
-/** The branch list of `folder`, which is also the request's `repo`, with remotes off by default. */
-function branches(folder: string, options: { showRemoteBranches?: boolean; hard?: boolean } = {}) {
-  return loadBranches(createGit(folder, "git"), {
-    showRemoteBranches: options.showRemoteBranches ?? false,
-    hard: options.hard ?? false,
-    repo: folder,
-    gitPath: "git"
-  });
+/** The branch list of `folder`, with remotes off by default. */
+function branches(folder: string, showRemoteBranches = false) {
+  return loadBranches(createGit(folder, "git"), { showRemoteBranches });
 }
 
 /** Folders a group of tests shares; they are only read, and deleted once the group is done. */
@@ -74,21 +69,8 @@ describe("a repository with a second local branch", () => {
 
   it("lists the checked-out branch first, then the others, and names it as the head", async () => {
     expect(await branches(repo)).toStrictEqual({
-      repo,
       branches: ["main", "feature/foo"],
-      head: "main",
-      hard: false,
-      isRepo: true
-    });
-  });
-
-  it("returns the request's hard flag unchanged", async () => {
-    expect(await branches(repo, { hard: true })).toStrictEqual({
-      repo,
-      branches: ["main", "feature/foo"],
-      head: "main",
-      hard: true,
-      isRepo: true
+      head: "main"
     });
   });
 });
@@ -105,11 +87,8 @@ describe("a clone", () => {
 
   it("lists only local branches while remotes are off", async () => {
     expect(await branches(repo)).toStrictEqual({
-      repo,
       branches: ["main"],
-      head: "main",
-      hard: false,
-      isRepo: true
+      head: "main"
     });
   });
 
@@ -117,12 +96,9 @@ describe("a clone", () => {
     expect(gitOutput(["symbolic-ref", "refs/remotes/origin/HEAD"], repo)).toBe(
       "refs/remotes/origin/main"
     );
-    expect(await branches(repo, { showRemoteBranches: true })).toStrictEqual({
-      repo,
+    expect(await branches(repo, true)).toStrictEqual({
       branches: ["main", "remotes/origin/main"],
-      head: "main",
-      hard: false,
-      isRepo: true
+      head: "main"
     });
   });
 });
@@ -145,11 +121,8 @@ describe("while HEAD is detached or an operation is under way", () => {
   });
 
   const localOnly = () => ({
-    repo: repo(),
     branches: ["main", "topic"],
-    head: null,
-    hard: false,
-    isRepo: true
+    head: null
   });
 
   it.each(["main", "v1", "HEAD"])(
@@ -157,7 +130,7 @@ describe("while HEAD is detached or an operation is under way", () => {
     async (target) => {
       git(["checkout", "-q", "--detach", target], repo());
       expect(await branches(repo())).toStrictEqual(localOnly());
-      expect(await branches(repo(), { showRemoteBranches: true })).toStrictEqual({
+      expect(await branches(repo(), true)).toStrictEqual({
         ...localOnly(),
         branches: ["main", "topic", "remotes/origin/main", "remotes/origin/topic"]
       });

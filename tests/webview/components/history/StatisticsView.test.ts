@@ -15,13 +15,8 @@ import { activeTab, historyFilter, showTab } from "@/webview/lib/navigation";
 import { repositoryRevision } from "@/webview/lib/repository-actions";
 import * as stores from "@/webview/lib/stores";
 
-import {
-  lastQuery,
-  reply,
-  resetGraphView,
-  sentQueries
-} from "@tests/webview/components/commit/graph-view-harness";
-import { vscodeApi } from "@tests/webview/setup";
+import { resetGraphView } from "@tests/webview/components/commit/graph-view-harness";
+import { answerQuery, latestQuery, posted, refuse, sentQueries } from "@tests/webview/protocol";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
 let host: HTMLDivElement;
@@ -49,7 +44,7 @@ function statistics(patch: Partial<Statistics> = {}): Statistics {
 }
 
 const answer = (data: Statistics) =>
-  reply(lastQuery("statistics"), { data: { kind: "statistics", statistics: data } });
+  act(() => answerQuery(latestQuery("statistics"), { kind: "statistics", statistics: data }));
 
 beforeAll(() => setupWebviewTest());
 beforeEach(() => {
@@ -94,7 +89,7 @@ describe("statistics helpers", () => {
 
 describe("the statistics view", () => {
   it("asks for the last year of every branch, without line counts, then shows the figures", () => {
-    expect(lastQuery("statistics").query).toStrictEqual({
+    expect(latestQuery("statistics").params.query).toStrictEqual({
       kind: "statistics",
       branch: "",
       range: "365",
@@ -134,7 +129,7 @@ describe("the statistics view", () => {
       period.dispatchEvent(new Event("change", { bubbles: true }));
     });
     act(() => host.querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
-    expect(lastQuery("statistics").query).toMatchObject({
+    expect(latestQuery("statistics").params.query).toMatchObject({
       branch: "refs/heads/topic",
       range: "all",
       lines: true
@@ -144,11 +139,10 @@ describe("the statistics view", () => {
   it("finishes a read of the whole history while files keep changing, then reads once more", () => {
     const started = () => sentQueries("statistics").length;
     const stopped = () =>
-      vscodeApi.postMessage.mock.calls.filter(([message]) =>
-        sentQueries("statistics").some(
-          (sent) =>
-            message.command === "cancelRepositoryQuery" && message.requestId === sent.requestId
-        )
+      posted().filter(
+        (message) =>
+          message.kind === "rpc.cancel" &&
+          sentQueries("statistics").some(({ id }) => id === message.id)
       ).length;
     for (let save = 0; save < 5; save++) {
       act(() => refresh());
@@ -170,7 +164,7 @@ describe("the statistics view", () => {
       period.value = "all";
       period.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    expect(lastQuery("statistics").query.range).toBe("all");
+    expect(latestQuery("statistics").params.query.range).toBe("all");
     expect([started(), stopped()]).toStrictEqual([4, 1]);
   });
 
@@ -216,7 +210,7 @@ describe("the statistics view", () => {
 
     // An error leaves nothing on show, so the next read is visible again.
     readAgain();
-    reply(lastQuery("statistics"), { error: "fatal: bad object" });
+    act(() => refuse(latestQuery("statistics"), "fatal: bad object"));
     expect(host.querySelector("[role=alert]")!.textContent).toBe("fatal: bad object");
     readAgain();
     expect(loading()).toBe(true);

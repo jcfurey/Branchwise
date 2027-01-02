@@ -7,7 +7,7 @@ import { openAbsorb } from "@/webview/components/repository/Absorb";
 import { Button } from "@/webview/components/ui/Button";
 import { refresh } from "@/webview/lib/actions";
 import { sendRepositoryAction } from "@/webview/lib/repository-actions";
-import { rpcClient } from "@/webview/lib/rpc/rpc-client";
+import { rpcClient } from "@/webview/lib/rpc-client";
 import { usePage } from "@/webview/lib/use-page";
 import { useRepositoryQuery } from "@/webview/lib/use-repository-query";
 

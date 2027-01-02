@@ -6,18 +6,13 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import type {
   GitCommitNode,
   GitRef,
-  RepositoryQueryData,
   RepositoryState,
   WorktreeChange,
   WorktreeDetails
 } from "@/backend/types";
 import { CommitRow } from "@/webview/components/commit/CommitRow";
 import { refMenu } from "@/webview/lib/menus";
-import {
-  handleRepositoryQuery,
-  requestRepositoryState,
-  resetRepositoryState
-} from "@/webview/lib/repository-actions";
+import { requestRepositoryState, resetRepositoryState } from "@/webview/lib/repository-actions";
 import { contextMenu, selectedRepo } from "@/webview/lib/stores";
 import { worktreeName } from "@/webview/lib/worktrees";
 import type { ContextMenuEntry } from "@/webview/types";
@@ -28,6 +23,7 @@ import {
   speak,
   tableOf
 } from "@tests/webview/components/commit/commit-view-fixtures";
+import { actions, answerQuery, latestQuery, posted, sentQueries } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -65,33 +61,15 @@ const state = (worktrees: Array<WorktreeDetails> = WORKTREES): RepositoryState =
   staged: 0
 });
 
-type Posted = { command: string; repo?: string; requestId?: string; [field: string]: unknown };
-const outbox = (): Array<Posted> => vscodeApi.postMessage.mock.calls.map(([sent]) => sent);
-const newest = () => outbox().at(-1)!;
-const reads = (kind: string) =>
-  outbox().filter(
-    (sent) =>
-      sent.command === "repositoryQuery" && (sent["query"] as { kind: string }).kind === kind
-  );
-
-function reply(request: Posted, data: RepositoryQueryData) {
-  act(() =>
-    handleRepositoryQuery({
-      repo: request.repo!,
-      requestId: request.requestId!,
-      data,
-      status: null
-    })
-  );
-}
+const checks = () => sentQueries("worktreeChanges");
 
 /** Load `loaded` as the repository state, then answer the check of the other worktrees. */
 function load(loaded: RepositoryState, changes?: Array<WorktreeChange>) {
   requestRepositoryState();
-  reply(newest(), { kind: "state", state: loaded });
-  const check = reads("worktreeChanges").at(-1);
+  act(() => answerQuery(latestQuery("state"), { kind: "state", state: loaded }));
+  const check = checks().at(-1);
   if (changes !== undefined && check !== undefined) {
-    reply(check, { kind: "worktreeChanges", worktrees: changes });
+    act(() => answerQuery(check, { kind: "worktreeChanges", worktrees: changes }));
   }
 }
 
@@ -169,8 +147,7 @@ describe("worktreeName", () => {
 describe("checking other worktrees", () => {
   it("asks once the state names a worktree other than the one shown", () => {
     load(state());
-    expect(reads("worktreeChanges")).toHaveLength(1);
-    expect(reads("worktreeChanges")[0]).toMatchObject({ repo: MAIN });
+    expect(checks().map(({ params }) => params.repo)).toEqual([MAIN]);
   });
 
   it("does not ask when the shown worktree is the only one, or the setting is off", () => {
@@ -181,7 +158,7 @@ describe("checking other worktrees", () => {
     } finally {
       restore();
     }
-    expect(reads("worktreeChanges")).toHaveLength(0);
+    expect(checks()).toHaveLength(0);
   });
 });
 
@@ -268,11 +245,9 @@ describe("worktree actions", () => {
 
     vscodeApi.postMessage.mockClear();
     act(() => entries.find((entry) => entry?.title === "revealWorktreeOther")!.onClick());
-    expect(newest()).toMatchObject({
-      command: "repositoryAction",
-      repo: MAIN,
-      action: { kind: "revealWorktree", path: "/work/feature-x" }
-    });
+    expect(actions()).toEqual([
+      { repo: MAIN, action: { kind: "revealWorktree", path: "/work/feature-x" } }
+    ]);
   });
 
   it.each([
@@ -322,7 +297,7 @@ describe("worktree actions", () => {
             .querySelector("[data-ref]")!
             .dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
         });
-        return outbox();
+        return posted();
       };
       try {
         load(state());
@@ -330,7 +305,9 @@ describe("worktree actions", () => {
         expect(doubleClick()).toEqual([]);
 
         draw(commit(TIP, [{ type: "head", name: "topic", hash: TIP }]));
-        expect(doubleClick()).toMatchObject([{ command: "checkoutBranch", branchName: "topic" }]);
+        expect(doubleClick()).toMatchObject([
+          { params: { action: { kind: "checkoutBranch", branchName: "topic" } } }
+        ]);
       } finally {
         restore();
       }
@@ -356,10 +333,9 @@ describe("worktree actions", () => {
 
     vscodeApi.postMessage.mockClear();
     act(() => entries![0]!.onClick());
-    expect(newest()).toMatchObject({
-      command: "repositoryAction",
-      action: { kind: "openWorktree", path: "/work/app/wt/probe" }
-    });
+    expect(actions()).toEqual([
+      { repo: MAIN, action: { kind: "openWorktree", path: "/work/app/wt/probe" } }
+    ]);
   });
 
   it("offers neither for a worktree whose folder is missing", () => {

@@ -6,10 +6,10 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { RebaseEntry, RebasePlan } from "@/backend/types";
 import { combinedMessage, squashGroups } from "@/shared/squashGroups";
 import { RebaseEditor } from "@/webview/components/repository/RebaseEditor";
-import { handleActionResult } from "@/webview/lib/handler/action-result";
 import { selectedRepo } from "@/webview/lib/stores";
 import { holdsUnsavedWork } from "@/webview/lib/unsaved-work";
 
+import { latest, settle } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -63,7 +63,11 @@ function start() {
   return submit;
 }
 function sentEntries(): RebaseEntry[] {
-  return vscodeApi.postMessage.mock.lastCall![0].action.plan.entries;
+  const { action } = latest("git.action").params;
+  if (action.kind !== "interactiveRebase") {
+    throw new Error(`The page has sent ${action.kind}`);
+  }
+  return action.plan.entries;
 }
 /** The order of commit rows and message boxes as the editor shows them. */
 function layout() {
@@ -124,12 +128,7 @@ describe("unsaved work in the plan", () => {
 
 describe("a plan that was sent and refused", () => {
   /** Answer the rebase just sent, with a reason when it was refused. */
-  function answer(status: string | null) {
-    const sent = vscodeApi.postMessage.mock.calls
-      .map(([posted]) => posted)
-      .findLast((posted) => posted.command === "repositoryAction");
-    act(() => handleActionResult({ ...sent, status }));
-  }
+  const answer = (error: string | null) => act(() => settle(latest("git.action"), error));
   /** Open the editor afresh, as from the menu once the error is closed. */
   function reopen(plan = PLAN, repo = "/repo") {
     act(() => render(null, container));
@@ -179,9 +178,9 @@ describe("a plan that was sent and refused", () => {
       "/repo"
     ],
     ["in another repository", "refused", PLAN, "/other"]
-  ])("is not there %s", (_, status, plan, repo) => {
+  ])("is not there %s", (_, error, plan, repo) => {
     arrange();
-    answer(status);
+    answer(error);
     reopen(plan, repo);
     expect(container.querySelector(`[data-entry="${D}"] textarea`)).toBeNull();
     expect(layout().filter((item) => !item!.startsWith("message"))).toEqual([

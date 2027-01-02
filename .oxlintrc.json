@@ -114,23 +114,6 @@
       // The translation check reports its findings to the terminal.
       "files": ["scripts/check-l10n.js"],
       "rules": { "eslint/no-console": "off" }
-    },
-    {
-      // Response handlers only update state; requests start from the action modules.
-      "files": ["src/webview/lib/handler/**"],
-      "rules": {
-        "eslint/no-restricted-imports": [
-          "error",
-          {
-            "patterns": [
-              {
-                "regex": "^(@/webview/lib/|(\\.\\./)+)vscode$",
-                "message": "Handlers only update state; send requests from an action module."
-              }
-            ]
-          }
-        ]
-      }
     }
   ]
 }

@@ -416,6 +416,36 @@ describe("mutes", () => {
     expect(refreshes()).toHaveLength(1);
   });
 
+  it("needs one unmute per mute, and times the quiet period from the last", () => {
+    muteGitRepoWatcher(REPO);
+    muteGitRepoWatcher(REPO);
+    unmuteGitRepoWatcher(REPO);
+    vi.advanceTimersByTime(2000);
+    touch();
+    settle();
+    expect(refreshes()).toEqual([]); // One action is still running.
+    unmuteGitRepoWatcher(REPO);
+    vi.advanceTimersByTime(1500);
+    touch();
+    settle();
+    expect(refreshes()).toHaveLength(1);
+  });
+
+  it.each([
+    ["inside", `${REPO}/submodule`],
+    ["around", path.dirname(REPO)]
+  ])("covers an action in a repository %s the watched one", (_where, other) => {
+    muteGitRepoWatcher(other);
+    touch();
+    settle();
+    expect(refreshes()).toEqual([]);
+    unmuteGitRepoWatcher(other);
+    vi.advanceTimersByTime(1500);
+    touch();
+    settle();
+    expect(refreshes()).toHaveLength(1);
+  });
+
   it("matches an unmute to its mute by the exact string", () => {
     muteGitRepoWatcher(REPO);
     unmuteGitRepoWatcher(`${REPO}/`);

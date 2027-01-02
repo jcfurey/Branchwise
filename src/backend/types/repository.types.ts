@@ -278,7 +278,7 @@ export type CommitStats = {
 };
 /**
  * Which branches a `containingRefs` query may name: those the graph shows, under the same
- * remote and hidden-branch choices as a `loadCommits` request.
+ * remote and hidden-branch choices as the read of its commits.
  */
 export type ContainingRefsScope = {
   showRemoteBranches: boolean;
@@ -359,7 +359,9 @@ export type RepositoryQueryData =
   | { kind: "tree"; hash: string; entries: TreeEntry[]; more: boolean }
   | { kind: "signature"; hash: string; check: SignatureCheck };
 
+/** Everything the page can have Git do in a repository, and what it can have shown from one. */
 export type RepositoryAction =
+  | RefAction
   | WorkflowAction
   | HistoryAction
   | { kind: "viewWorkingTreeFile"; path: string; group: WorkingTreeGroup }
@@ -400,6 +402,7 @@ export type RepositoryAction =
   /** Show a worktree's folder in the system's file manager. */
   | { kind: "revealWorktree"; path: string }
   | { kind: "undoSafetyNet"; id: string };
+import type { RefAction } from "./actions.types";
 import type { GitRef, SignatureCheck } from "./git.types";
 import type { HistoryAction, HistoryQuery, HistoryQueryData, StagedPlan } from "./history.types";
 import type { SafetyNetEntry, SafetyUndo } from "./safetyNet.types";

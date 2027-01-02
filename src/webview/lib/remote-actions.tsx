@@ -1,18 +1,29 @@
-import type { ActionResponse, QueryResult, RepositoryAction } from "@/backend/types";
+import type { RepositoryAction } from "@/backend/types";
 import { remoteForRef } from "@/shared/remotes";
+import type { LocalizedStrings } from "@/strings/webview";
 import { openSync } from "@/webview/components/history/WorkflowTools";
 import {
   closeDialog,
   openErrorDialog,
   openFormDialog,
-  openRunningDialog
+  openRunningDialog,
+  refresh
 } from "@/webview/lib/actions";
-import { beginActivity, finishActivity, reportUnseenFailure } from "@/webview/lib/activity";
-import { confirmRepositoryAction, requestRepositoryQuery } from "@/webview/lib/repository-actions";
+import {
+  beginActivity,
+  finishActivity,
+  reportUnseenFailure,
+  type ActivityEntry
+} from "@/webview/lib/activity";
+import {
+  confirmRepositoryAction,
+  requestRepositoryQuery,
+  workspaceRevision
+} from "@/webview/lib/repository-actions";
+import { rpcClient, type RpcAnswer, type RpcCall } from "@/webview/lib/rpc-client";
 import { dialog, selectedRepo } from "@/webview/lib/stores";
-import { vscode } from "@/webview/lib/vscode";
 import { reaches } from "@/webview/lib/workspace-actions";
-import type { ActionCommand, DialogState } from "@/webview/types";
+import type { DialogState } from "@/webview/types";
 import { format } from "@/webview/utils/format";
 
 type RemoteAction =
@@ -23,30 +34,60 @@ type RemoteAction =
   | "tagPush"
   | "tagDelete"
   | "branchDelete";
-type RemoteCommand = ActionCommand & { requestId: string };
-type Pending = {
-  requestId: string;
-  repo: string;
-  dialog: DialogState | null;
-  viewRepo?: string;
-  background?: boolean;
-  mutates?: boolean | undefined;
-  onComplete?: ((error: string | null) => void) | undefined;
-};
-
-let nextRequest = 0;
 /** Called once a push has succeeded, with the remote and the branch name it was pushed to. */
 type OnPushed = (remote: string, remoteBranch: string) => void;
 
-let pendingQuery:
-  | (Pending & {
-      action: RemoteAction;
-      branchName: string;
-      remoteRef: string | undefined;
-      onPushed: OnPushed | undefined;
-    })
-  | undefined;
-const pendingActions = new Map<string, Pending>();
+/** What a dialog about remotes was opened for, kept until the remotes have been read. */
+type RemoteRequest = {
+  repo: string;
+  action: RemoteAction;
+  branchName: string;
+  remoteRef: string | undefined;
+  onPushed: OnPushed | undefined;
+};
+
+export type ActionOptions = {
+  /** Show no running dialog. */
+  background?: boolean;
+  /** The action may run in a repository other than the one shown. */
+  otherRepo?: boolean;
+  /** Whether the action changes its repository: by default, unless it runs in the background. */
+  mutates?: boolean;
+  /** Hears how the action ended, before its running dialog closes. */
+  onComplete?: (error: string | null) => void;
+};
+
+/** An action that Git is running, and what was on screen when it was started. */
+type Running = {
+  action: RepositoryAction;
+  repo: string;
+  entry: ActivityEntry;
+  /** The running dialog or, for an action in the background, whatever showed then. */
+  dialog: DialogState | null;
+  viewRepo: string;
+  options: ActionOptions;
+};
+
+/** The string that titles the error dialog when an action of its own name fails. */
+const failureTitles: Partial<Record<RepositoryAction["kind"], keyof LocalizedStrings>> = {
+  addTag: "unableToAddTag",
+  checkoutBranch: "unableToCheckoutBranch",
+  checkoutCommit: "unableToCheckoutCommit",
+  cherrypickCommit: "unableToCherryPick",
+  createBranch: "unableToCreateBranch",
+  deleteBranch: "unableToDeleteBranch",
+  deleteTag: "unableToDeleteTag",
+  mergeBranch: "unableToMergeBranch",
+  mergeCommit: "unableToMergeCommit",
+  pushTag: "unableToPushTag",
+  fetchRemote: "unableToFetch",
+  renameBranch: "unableToRenameBranch",
+  resetToCommit: "unableToReset",
+  revertCommit: "unableToRevert"
+};
+
+/** The read of the remotes that the dialog opened last waits for. */
+let remotesRead: RpcCall | undefined;
 
 /**
  * Load the remotes, then open the dialog of `action`. A push given `onPushed` starts with
@@ -62,77 +103,64 @@ export function openRemoteAction(
   if (repo === undefined) {
     return;
   }
-  const requestId = `remote-${++nextRequest}`;
   openRunningDialog(window.l10n.loadingRemotes);
-  pendingQuery = {
-    requestId,
-    repo,
-    dialog: dialog.value!,
-    action,
-    branchName,
-    remoteRef,
-    onPushed
-  };
-  vscode.postMessage({
-    command: "loadRemotes",
-    repo,
-    requestId,
-    branchName: action === "push" || action === "pull" ? branchName : null
-  });
+  const waiting = dialog.value;
+  const request = { repo, action, branchName, remoteRef, onPushed };
+  remotesRead?.drop();
+  remotesRead = rpcClient.call(
+    "git.remotes",
+    { repo, branchName: action === "push" || action === "pull" ? branchName : null },
+    (answer) => {
+      if (dialog.value !== waiting) {
+        return;
+      }
+      if (selectedRepo.value !== repo) {
+        closeDialog();
+        return;
+      }
+      openRemoteDialog(request, answer);
+    }
+  );
 }
 
 /** Whether the action talks to a remote, which can stall; local actions always finish. */
-function usesNetwork(command: RemoteCommand) {
-  switch (command.command) {
+function usesNetwork(action: RepositoryAction) {
+  switch (action.kind) {
     case "fetchRemote":
     case "pushTag":
+    case "fetch":
+    case "deleteRemoteRef":
       return true;
     case "checkoutBranch":
-      return command.remoteBranch !== null && command.fetch === true;
-    case "repositoryAction": {
-      const { action } = command;
-      return (
-        action.kind === "fetch" ||
-        action.kind === "deleteRemoteRef" ||
-        // Updating a submodule clones or fetches it first.
-        (action.kind === "submodule" && action.operation !== "sync") ||
-        (action.kind === "addRemote" && action.fetch) ||
-        (action.kind === "sync" && action.operation === "push")
-      );
-    }
+      return action.remoteBranch !== null && action.fetch === true;
+    case "submodule":
+      // Updating a submodule clones or fetches it first.
+      return action.operation !== "sync";
+    case "addRemote":
+      return action.fetch;
+    case "sync":
+      return action.operation === "push";
     default:
       return false;
   }
 }
 
 /**
- * Run `command` through Git Activity. The operation is titled by its own label; `message` is
- * used only where that label is missing or empty.
+ * Run `action` in `repo` through Git Activity, behind a running dialog unless it is to run in the
+ * background. Nothing is sent when the repository is no longer the one shown, unless the action
+ * may run in another.
  */
-export function sendRemoteAction(
-  command: RemoteCommand,
-  repo: string,
-  message: string = window.l10n.runningGitAction,
-  options: {
-    background?: boolean;
-    otherRepo?: boolean;
-    mutates?: boolean;
-    onComplete?: (error: string | null) => void;
-  } = {}
-) {
-  if (selectedRepo.value === undefined || (!options.otherRepo && selectedRepo.value !== repo)) {
+export function startAction(action: RepositoryAction, repo: string, options: ActionOptions = {}) {
+  const viewRepo = selectedRepo.value;
+  if (viewRepo === undefined || (!options.otherRepo && viewRepo !== repo)) {
     closeDialog();
     options.onComplete?.(window.l10n.unableToRunGitAction);
     return;
   }
+  let call: RpcCall | undefined;
   // Git Activity offers the same stop, for work without a dialog or whose dialog was hidden.
-  const stop = usesNetwork(command)
-    ? {
-        onCancel: () =>
-          vscode.postMessage({ command: "cancelAction", repo, requestId: command.requestId })
-      }
-    : {};
-  const entry = beginActivity(command, repo, message, stop);
+  const stop = usesNetwork(action) ? { onCancel: () => call?.cancel() } : {};
+  const entry = beginActivity(action, repo, stop);
   if (!options.background) {
     openRunningDialog(entry.title, {
       detail: [repo, entry.detail].filter(Boolean).join("\n"),
@@ -140,130 +168,100 @@ export function sendRemoteAction(
       ...stop
     });
   }
-  pendingActions.set(command.requestId, {
-    requestId: command.requestId,
-    repo,
-    dialog: dialog.value,
-    viewRepo: selectedRepo.value,
-    background: options.background ?? false,
-    mutates: options.mutates,
-    onComplete: options.onComplete
-  });
-  vscode.postMessage({ ...command, repo });
+  const running = { action, repo, entry, dialog: dialog.value, viewRepo, options };
+  call = rpcClient.call("git.action", { repo, action }, ({ error }) =>
+    settleAction(running, error?.message ?? null)
+  );
 }
-
-const send = sendRemoteAction;
 
 /**
- * What the answer calls for reading again, if the action may have changed something: the graph,
- * when the repository shown now is one it can have changed, wherever the user was when it was
- * sent; otherwise only what lists the other repositories. An action of the graph's own that was
- * sent elsewhere, such as to a submodule's parent, counts for the repository it was sent from.
+ * Read again what the action may have changed, whether it failed or not: the graph, when the
+ * repository shown now is one it can have changed, wherever the user was when it was sent;
+ * otherwise only what lists the other repositories. An action of the graph's own that was sent
+ * elsewhere, such as to a submodule's parent, counts for the repository it was sent from.
  */
-export function readAgainAfter(message: ActionResponse): "graph" | "others" | null {
-  if (message.requestId === undefined) {
-    return "graph";
-  }
-  const pending = pendingActions.get(message.requestId);
-  if (pending === undefined || !(pending.mutates ?? !pending.background)) {
-    return null;
+function readAgainAfter({ repo, viewRepo, options }: Running) {
+  if (!(options.mutates ?? !options.background)) {
+    return;
   }
   const shown = selectedRepo.value;
-  return reaches(pending.repo, shown) || (pending.background !== true && pending.viewRepo === shown)
-    ? "graph"
-    : "others";
+  if (reaches(repo, shown) || (!options.background && viewRepo === shown)) {
+    refresh();
+  } else {
+    workspaceRevision.value++;
+  }
 }
 
-/** Ignore a late result after the user changes repositories or opens another dialog. */
-export function acceptRemoteActionResult(message: ActionResponse): boolean {
-  if (message.requestId === undefined) {
-    return true;
+/**
+ * Take the answer to an action. Its running dialog closes or shows the failure. Once that dialog
+ * was hidden or replaced, or the user has moved to another repository, a newer dialog stays and
+ * a failure waits in Git Activity.
+ */
+function settleAction(running: Running, error: string | null) {
+  const { action, entry, viewRepo, options } = running;
+  readAgainAfter(running);
+  finishActivity(entry, error);
+  options.onComplete?.(error);
+  // A caller with its own completion handler shows the result of background work itself.
+  if (options.background && (error === null || options.onComplete !== undefined)) {
+    return;
   }
-  const pending = pendingActions.get(message.requestId);
-  if (pending && pending.repo !== message.repo) {
-    return false;
-  }
-  pendingActions.delete(message.requestId);
-  finishActivity(message);
-  pending?.onComplete?.(message.status);
-  if (pending?.background) {
-    // A caller with its own completion handler shows the result itself.
-    if (message.status !== null && !pending.onComplete) {
-      if (selectedRepo.value === pending.viewRepo && dialog.value === pending.dialog) {
-        openErrorDialog(window.l10n.unableToRunGitAction, message.status);
-      } else {
-        reportUnseenFailure(message);
-      }
+  const sameDialog = dialog.value === running.dialog;
+  const sameRepo = selectedRepo.value === viewRepo;
+  if (sameDialog && sameRepo) {
+    if (error === null) {
+      closeDialog();
+    } else {
+      openErrorDialog(window.l10n[failureTitles[action.kind] ?? "unableToRunGitAction"], error);
     }
-    return false;
+    return;
   }
-  // The running dialog was hidden or replaced: a newer dialog stays, and a failure waits in
-  // Git Activity.
-  if (pending === undefined || dialog.value !== pending.dialog) {
-    reportUnseenFailure(message);
-    return false;
-  }
-  if (selectedRepo.value !== (pending.viewRepo ?? pending.repo)) {
+  if (sameDialog && !options.background) {
     closeDialog();
-    reportUnseenFailure(message);
-    return false;
   }
-  return true;
+  if (error !== null) {
+    reportUnseenFailure(entry);
+  }
 }
 
-export function handleLoadRemotes(message: QueryResult<"loadRemotes">) {
-  const pending = pendingQuery;
-  if (
-    pending === undefined ||
-    message.requestId !== pending.requestId ||
-    message.repo !== pending.repo
-  ) {
+/** Ask what the dialog of `request` is about, now that the remotes to choose from are known. */
+function openRemoteDialog(request: RemoteRequest, { result, error }: RpcAnswer<"git.remotes">) {
+  if (error !== null) {
+    openErrorDialog(window.l10n.unableToLoadRemotes, error.message);
     return;
   }
-  pendingQuery = undefined;
-  if (dialog.value !== pending.dialog) {
-    return;
-  }
-  if (selectedRepo.value !== pending.repo) {
-    closeDialog();
-    return;
-  }
-  if (message.status !== null) {
-    openErrorDialog(window.l10n.unableToLoadRemotes, message.status);
-    return;
-  }
-  const { repo, branchName, requestId, action } = pending;
+  const { repo, branchName, action } = request;
   // Checking out a remote-tracking ref needs no remote, even one that was removed.
-  if (message.remotes.length === 0 && action !== "checkout") {
+  if (result.remotes.length === 0 && action !== "checkout") {
     openErrorDialog(window.l10n.noRemotesConfigured);
     return;
   }
 
-  const upstream = message.upstream;
+  const { upstream } = result;
   const preferred =
-    action === "push" || action === "tagPush" ? message.pushRemote : upstream?.remote;
-  const refRemote = message.remotes
-    .filter((remote) => pending.remoteRef?.startsWith(remote + "/"))
+    action === "push" || action === "tagPush" ? result.pushRemote : upstream?.remote;
+  const refRemote = result.remotes
+    .filter((remote) => request.remoteRef?.startsWith(remote + "/"))
     .toSorted((a, b) => b.length - a.length)[0];
   // Another remote's name would cut the wrong prefix from the ref.
   if (action === "branchDelete" && refRemote === undefined) {
-    openErrorDialog(window.l10n.remoteNotConfigured.replace("{0}", pending.remoteRef ?? ""));
+    openErrorDialog(window.l10n.remoteNotConfigured.replace("{0}", request.remoteRef ?? ""));
     return;
   }
   const remote =
     refRemote ??
-    message.remotes.find((name) => name === preferred) ??
-    message.remotes.find((name) => name === "origin") ??
-    message.remotes[0] ??
+    result.remotes.find((name) => name === preferred) ??
+    result.remotes.find((name) => name === "origin") ??
+    result.remotes[0] ??
     "";
   const remoteBranch = upstream?.remote === remote ? upstream.branchName : branchName;
-  const options = message.remotes.map((name) => ({ label: name, value: name }));
+  const options = result.remotes.map((name) => ({ label: name, value: name }));
   const source = branchName === "" ? null : `ref:head:${branchName}`;
 
   if (action === "checkout") {
-    const remoteRef = pending.remoteRef!;
+    const remoteRef = request.remoteRef!;
     // The part after the ref's own remote; for a removed remote, after its first segment.
-    const suggestion = remoteRef.slice(remoteForRef(remoteRef, message.remotes).length + 1);
+    const suggestion = remoteRef.slice(remoteForRef(remoteRef, result.remotes).length + 1);
     openFormDialog({
       message: format(window.l10n.dialogCheckoutRemoteTitle, <b>{remoteRef}</b>),
       inputs: [
@@ -277,21 +275,14 @@ export function handleLoadRemotes(message: QueryResult<"loadRemotes">) {
       action: window.l10n.checkoutBranch,
       source: `ref:remote:${remoteRef}`,
       onSubmit: ([localBranch, fetch]) =>
-        send(
-          {
-            command: "checkoutBranch",
-            requestId,
-            branchName: localBranch,
-            remoteBranch: remoteRef,
-            fetch
-          },
-          repo,
-          window.l10n.runningGitAction
+        startAction(
+          { kind: "checkoutBranch", branchName: localBranch, remoteBranch: remoteRef, fetch },
+          repo
         )
     });
   } else if (action === "tagPush" || action === "tagDelete" || action === "branchDelete") {
     const name =
-      action === "branchDelete" ? pending.remoteRef!.slice(remote.length + 1) : branchName;
+      action === "branchDelete" ? request.remoteRef!.slice(remote.length + 1) : branchName;
     const label =
       action === "tagPush"
         ? window.l10n.pushTag
@@ -309,7 +300,7 @@ export function handleLoadRemotes(message: QueryResult<"loadRemotes">) {
       source: null,
       onSubmit: ([destination]) => {
         if (action === "tagPush") {
-          send({ command: "pushTag", requestId, remote: destination, tagName: name }, repo);
+          startAction({ kind: "pushTag", remote: destination, tagName: name }, repo);
           return;
         }
         const confirm = (deletion: Extract<RepositoryAction, { kind: "deleteRemoteRef" }>) =>
@@ -363,11 +354,7 @@ export function handleLoadRemotes(message: QueryResult<"loadRemotes">) {
       action: window.l10n.fetch,
       source,
       onSubmit: ([selectedRemote, prune]) =>
-        send(
-          { command: "fetchRemote", requestId, remote: selectedRemote || null, prune },
-          repo,
-          window.l10n.fetching
-        )
+        startAction({ kind: "fetchRemote", remote: selectedRemote || null, prune }, repo)
     });
   } else if (action === "push") {
     openFormDialog({
@@ -378,14 +365,14 @@ export function handleLoadRemotes(message: QueryResult<"loadRemotes">) {
         {
           kind: "checkbox",
           label: window.l10n.setUpstream,
-          value: upstream === null || pending.onPushed !== undefined
+          value: upstream === null || request.onPushed !== undefined
         },
         { kind: "checkbox", label: window.l10n.forceWithLease, value: false }
       ],
       action: window.l10n.previewPush,
       source,
       onSubmit: ([selectedRemote, destination, setUpstream, force]) => {
-        const { onPushed } = pending;
+        const { onPushed } = request;
         openSync(
           repo,
           branchName,
@@ -407,29 +394,20 @@ export function handleLoadRemotes(message: QueryResult<"loadRemotes">) {
       source,
       onSubmit: ([selectedRemote, destination]) => {
         let running: DialogState | null = null;
-        send(
-          {
-            command: "repositoryAction",
-            requestId,
-            action: { kind: "fetch", remote: selectedRemote }
-          },
-          repo,
-          window.l10n.fetching,
-          {
-            onComplete: (error) => {
-              // Once its dialog was hidden, the fetch is all there is: no review takes the place
-              // of what the user is doing now. A failure is shown as any other action's.
-              if (error !== null || selectedRepo.value !== repo || dialog.value !== running) {
-                return;
-              }
-              openSync(repo, branchName, selectedRemote, destination, {
-                operation: "pull",
-                setUpstream: false,
-                force: false
-              });
+        startAction({ kind: "fetch", remote: selectedRemote }, repo, {
+          onComplete: (failure) => {
+            // Once its dialog was hidden, the fetch is all there is: no review takes the place
+            // of what the user is doing now. A failure is shown as any other action's.
+            if (failure !== null || selectedRepo.value !== repo || dialog.value !== running) {
+              return;
             }
+            openSync(repo, branchName, selectedRemote, destination, {
+              operation: "pull",
+              setUpstream: false,
+              force: false
+            });
           }
-        );
+        });
         running = dialog.value;
       }
     });

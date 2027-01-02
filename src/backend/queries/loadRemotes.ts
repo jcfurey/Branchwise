@@ -1,8 +1,6 @@
 import type { SimpleGit } from "simple-git";
 
-import type { QueryResult } from "@/backend/types";
-
-type RemoteSettings = Pick<QueryResult<"loadRemotes">, "remotes" | "upstream" | "pushRemote">;
+import type { RemoteSettings } from "@/backend/types";
 
 export async function loadRemotes(
   git: SimpleGit,

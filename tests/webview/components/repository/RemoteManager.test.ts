@@ -16,22 +16,16 @@ import {
   renameRemote
 } from "@/webview/components/repository/RemoteManager";
 import { Dialog } from "@/webview/components/ui/Dialog";
-import { handleRepositoryQuery } from "@/webview/lib/repository-actions";
 import { dialog, selectedRepo } from "@/webview/lib/stores";
 import type { DialogState } from "@/webview/types";
 
+import { actions, answerQuery, latestQuery, posted } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
-type Posted = { command: string; repo?: string; requestId?: string; [field: string]: unknown };
-
-const posts = (): Array<Posted> => vscodeApi.postMessage.mock.calls.map(([sent]) => sent);
-const lastPost = () => posts().at(-1)!;
-/** The Git actions sent so far, without their envelopes. */
-const sentActions = () =>
-  posts()
-    .filter(({ command }) => command === "repositoryAction")
-    .map(({ action }) => action);
+const lastPost = () => posted().at(-1);
+/** The Git actions sent so far, without their repositories. */
+const sentActions = () => actions().map(({ action }) => action);
 
 const origin: RemoteDetails = {
   name: "origin",
@@ -71,15 +65,7 @@ function repository(extra: Partial<RepositoryState> = {}): RepositoryState {
 
 /** Answer the loading dialog's read with `state`, as the extension would. */
 function loadState(state: RepositoryState) {
-  const { repo, requestId } = lastPost();
-  act(() =>
-    handleRepositoryQuery({
-      repo: repo!,
-      requestId: requestId!,
-      data: { kind: "state", state },
-      status: null
-    })
-  );
+  act(() => answerQuery(latestQuery("state"), { kind: "state", state }));
 }
 
 function openForm(): Extract<DialogState, { kind: "form" }> {
@@ -148,10 +134,13 @@ describe("adding a remote", () => {
     addRemote("/repo");
     openForm().onSubmit(["up", "  https://example.com/p.git \t", true]);
     expect(lastPost()).toEqual({
-      command: "repositoryAction",
-      requestId: expect.stringMatching(/^repository-action-\d+$/),
-      action: { kind: "addRemote", name: "up", url: "https://example.com/p.git", fetch: true },
-      repo: "/repo"
+      kind: "rpc.request",
+      id: expect.any(String),
+      method: "git.action",
+      params: {
+        repo: "/repo",
+        action: { kind: "addRemote", name: "up", url: "https://example.com/p.git", fetch: true }
+      }
     });
     expect(dialog.value).toMatchObject({
       kind: "running",
@@ -219,7 +208,7 @@ describe("renaming a remote", () => {
   it("sends nothing when the name is kept", () => {
     renameRemote(mirror, "/repo");
     openForm().onSubmit(["team/mirror"]);
-    expect(posts()).toEqual([]);
+    expect(posted()).toEqual([]);
   });
 });
 
@@ -253,9 +242,8 @@ describe("removing a remote", () => {
     expect(document.activeElement).toBe(page.querySelector("[data-dialog-cancel]"));
     form.onSubmit([]);
     expect(lastPost()).toMatchObject({
-      command: "repositoryAction",
-      action: { kind: "removeRemote", name: "team/mirror" },
-      repo: "/repo"
+      method: "git.action",
+      params: { repo: "/repo", action: { kind: "removeRemote", name: "team/mirror" } }
     });
   });
 });
@@ -278,10 +266,10 @@ describe("the remote menu", () => {
     const [fetch, edit, rename, remove, , manage] = remoteMenu(mirror, "/repo");
     fetch!.onClick();
     expect(lastPost()).toEqual({
-      command: "loadRemotes",
-      repo: "/repo",
-      requestId: expect.stringMatching(/^remote-\d+$/),
-      branchName: null
+      kind: "rpc.request",
+      id: expect.any(String),
+      method: "git.remotes",
+      params: { repo: "/repo", branchName: null }
     });
     edit!.onClick();
     expect(openForm().inputs.map((input) => input.kind)).toEqual(["textarea", "textarea"]);
@@ -290,7 +278,7 @@ describe("the remote menu", () => {
     remove!.onClick();
     expect(openForm()).toMatchObject({ inputs: [], destructive: true });
     manage!.onClick();
-    expect(lastPost()).toMatchObject({ command: "repositoryQuery", query: { kind: "state" } });
+    expect(lastPost()).toMatchObject({ method: "git.query", params: { query: { kind: "state" } } });
     expect(dialog.value).toMatchObject({ kind: "running", message: "loadingRepository" });
   });
 });
@@ -334,7 +322,7 @@ describe("the manager", () => {
       ["team/mirror", "team/mirror"]
     ]);
     expect(select.value).toBe("");
-    expect(posts()).toEqual([]);
+    expect(posted()).toEqual([]);
   });
 
   it("leaves out the fetch line of a remote without fetch URLs", () => {
@@ -361,8 +349,10 @@ describe("the manager", () => {
     act(() => renameButtons[1]!.click());
     openForm().onSubmit(["team/other"]);
     expect(lastPost()).toMatchObject({
-      action: { kind: "renameRemote", name: "team/mirror", newName: "team/other" },
-      repo: "/repo"
+      params: {
+        repo: "/repo",
+        action: { kind: "renameRemote", name: "team/mirror", newName: "team/other" }
+      }
     });
   });
 
@@ -403,7 +393,7 @@ describe("the manager", () => {
   it("opens with focus on the add button", () => {
     act(() => render(h(Dialog, null), page));
     openRemotes();
-    expect(lastPost()).toMatchObject({ repo: "/repo", query: { kind: "state" } });
+    expect(lastPost()).toMatchObject({ params: { repo: "/repo", query: { kind: "state" } } });
     loadState(repository({ remotes: [origin, mirror] }));
     expect(dialog.value).toMatchObject({ kind: "content", message: "manageRemotes", wide: false });
     expect(document.activeElement?.textContent).toBe("addRemote");
@@ -498,7 +488,7 @@ describe("configuring an upstream", () => {
       { kind: "setTracking", branch: "dev", upstream: "refs/heads/fresh" },
       { kind: "setTracking", branch: "main", upstream: null }
     ]);
-    expect(lastPost().repo).toBe("/repo");
+    expect(actions().at(-1)!.repo).toBe("/repo");
   });
 
   it("removes a gone upstream when None is saved", () => {
@@ -508,15 +498,7 @@ describe("configuring an upstream", () => {
 
   it("opens nothing for data of another kind", () => {
     openTracking("main");
-    const { repo, requestId } = lastPost();
-    act(() =>
-      handleRepositoryQuery({
-        repo: repo!,
-        requestId: requestId!,
-        data: { kind: "stashes", stashes: [] },
-        status: null
-      })
-    );
+    act(() => answerQuery(latestQuery("state"), { kind: "stashes", stashes: [] }));
     expect(dialog.value).toBeNull();
   });
 });
@@ -526,7 +508,7 @@ describe("without a selected repository", () => {
     selectedRepo.value = undefined;
     openRemotes();
     openTracking("main");
-    expect(posts()).toEqual([]);
+    expect(posted()).toEqual([]);
     expect(dialog.value).toBeNull();
   });
 });

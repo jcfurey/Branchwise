@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
-import { app, fakeExtension, posted, prepareShell } from "./page-harness";
+import { methods } from "@tests/webview/protocol";
+
+import { app, fakeExtension, prepareShell } from "./page-harness";
 
 beforeAll(async () => {
   prepareShell();
@@ -26,5 +28,5 @@ it("replaces the spinner with the failure, quoting the message as it is", async 
 
 it("never reports ready and asks for nothing more", async () => {
   await new Promise((resolve) => setTimeout(resolve, 30));
-  expect(posted()).toEqual(["rpc:webview.initialize"]);
+  expect(methods()).toEqual(["webview.initialize"]);
 });

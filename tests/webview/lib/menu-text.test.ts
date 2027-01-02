@@ -4,36 +4,16 @@ import { Fragment, h, render } from "preact";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GitCommitNode, GitRef } from "@/backend/types";
-import type { LocalizedStrings } from "@/old-extension/l10n/webviewL10n";
-import type { RpcRequest, RpcResponse } from "@/types";
+import { getWebviewLocalizedStrings } from "@/strings/webview";
 import { Explain } from "@/webview/components/ui/Explain";
 import type { ContextMenuEntry } from "@/webview/types";
 
+import { answer, latest } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
-/**
- * The webview's strings in their English source form, merged as the extension merges them. The
- * table imports `vscode`, which a DOM test cannot load, so its calls are read from the source.
- */
-async function englishStrings() {
-  const files = ["repositoryL10n", "historyL10n", "workflowL10n", "webviewL10n"];
-  const modules = await Promise.all(
-    files.map((file) => import(/* @vite-ignore */ `@/old-extension/l10n/${file}.ts?raw`))
-  );
-  const strings: Record<string, string> = {};
-  for (const { default: source } of modules as Array<{ default: string }>) {
-    for (const match of source.matchAll(/(\w+): vscode\.l10n\.t\(\s*("(?:[^"\\]|\\.)*")/g)) {
-      strings[match[1]!] = JSON.parse(match[2]!) as string;
-    }
-  }
-  return strings as LocalizedStrings;
-}
-
 let menus: typeof import("@/webview/lib/menus");
 let stores: typeof import("@/webview/lib/stores");
-
-type Refusal = RpcResponse<"clipboard.copy">;
 
 const hash = "0123456789abcdef0123456789abcdef01234567";
 const commit: GitCommitNode = {
@@ -51,8 +31,12 @@ const remote: GitRef = { type: "remote", name: "origin/topic", hash };
 const tag: GitRef = { type: "tag", name: "v1.0", hash };
 
 beforeAll(async () => {
-  setupWebviewTest({ dispatchMessages: true });
-  Object.defineProperty(window, "l10n", { value: await englishStrings(), configurable: true });
+  setupWebviewTest();
+  // Without a translation to look strings up in, the host's table is the English one.
+  Object.defineProperty(window, "l10n", {
+    value: getWebviewLocalizedStrings(),
+    configurable: true
+  });
   menus = await import("@/webview/lib/menus");
   stores = await import("@/webview/lib/stores");
 });
@@ -259,10 +243,8 @@ describe("English copy failures", () => {
     entries()
       .find((entry) => entry?.title === title)!
       .onClick();
-    const [request] = vscodeApi.postMessage.mock.lastCall as [RpcRequest<"clipboard.copy">];
     // The host answers false when the clipboard refuses the text.
-    const refusal: Refusal = { kind: "rpc.response", id: request.id, success: true, result: false };
-    window.dispatchEvent(new MessageEvent("message", { data: refusal }));
+    answer(latest("clipboard.copy"), false);
 
     await vi.waitFor(() => expect(stores.dialog.value?.kind).toBe("error"));
     expect(stores.dialog.value).toMatchObject({ message });

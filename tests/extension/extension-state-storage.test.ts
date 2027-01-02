@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExtensionContext } from "vscode";
 
+import { createRepoManager } from "@/backend/repoManager";
+import { ExtensionState } from "@/extension/extension-state";
 import { logger } from "@/extension/util/logger";
-import { ExtensionState } from "@/old-extension/extensionState";
-import { createRepoManager } from "@/old-extension/repoManager";
 
 const removal = vi.hoisted(() => ({ refuse: false }));
 

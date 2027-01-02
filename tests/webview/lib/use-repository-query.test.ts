@@ -5,19 +5,15 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import type { RepositoryQuery, RepositoryQueryData } from "@/backend/types";
 import { refresh } from "@/webview/lib/actions";
-import {
-  handleRepositoryQuery,
-  repositoryRevision,
-  workspaceRevision
-} from "@/webview/lib/repository-actions";
+import { repositoryRevision, workspaceRevision } from "@/webview/lib/repository-actions";
 import { selectedBranch, selectedRepo } from "@/webview/lib/stores";
 import { useRepositoryQuery } from "@/webview/lib/use-repository-query";
 
+import { answerQuery, posted, refuse, sent, type Sent } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
 type Shown = ReturnType<typeof useRepositoryQuery>;
-type Posted = { command: string; repo: string; requestId: string; query: RepositoryQuery };
 
 /** What each component on the page shows, by its name. */
 let shown: Record<string, Shown> = {};
@@ -38,12 +34,14 @@ function show(...asking: Array<{ name: string; query: RepositoryQuery; repo?: st
   );
 }
 
-const posted = (): Posted[] => vscodeApi.postMessage.mock.calls.map(([message]) => message);
-const reads = () => posted().filter((message) => message.command === "repositoryQuery");
-const cancels = () => posted().filter((message) => message.command === "cancelRepositoryQuery");
+const reads = () => sent("git.query");
+const cancels = () => posted().filter((message) => message.kind === "rpc.cancel");
 
-function answer(read: Posted, data: RepositoryQueryData | null, status: string | null = null) {
-  act(() => handleRepositoryQuery({ repo: read.repo, requestId: read.requestId, data, status }));
+function answer(read: Sent<"git.query">, data: RepositoryQueryData) {
+  act(() => answerQuery(read, data));
+}
+function fail(read: Sent<"git.query">, reason: string) {
+  act(() => refuse(read, reason));
 }
 
 const bump = () =>
@@ -104,7 +102,7 @@ describe("an answer that says what the last one did", () => {
 
   it("still ends an error, and is not taken for the answer about another query", () => {
     show({ name: "graph", query: forecast });
-    answer(reads()[0]!, null, "index.lock exists");
+    fail(reads()[0]!, "index.lock exists");
     expect(shown["graph"]).toMatchObject({ data: null, error: "index.lock exists" });
 
     bump();
@@ -138,14 +136,14 @@ describe("two components asking the same", () => {
     expect(cancels()).toHaveLength(0);
 
     show();
-    expect(cancels()).toMatchObject([{ repo: "/work/app", requestId: reads()[0]!.requestId }]);
+    expect(cancels()).toStrictEqual([{ kind: "rpc.cancel", id: reads()[0]!.id }]);
   });
 
   it("stop that read and start one more when the repository changes meanwhile", () => {
     both();
     bump();
     expect(reads()).toHaveLength(2);
-    expect(cancels()).toMatchObject([{ requestId: reads()[0]!.requestId }]);
+    expect(cancels()).toMatchObject([{ id: reads()[0]!.id }]);
 
     // The answer to the first is too late for both.
     answer(reads()[0]!, conflicts("old"));
@@ -159,7 +157,7 @@ describe("two components asking the same", () => {
       { name: "graph", query: forecast },
       { name: "dialog", query: forecast, repo: "/work/other" }
     );
-    expect(reads().map((read) => read.repo)).toStrictEqual(["/work/app", "/work/other"]);
+    expect(reads().map((read) => read.params.repo)).toStrictEqual(["/work/app", "/work/other"]);
   });
 
   it("read once more for the one that comes back after leaving", () => {
@@ -190,7 +188,7 @@ describe("a component that arrives once the answer is there", () => {
 
   it("reads again after a read that failed, and both show what that finds", () => {
     show({ name: "graph", query: forecast });
-    answer(reads()[0]!, null, "index.lock exists");
+    fail(reads()[0]!, "index.lock exists");
 
     show({ name: "graph", query: forecast }, { name: "pane", query: forecast });
     expect(reads()).toHaveLength(2);
@@ -218,7 +216,7 @@ it("reads only what is about another repository again after work done elsewhere"
   act(() => {
     workspaceRevision.value++;
   });
-  expect(reads().map((read) => read.repo)).toStrictEqual(["/work/other"]);
+  expect(reads().map((read) => read.params.repo)).toStrictEqual(["/work/other"]);
 });
 
 it("asks again for a repository that stays on show while the graph moves to another", () => {
@@ -239,7 +237,7 @@ it("asks again about the repository shown after every refresh", () => {
   vscodeApi.postMessage.mockClear();
 
   act(() => refresh());
-  expect(reads().map((read) => read.query.kind)).toStrictEqual([
+  expect(reads().map((read) => read.params.query.kind)).toStrictEqual([
     "state",
     "conflictForecast",
     "workingTree"

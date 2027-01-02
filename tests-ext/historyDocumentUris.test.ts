@@ -12,7 +12,7 @@ import {
   DiffDocProvider,
   encodeDiffBlobUri,
   encodeDiffDocUri
-} from "@/old-extension/diffDocProvider";
+} from "@/extension/diff-doc-provider";
 
 suite("History document URIs in VS Code", () => {
   test("keep the query format that restored editors depend on", () => {

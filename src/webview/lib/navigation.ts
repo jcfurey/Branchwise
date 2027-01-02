@@ -3,6 +3,7 @@ import { computed, signal } from "@preact/signals";
 import type { HistoryEntry, HistoryFilter } from "@/backend/types";
 import type { GraphPreferences, SidebarPane } from "@/types";
 import { pageScrollTop, scrollPageTo } from "@/webview/lib/page-scroll";
+import { rpcClient } from "@/webview/lib/rpc-client";
 import {
   branchDisplay,
   focusDimming,
@@ -151,7 +152,7 @@ export function leaveNavigation(repo: string | undefined) {
     ...repoStates.value,
     [repo]: { columnWidths: null, ...state, graphPreferences }
   };
-  vscode.postMessage({ command: "saveRepoState", repo, state: { graphPreferences } });
+  rpcClient.call("repo.save", { repo, state: { graphPreferences } });
 }
 
 export function restoreGraphPreferences(repo: string) {

@@ -5,17 +5,27 @@ import * as l10n from "@vscode/l10n";
 import type { SimpleGit } from "simple-git";
 
 import { absorbStaged } from "@/backend/actions/absorb";
+import { checkoutBranch, createBranch, deleteBranch, renameBranch } from "@/backend/actions/branch";
+import {
+  checkoutCommit,
+  cherrypickCommit,
+  resetToCommit,
+  revertCommit
+} from "@/backend/actions/commit";
 import { amendCommit, rewordCommit } from "@/backend/actions/editCommit";
 import { runHistoryAction } from "@/backend/actions/history";
+import { mergeBranch, mergeCommit } from "@/backend/actions/merge";
 import {
   interactiveRebase,
   rebaseBranch,
   recoverOperation,
   requireIdle
 } from "@/backend/actions/rebase";
+import { fetchRemote } from "@/backend/actions/remote";
 import { manageRemote } from "@/backend/actions/remotes";
 import { undoSafetyRecord } from "@/backend/actions/safetyNet";
 import { splitCommit } from "@/backend/actions/splitCommit";
+import { addTag, deleteTag, pushTag } from "@/backend/actions/tag";
 import { runWorkflowAction } from "@/backend/actions/workflows";
 import { viewCurrentFile, viewWorkingTreeFile } from "@/backend/actions/workingTree";
 import { loadOperation, loadStashes, loadWorktrees } from "@/backend/queries/repository";
@@ -89,6 +99,34 @@ export async function runRepositoryAction(
   binary = "git"
 ): Promise<RepositoryEffect> {
   switch (action.kind) {
+    case "addTag":
+      return addTag(git, action);
+    case "deleteTag":
+      return deleteTag(git, action);
+    case "pushTag":
+      return pushTag(git, action);
+    case "createBranch":
+      return createBranch(git, action);
+    case "deleteBranch":
+      return deleteBranch(git, action);
+    case "renameBranch":
+      return renameBranch(git, action);
+    case "checkoutBranch":
+      return checkoutBranch(git, action);
+    case "checkoutCommit":
+      return checkoutCommit(git, action);
+    case "cherrypickCommit":
+      return cherrypickCommit(git, action);
+    case "revertCommit":
+      return revertCommit(git, action);
+    case "resetToCommit":
+      return resetToCommit(git, action);
+    case "mergeBranch":
+      return mergeBranch(git, action, binary);
+    case "mergeCommit":
+      return mergeCommit(git, action, binary);
+    case "fetchRemote":
+      return fetchRemote(git, action);
     case "viewWorkingTreeFile":
       return viewWorkingTreeFile(git, action.path, action.group);
     case "viewCurrentFile":

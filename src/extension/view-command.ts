@@ -6,24 +6,21 @@ import { workTreeRoot } from "@/backend/utils/git";
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
 import { extConfig } from "@/extension/config";
 import { EXTENSION_NAME } from "@/extension/constants";
+import { createGraphPages } from "@/extension/graph-page";
 import { createWebviewHtml } from "@/extension/html";
-import { createMessageProtocol } from "@/extension/legacy";
 import { createRepoSelection, getSourceControlRepo } from "@/extension/repoSelection";
 import { initRpcNotify, rpcNotify } from "@/extension/rpc/rpc-notify";
-import { createRpcServer } from "@/extension/rpc/rpc-server";
 import { initConfigWatcher } from "@/extension/watchers/config.watcher";
 import { watchGitRepo } from "@/extension/watchers/git-repo.watcher";
 import { watchGitDir } from "@/extension/watchers/git.watcher";
 import { addSessionRepo, invalidateWorkspaceScan } from "@/extension/workspace-scan";
-import type { ResponseMessage, SidebarPane } from "@/types";
+import type { FileHistoryRequest, SidebarPane } from "@/types";
 
 /**
  * What the page should show in a repository once it has selected it: the history of a file, or
- * of some of its lines, as `fileHistory` describes them, or a commit with its details open.
+ * of some of its lines, or a commit with its details open.
  */
-export type RepoRequest =
-  | Omit<Extract<ResponseMessage, { command: "fileHistory" }>, "command" | "repo">
-  | { commit: string };
+export type RepoRequest = Omit<FileHistoryRequest, "repo"> | { commit: string };
 
 export type ViewCommand = {
   (sourceControl?: Pick<vscode.SourceControl, "rootUri">, file?: string): void;
@@ -50,9 +47,8 @@ type OpenGraph = {
  * picker on request. The editor's line commands open it on a line history or a commit.
  */
 export function createViewCommand(ctx: vscode.ExtensionContext): ViewCommand {
-  // Both serve every panel of the session.
-  const protocol = createMessageProtocol(ctx);
-  const rpcServer = createRpcServer();
+  // Serves every panel of the session.
+  const pages = createGraphPages(ctx);
 
   let graph: OpenGraph | undefined;
   let pendingRequest: PendingRequest | undefined;
@@ -79,13 +75,13 @@ export function createViewCommand(ctx: vscode.ExtensionContext): ViewCommand {
 
   function onPageReady(opened: OpenGraph) {
     opened.ready = true;
-    // The pane goes first; the selection sends its pending repository after this returns. The
-    // page waits for that repository before it asks for the picker.
+    // The page waits for the repository sent last before it asks for the picker.
     showPendingPane();
     showPendingGoTo();
+    opened.selection.markReady();
   }
 
-  function onRepoSent(webview: vscode.Webview, repo: string) {
+  function onRepoSent(repo: string) {
     // The notification is posted within this call, so the page selects the repository before
     // it receives the file history or the commit below.
     void rpcNotify.notify("repo.select", { name: basename(repo), path: repo });
@@ -98,8 +94,7 @@ export function createViewCommand(ctx: vscode.ExtensionContext): ViewCommand {
       void rpcNotify.notify("view.reveal", { repo, hash: request.commit, details: true });
       return;
     }
-    const message: ResponseMessage = { command: "fileHistory", ...request };
-    void Promise.resolve(webview.postMessage(message)).catch(() => {});
+    void rpcNotify.notify("view.history", request);
   }
 
   /** Select the repository that contains a clicked folder, once Git has named its top level. */
@@ -141,8 +136,7 @@ export function createViewCommand(ctx: vscode.ExtensionContext): ViewCommand {
     showTabIcon();
 
     const attachments = [
-      protocol.attach(panel),
-      rpcServer.attach(panel.webview),
+      pages.attach(panel, () => onPageReady(opened)),
       initRpcNotify(panel.webview),
       initConfigWatcher(showTabIcon),
       watchGitDir(),
@@ -154,11 +148,7 @@ export function createViewCommand(ctx: vscode.ExtensionContext): ViewCommand {
       panel,
       attachments,
       ready: false,
-      selection: createRepoSelection(
-        panel.webview,
-        (repo) => onRepoSent(panel.webview, repo),
-        () => onPageReady(opened)
-      )
+      selection: createRepoSelection(onRepoSent)
     };
     // Every listener exists before the page loads, so none of its messages is missed.
     panel.webview.html = createWebviewHtml(ctx, panel.webview);
@@ -176,7 +166,6 @@ export function createViewCommand(ctx: vscode.ExtensionContext): ViewCommand {
       for (const attachment of opened.attachments) {
         attachment.dispose();
       }
-      opened.selection.dispose();
     });
     return opened;
   }

@@ -1,8 +1,11 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
-import type { BranchDisplay as StoredDisplay, FocusDimming as StoredDimming } from "@/types";
 import type {
-  ActionCommand,
+  RpcMethodMap,
+  BranchDisplay as StoredDisplay,
+  FocusDimming as StoredDimming
+} from "@/types";
+import type {
   BranchDisplay,
   CommitBranchType,
   ContextMenuState,
@@ -111,17 +114,22 @@ describe("menus", () => {
   });
 });
 
-describe("action commands", () => {
-  it("leave the repository to runAction and keep every other field", () => {
-    const deleteTag = shaped<ActionCommand>({ command: "deleteTag", tagName: "v1" });
-    const fetch = { command: "fetchRemote", remote: null, prune: false } as const;
-    const correlated = shaped<ActionCommand>({ ...fetch, requestId: "action-1" });
-    // @ts-expect-error: the repository comes from the selection.
-    shaped<ActionCommand>({ command: "deleteTag", tagName: "v1", repo: "/r" });
-    // @ts-expect-error: a fetch is always correlated.
-    shaped<ActionCommand>(fetch);
+describe("Git actions", () => {
+  type ActionRequest = RpcMethodMap["git.action"]["params"];
 
-    expect([deleteTag.command, correlated.command]).toEqual(["deleteTag", "fetchRemote"]);
+  it("name their repository beside the action, which has every other field", () => {
+    const request = shaped<ActionRequest>({
+      repo: "/r",
+      action: { kind: "deleteTag", tagName: "v1" }
+    });
+    // @ts-expect-error: the repository is no part of the action.
+    shaped<ActionRequest["action"]>({ kind: "deleteTag", tagName: "v1", repo: "/r" });
+    // @ts-expect-error: nor can the request leave it out.
+    shaped<ActionRequest>({ action: request.action });
+    // @ts-expect-error: a fetch says whether it prunes.
+    shaped<ActionRequest["action"]>({ kind: "fetchRemote", remote: null });
+
+    expect(request.action.kind).toBe("deleteTag");
   });
 });
 

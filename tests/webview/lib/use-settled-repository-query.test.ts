@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { WorkspaceEntry } from "@/backend/types";
 import {
-  handleRepositoryQuery,
   repositoryRevision,
   workspaceRevision,
   workTreeRevision
@@ -13,6 +12,7 @@ import {
 import { selectedRepo } from "@/webview/lib/stores";
 import { useSettledRepositoryQuery } from "@/webview/lib/use-repository-query";
 
+import { answerQuery, isCancelled, posted, sentQueries } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
@@ -54,9 +54,8 @@ afterEach(() => {
   container.remove();
 });
 
-const posted = () => vscodeApi.postMessage.mock.calls.map(([message]) => message);
-const reads = () => posted().filter((message) => message.command === "repositoryQuery");
-const cancels = () => posted().filter((message) => message.command === "cancelRepositoryQuery");
+const reads = () => sentQueries("workspace");
+const cancels = () => posted().filter((message) => message.kind === "rpc.cancel");
 
 function entry(path: string): WorkspaceEntry {
   return {
@@ -83,15 +82,8 @@ function entry(path: string): WorkspaceEntry {
   };
 }
 
-function answer(paths: string[], read = reads().at(-1)) {
-  act(() =>
-    handleRepositoryQuery({
-      repo: read.repo,
-      requestId: read.requestId,
-      data: { kind: "workspace", entries: paths.map(entry) },
-      status: null
-    })
-  );
+function answer(paths: string[], read = reads().at(-1)!) {
+  act(() => answerQuery(read, { kind: "workspace", entries: paths.map(entry) }));
 }
 
 const bump = () =>
@@ -153,13 +145,15 @@ describe("a long read that settles", () => {
 
   it("stops the read under way when another repository is selected", () => {
     act(() => render(h(Listing, {}), container));
-    const first = reads()[0];
+    const first = reads()[0]!;
 
     act(() => {
       selectedRepo.value = "/ws/lib";
     });
-    expect(cancels()).toMatchObject([{ repo: "/ws/app", requestId: first.requestId }]);
-    expect(reads().at(-1)).toMatchObject({ repo: "/ws/lib", query: { kind: "workspace" } });
+    expect(first.params.repo).toBe("/ws/app");
+    expect(cancels()).toHaveLength(1);
+    expect(isCancelled(first)).toBe(true);
+    expect(reads().at(-1)!.params).toStrictEqual({ repo: "/ws/lib", query: { kind: "workspace" } });
   });
 
   it("stops reading when it leaves the page, and reads nothing on later changes", () => {
@@ -206,7 +200,7 @@ describe("a long read that settles", () => {
   it("numbers the answers, so that a component with two reads can show the later", () => {
     act(() => render(h("div", {}, h(Listing, {}), h(NearbyListing, {})), container));
     const [listing, nearby] = reads();
-    expect(nearby.query).toStrictEqual({ kind: "workspace", refresh: "selected" });
+    expect(nearby!.params.query).toStrictEqual({ kind: "workspace", refresh: "selected" });
     expect([shown.answered, nearbyShown.answered]).toStrictEqual([0, 0]);
 
     answer(["/ws/app"], nearby);

@@ -31,7 +31,6 @@ it("reads the graph, repository state, and workspace without rewriting the index
     branchName: "",
     maxCommits: 10,
     showRemoteBranches: true,
-    hard: false,
     dateType: "Author Date",
     showUncommittedChanges: true
   });
