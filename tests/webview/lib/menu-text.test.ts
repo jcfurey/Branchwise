@@ -59,7 +59,7 @@ function markup(children: Parameters<typeof h>[2]) {
 
 describe("English titles", () => {
   it("are in title case in every menu, with or without staged changes", async () => {
-    const repositoryActions = await import("@/webview/lib/repository-actions");
+    const repository = await import("@/webview/lib/repository-state");
     // Words that title case leaves small, unless they come first.
     const small = new Set(["a", "as", "for", "into", "of", "on", "onto", "or", "to", "with"]);
     const listed = () => [
@@ -74,9 +74,9 @@ describe("English titles", () => {
     const titlesOf = (entries: Array<ContextMenuEntry>) =>
       entries.flatMap((entry) => (entry === null ? [] : [entry.title]));
     const plain = titlesOf(listed());
-    repositoryActions.repositoryState.value = state as never;
+    repository.repositoryState.value = state as never;
     const staged = titlesOf(listed());
-    repositoryActions.repositoryState.value = null;
+    repository.repositoryState.value = null;
     // The entries for staged changes are among them.
     expect(staged).toContain("Create Fixup Commit for This Commit…");
     expect(staged.length).toBeGreaterThan(plain.length);

@@ -8,7 +8,8 @@ import type { RepositoryQuery, RepositoryQueryData, RepositoryState } from "@/ba
 import { refresh, selectRepo } from "@/webview/lib/actions";
 import { commitStatsFailed, requestCommitStats } from "@/webview/lib/commit-stats";
 import { useContainingRefs } from "@/webview/lib/containing-refs";
-import { repositoryState, resetRepositoryState } from "@/webview/lib/repository-actions";
+import { repositoryState } from "@/webview/lib/repository-state";
+import { resetRepositoryState } from "@/webview/lib/state-reads";
 import * as stores from "@/webview/lib/stores";
 import { useRepositoryQuery, useSettledRepositoryQuery } from "@/webview/lib/use-repository-query";
 
@@ -21,8 +22,8 @@ import {
   posted,
   refuse,
   sent,
-  sentQueries,
-  type Sent
+  type Sent,
+  sentQueries
 } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";

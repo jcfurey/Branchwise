@@ -5,7 +5,7 @@ import { abbrevCommit } from "@/shared/string";
 import { ChangeCounts } from "@/webview/components/commit/ChangeCounts";
 import { commitStatsFailed, commitStatsOf, requestCommitStats } from "@/webview/lib/commit-stats";
 import { type Box, hideHoverCard, hoverCard, placeCard } from "@/webview/lib/hover-card";
-import { repositoryRevision } from "@/webview/lib/repository-actions";
+import { repositoryRevision } from "@/webview/lib/repository-state";
 import { selectedRepo } from "@/webview/lib/stores";
 import { filesChanged } from "@/webview/utils/changes";
 import { getFullDate } from "@/webview/utils/date";

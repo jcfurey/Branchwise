@@ -1,11 +1,8 @@
 import type { RepositoryState } from "@/backend/types";
 import { Button } from "@/webview/components/ui/Button";
-import { openFormDialog } from "@/webview/lib/actions";
-import {
-  confirmRepositoryAction,
-  openRepositoryManager,
-  sendRepositoryAction
-} from "@/webview/lib/repository-actions";
+import { openFormDialog } from "@/webview/lib/dialogs";
+import { openRepositoryManager } from "@/webview/lib/queries";
+import { confirmRepositoryAction, sendRepositoryAction } from "@/webview/lib/repository-actions";
 import { selectedRepo } from "@/webview/lib/stores";
 import { format } from "@/webview/utils/format";
 

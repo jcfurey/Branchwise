@@ -1,5 +1,5 @@
 import { notify } from "@/webview/components/ui/Announcer";
-import { openErrorDialog } from "@/webview/lib/actions";
+import { openErrorDialog } from "@/webview/lib/dialogs";
 import { rpcClient } from "@/webview/lib/rpc-client";
 
 /**

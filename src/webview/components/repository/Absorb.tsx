@@ -3,8 +3,9 @@ import { abbrevCommit } from "@/shared/string";
 import type { LocalizedStrings } from "@/strings/webview";
 import { openInteractiveRebase } from "@/webview/components/repository/RebaseEditor";
 import { Button } from "@/webview/components/ui/Button";
-import { openContentDialog } from "@/webview/lib/actions";
-import { requestRepositoryQuery, sendRepositoryAction } from "@/webview/lib/repository-actions";
+import { openContentDialog } from "@/webview/lib/dialogs";
+import { requestRepositoryQuery } from "@/webview/lib/queries";
+import { sendRepositoryAction } from "@/webview/lib/repository-actions";
 import { selectedRepo } from "@/webview/lib/stores";
 
 const REASONS: Record<AbsorbReason, keyof LocalizedStrings> = {

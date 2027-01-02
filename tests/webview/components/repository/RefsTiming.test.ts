@@ -69,7 +69,7 @@ it.runIf(environment?.NGG_BENCH_REFS === "1")(
   async () => {
     const { RefsPane } = await import("@/webview/components/repository/RefsPane");
     const { Dropdown } = await import("@/webview/components/ui/Dropdown");
-    const { repositoryState } = await import("@/webview/lib/repository-actions");
+    const { repositoryState } = await import("@/webview/lib/repository-state");
     const stores = await import("@/webview/lib/stores");
     stores.selectedRepo.value = "/repo";
     stores.selectedBranch.value = "*";

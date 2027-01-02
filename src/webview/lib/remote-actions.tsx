@@ -1,28 +1,16 @@
 import type { RepositoryAction } from "@/backend/types";
 import { remoteForRef } from "@/shared/remotes";
-import type { LocalizedStrings } from "@/strings/webview";
 import { openSync } from "@/webview/components/history/WorkflowTools";
 import {
   closeDialog,
   openErrorDialog,
   openFormDialog,
-  openRunningDialog,
-  refresh
-} from "@/webview/lib/actions";
-import {
-  beginActivity,
-  finishActivity,
-  reportUnseenFailure,
-  type ActivityEntry
-} from "@/webview/lib/activity";
-import {
-  confirmRepositoryAction,
-  requestRepositoryQuery,
-  workspaceRevision
-} from "@/webview/lib/repository-actions";
-import { rpcClient, type RpcAnswer, type RpcCall } from "@/webview/lib/rpc-client";
+  openRunningDialog
+} from "@/webview/lib/dialogs";
+import { requestRepositoryQuery } from "@/webview/lib/queries";
+import { confirmRepositoryAction, startAction } from "@/webview/lib/repository-actions";
+import { type RpcAnswer, type RpcCall, rpcClient } from "@/webview/lib/rpc-client";
 import { dialog, selectedRepo } from "@/webview/lib/stores";
-import { reaches } from "@/webview/lib/workspace-actions";
 import type { DialogState } from "@/webview/types";
 import { format } from "@/webview/utils/format";
 
@@ -44,46 +32,6 @@ type RemoteRequest = {
   branchName: string;
   remoteRef: string | undefined;
   onPushed: OnPushed | undefined;
-};
-
-export type ActionOptions = {
-  /** Show no running dialog. */
-  background?: boolean;
-  /** The action may run in a repository other than the one shown. */
-  otherRepo?: boolean;
-  /** Whether the action changes its repository: by default, unless it runs in the background. */
-  mutates?: boolean;
-  /** Hears how the action ended, before its running dialog closes. */
-  onComplete?: (error: string | null) => void;
-};
-
-/** An action that Git is running, and what was on screen when it was started. */
-type Running = {
-  action: RepositoryAction;
-  repo: string;
-  entry: ActivityEntry;
-  /** The running dialog or, for an action in the background, whatever showed then. */
-  dialog: DialogState | null;
-  viewRepo: string;
-  options: ActionOptions;
-};
-
-/** The string that titles the error dialog when an action of its own name fails. */
-const failureTitles: Partial<Record<RepositoryAction["kind"], keyof LocalizedStrings>> = {
-  addTag: "unableToAddTag",
-  checkoutBranch: "unableToCheckoutBranch",
-  checkoutCommit: "unableToCheckoutCommit",
-  cherrypickCommit: "unableToCherryPick",
-  createBranch: "unableToCreateBranch",
-  deleteBranch: "unableToDeleteBranch",
-  deleteTag: "unableToDeleteTag",
-  mergeBranch: "unableToMergeBranch",
-  mergeCommit: "unableToMergeCommit",
-  pushTag: "unableToPushTag",
-  fetchRemote: "unableToFetch",
-  renameBranch: "unableToRenameBranch",
-  resetToCommit: "unableToReset",
-  revertCommit: "unableToRevert"
 };
 
 /** The read of the remotes that the dialog opened last waits for. */
@@ -121,107 +69,6 @@ export function openRemoteAction(
       openRemoteDialog(request, answer);
     }
   );
-}
-
-/** Whether the action talks to a remote, which can stall; local actions always finish. */
-function usesNetwork(action: RepositoryAction) {
-  switch (action.kind) {
-    case "fetchRemote":
-    case "pushTag":
-    case "fetch":
-    case "deleteRemoteRef":
-      return true;
-    case "checkoutBranch":
-      return action.remoteBranch !== null && action.fetch === true;
-    case "submodule":
-      // Updating a submodule clones or fetches it first.
-      return action.operation !== "sync";
-    case "addRemote":
-      return action.fetch;
-    case "sync":
-      return action.operation === "push";
-    default:
-      return false;
-  }
-}
-
-/**
- * Run `action` in `repo` through Git Activity, behind a running dialog unless it is to run in the
- * background. Nothing is sent when the repository is no longer the one shown, unless the action
- * may run in another.
- */
-export function startAction(action: RepositoryAction, repo: string, options: ActionOptions = {}) {
-  const viewRepo = selectedRepo.value;
-  if (viewRepo === undefined || (!options.otherRepo && viewRepo !== repo)) {
-    closeDialog();
-    options.onComplete?.(window.l10n.unableToRunGitAction);
-    return;
-  }
-  let call: RpcCall | undefined;
-  // Git Activity offers the same stop, for work without a dialog or whose dialog was hidden.
-  const stop = usesNetwork(action) ? { onCancel: () => call?.cancel() } : {};
-  const entry = beginActivity(action, repo, stop);
-  if (!options.background) {
-    openRunningDialog(entry.title, {
-      detail: [repo, entry.detail].filter(Boolean).join("\n"),
-      started: entry.started,
-      ...stop
-    });
-  }
-  const running = { action, repo, entry, dialog: dialog.value, viewRepo, options };
-  call = rpcClient.call("git.action", { repo, action }, ({ error }) =>
-    settleAction(running, error?.message ?? null)
-  );
-}
-
-/**
- * Read again what the action may have changed, whether it failed or not: the graph, when the
- * repository shown now is one it can have changed, wherever the user was when it was sent;
- * otherwise only what lists the other repositories. An action of the graph's own that was sent
- * elsewhere, such as to a submodule's parent, counts for the repository it was sent from.
- */
-function readAgainAfter({ repo, viewRepo, options }: Running) {
-  if (!(options.mutates ?? !options.background)) {
-    return;
-  }
-  const shown = selectedRepo.value;
-  if (reaches(repo, shown) || (!options.background && viewRepo === shown)) {
-    refresh();
-  } else {
-    workspaceRevision.value++;
-  }
-}
-
-/**
- * Take the answer to an action. Its running dialog closes or shows the failure. Once that dialog
- * was hidden or replaced, or the user has moved to another repository, a newer dialog stays and
- * a failure waits in Git Activity.
- */
-function settleAction(running: Running, error: string | null) {
-  const { action, entry, viewRepo, options } = running;
-  readAgainAfter(running);
-  finishActivity(entry, error);
-  options.onComplete?.(error);
-  // A caller with its own completion handler shows the result of background work itself.
-  if (options.background && (error === null || options.onComplete !== undefined)) {
-    return;
-  }
-  const sameDialog = dialog.value === running.dialog;
-  const sameRepo = selectedRepo.value === viewRepo;
-  if (sameDialog && sameRepo) {
-    if (error === null) {
-      closeDialog();
-    } else {
-      openErrorDialog(window.l10n[failureTitles[action.kind] ?? "unableToRunGitAction"], error);
-    }
-    return;
-  }
-  if (sameDialog && !options.background) {
-    closeDialog();
-  }
-  if (error !== null) {
-    reportUnseenFailure(entry);
-  }
 }
 
 /** Ask what the dialog of `request` is about, now that the remotes to choose from are known. */

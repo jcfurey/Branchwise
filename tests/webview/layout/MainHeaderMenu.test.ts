@@ -6,15 +6,16 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import type { SafetyUndo } from "@/backend/types";
 import { Dialog } from "@/webview/components/ui/Dialog";
 import { MainHeader } from "@/webview/layout/MainHeader";
-import { closeContextMenu } from "@/webview/lib/actions";
+import { closeContextMenu } from "@/webview/lib/dialogs";
 import { emptyFilter, historyFilter } from "@/webview/lib/navigation";
-import { repositoryState, resetRepositoryState } from "@/webview/lib/repository-actions";
+import { repositoryState } from "@/webview/lib/repository-state";
+import { resetRepositoryState } from "@/webview/lib/state-reads";
 import * as stores from "@/webview/lib/stores";
 
 import { actions, methods, paramsOf, posted } from "@tests/webview/protocol";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
-import { REPOS, headerButton, mount, resetHeader, unmount } from "./header-harness";
+import { headerButton, mount, REPOS, resetHeader, unmount } from "./header-harness";
 
 const openers = vi.hoisted(() => ({
   openRemotes: vi.fn(),

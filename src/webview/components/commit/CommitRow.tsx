@@ -13,10 +13,11 @@ import { KebabIcon } from "@/webview/components/ui/Icons";
 import { OPTIONAL_COLUMNS, UNCOMMITTED_CHANGES } from "@/webview/constants";
 import { type Dimming, focusColour } from "@/webview/graph/focus";
 import type { BranchRelation } from "@/webview/graph/types";
-import { closeCommitDetails, openContextMenu } from "@/webview/lib/actions";
+import { closeCommitDetails } from "@/webview/lib/actions";
 import { appliedTitle } from "@/webview/lib/applied-commits";
 import { runRowShortcut } from "@/webview/lib/commit-shortcuts";
 import { conflictForRef } from "@/webview/lib/conflict-forecast";
+import { openContextMenu } from "@/webview/lib/dialogs";
 import { dragAndDropOn } from "@/webview/lib/drag-drop";
 import { revealCommit } from "@/webview/lib/jump-to-head";
 import {

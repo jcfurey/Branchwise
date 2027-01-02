@@ -5,13 +5,10 @@ import * as l10n from "@vscode/l10n";
 
 import type { GitClient } from "@/backend/gitClient";
 import { notReachedArgs } from "@/backend/queries/history";
-import {
-  gitDirectory,
-  loadWorktrees,
-  readOperationMarkers,
-  readOptional
-} from "@/backend/queries/repository";
+import { readOperationMarkers } from "@/backend/queries/operation";
+import { loadWorktrees } from "@/backend/queries/worktrees";
 import type { LostCommit, SafetyNetEntry, SafetyRecord, SafetyUndo } from "@/backend/types";
+import { commonDirectory, gitDirectory, readOptional } from "@/backend/utils/gitDirectory";
 
 /**
  * Where the Safety Net keeps the old tips of the refs it records. Git keeps whatever these refs
@@ -31,15 +28,6 @@ const LOST_PER_RECORD = 10;
 
 /** How many lost commits are read in all, across every record. */
 const LOST_LIMIT = 500;
-
-/**
- * The repository's common Git directory, shared by all its worktrees like the refs are. A linked
- * worktree's own Git directory names it in its `commondir` file.
- */
-export async function commonDirectory(directory: string) {
-  const common = await readOptional(path.join(directory, "commondir"));
-  return common === null ? directory : path.resolve(directory, common.trim());
-}
 
 /** Stable across a move of the repository or its linked worktree. */
 export async function safetyWorktree(git: GitClient) {

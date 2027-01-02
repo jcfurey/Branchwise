@@ -5,7 +5,7 @@ import { beforeAll, beforeEach, expect, it } from "vitest";
 import type { GitRef, RepositoryState } from "@/backend/types";
 import type { SyncOptions } from "@/webview/components/history/WorkflowTools";
 import { refMenu } from "@/webview/lib/menus";
-import { repositoryState } from "@/webview/lib/repository-actions";
+import { repositoryState } from "@/webview/lib/repository-state";
 import { dialog, selectedRepo } from "@/webview/lib/stores";
 import type { DialogState } from "@/webview/types";
 

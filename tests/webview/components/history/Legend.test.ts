@@ -6,13 +6,13 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Dialog } from "@/webview/components/ui/Dialog";
 import { computeGraphLayout } from "@/webview/graph/layout";
 import { MainHeader } from "@/webview/layout/MainHeader";
-import { closeContextMenu } from "@/webview/lib/actions";
+import { closeContextMenu } from "@/webview/lib/dialogs";
 import * as stores from "@/webview/lib/stores";
 
 import {
-  REPOS,
   headerButton,
   mount,
+  REPOS,
   resetHeader,
   unmount
 } from "@tests/webview/layout/header-harness";

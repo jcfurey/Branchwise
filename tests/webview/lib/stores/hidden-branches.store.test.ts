@@ -9,7 +9,7 @@ import {
   selectBranch,
   setHiddenBranchPatterns
 } from "@/webview/lib/actions";
-import { repositoryState } from "@/webview/lib/repository-actions";
+import { repositoryState } from "@/webview/lib/repository-state";
 import * as stores from "@/webview/lib/stores";
 import {
   branchPatternScope,

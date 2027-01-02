@@ -16,13 +16,13 @@ import {
 import { Button } from "@/webview/components/ui/Button";
 import { Checkbox } from "@/webview/components/ui/Checkbox";
 import { Select } from "@/webview/components/ui/Select";
+import { activity } from "@/webview/lib/activity";
 import {
   closeDialog,
   openContentDialog,
   openErrorDialog,
   openFormDialog
-} from "@/webview/lib/actions";
-import { activity } from "@/webview/lib/activity";
+} from "@/webview/lib/dialogs";
 import {
   emptyFilter,
   focusHistory,
@@ -31,11 +31,8 @@ import {
   setHistoryFilter,
   showTab
 } from "@/webview/lib/navigation";
-import {
-  requestPanelQuery,
-  requestRepositoryQuery,
-  sendRepositoryAction
-} from "@/webview/lib/repository-actions";
+import { requestPanelQuery, requestRepositoryQuery } from "@/webview/lib/queries";
+import { sendRepositoryAction } from "@/webview/lib/repository-actions";
 import { dialog, selectedRepo } from "@/webview/lib/stores";
 import { moveButton, useListMove } from "@/webview/lib/use-list-move";
 import { usePage } from "@/webview/lib/use-page";

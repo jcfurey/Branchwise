@@ -1,12 +1,9 @@
 import type { StashDetails } from "@/backend/types";
 import { Button } from "@/webview/components/ui/Button";
 import { Explain } from "@/webview/components/ui/Explain";
-import { openContentDialog, openFormDialog } from "@/webview/lib/actions";
-import {
-  confirmRepositoryAction,
-  requestRepositoryQuery,
-  sendRepositoryAction
-} from "@/webview/lib/repository-actions";
+import { openContentDialog, openFormDialog } from "@/webview/lib/dialogs";
+import { requestRepositoryQuery } from "@/webview/lib/queries";
+import { confirmRepositoryAction, sendRepositoryAction } from "@/webview/lib/repository-actions";
 import { selectedRepo } from "@/webview/lib/stores";
 import type { ContextMenuEntry } from "@/webview/types";
 import { format } from "@/webview/utils/format";

@@ -7,7 +7,7 @@ import type { GitRef, RepositoryState } from "@/backend/types";
 import { RefLabel } from "@/webview/components/commit/RefLabel";
 import { BranchIcon, TagIcon } from "@/webview/components/ui/Icons";
 import { refMenu } from "@/webview/lib/menus";
-import { repositoryState } from "@/webview/lib/repository-actions";
+import { repositoryState } from "@/webview/lib/repository-state";
 import {
   branchDisplay,
   contextMenu,

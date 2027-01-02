@@ -3,13 +3,11 @@ import { useState } from "preact/hooks";
 import type { AmendPlan, EditPlan } from "@/backend/types";
 import { abbrevCommit } from "@/shared/string";
 import { Button } from "@/webview/components/ui/Button";
-import { openContentDialog } from "@/webview/lib/actions";
+import { openContentDialog } from "@/webview/lib/dialogs";
 import { keepDraft, takeDraft } from "@/webview/lib/editor-draft";
-import {
-  repositoryState,
-  requestRepositoryQuery,
-  sendRepositoryAction
-} from "@/webview/lib/repository-actions";
+import { requestRepositoryQuery } from "@/webview/lib/queries";
+import { sendRepositoryAction } from "@/webview/lib/repository-actions";
+import { repositoryState } from "@/webview/lib/repository-state";
 import { commitHead, commitList, headBranch, selectedRepo } from "@/webview/lib/stores";
 import { useUnsavedWork } from "@/webview/lib/unsaved-work";
 import { format } from "@/webview/utils/format";

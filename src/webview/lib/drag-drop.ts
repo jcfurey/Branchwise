@@ -3,7 +3,7 @@ import { h, render } from "preact";
 import type { GitCommitNode, GitRef } from "@/backend/types";
 import { abbrevCommit } from "@/shared/string";
 import { BranchIcon } from "@/webview/components/ui/Icons";
-import { openContextMenu } from "@/webview/lib/actions";
+import { openContextMenu } from "@/webview/lib/dialogs";
 import { commitMenu, type CommitMessages, refMenu, refMenuSource } from "@/webview/lib/menus";
 import { headBranch } from "@/webview/lib/stores";
 import { getWebviewConfig } from "@/webview/lib/webview-config";

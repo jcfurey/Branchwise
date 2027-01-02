@@ -5,14 +5,10 @@ import * as l10n from "@vscode/l10n";
 
 import type { GitClient } from "@/backend/gitClient";
 import { loadBisect } from "@/backend/queries/bisect";
-import {
-  gitDirectory,
-  loadOperation,
-  loadRebasePlan,
-  readMarker,
-  readOptional
-} from "@/backend/queries/repository";
+import { loadOperation, readMarker } from "@/backend/queries/operation";
+import { loadRebasePlan } from "@/backend/queries/repository";
 import type { OperationKind, RebaseEntry, RebasePlan } from "@/backend/types";
+import { gitDirectory, readOptional } from "@/backend/utils/gitDirectory";
 import { gitEnvironment } from "@/backend/utils/gitProcess";
 import { readGitWithInput, runGit } from "@/backend/utils/runGit";
 import { readStatus } from "@/backend/utils/status";

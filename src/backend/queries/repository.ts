@@ -1,7 +1,3 @@
-import { createHash } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
-import path from "node:path";
-
 import * as l10n from "@vscode/l10n";
 
 import type { GitClient } from "@/backend/gitClient";
@@ -14,6 +10,7 @@ import { loadConflictForecast } from "@/backend/queries/conflictForecast";
 import { loadContainingRefs } from "@/backend/queries/containingRefs";
 import { loadAmendPlan, loadRewordPlan } from "@/backend/queries/editCommit";
 import { historyQuery } from "@/backend/queries/history";
+import { loadOperation } from "@/backend/queries/operation";
 import { loadPushStatus } from "@/backend/queries/pushStatus";
 import { loadReplayForecast } from "@/backend/queries/replayForecast";
 import { loadSafetyNet, loadSafetyUndo } from "@/backend/queries/safetyNet";
@@ -22,247 +19,32 @@ import { loadSplitPlan } from "@/backend/queries/splitCommit";
 import { loadTree } from "@/backend/queries/tree";
 import {
   loadBulkSyncPlan,
-  loadSyncPlan,
-  loadUpstreamPlan,
   loadCleanupPlan,
   loadFastForwardPlan,
+  loadSyncPlan,
+  loadUpstreamPlan,
   submoduleComparison
 } from "@/backend/queries/workflows";
 import { loadWorkingTree } from "@/backend/queries/workingTree";
 import { createWorkspaceStatus, type WorkspaceStatus } from "@/backend/queries/workspace";
-import { loadWorktreeChanges } from "@/backend/queries/worktrees";
+import { loadWorktreeChanges, loadWorktrees } from "@/backend/queries/worktrees";
 import type {
   BranchDetails,
   DateType,
-  OperationKind,
-  OperationState,
   RebasePlan,
   RefDetails,
   RemoteDetails,
   RepositoryQuery,
   RepositoryQueryData,
   RepositoryState,
-  StashDetails,
-  WorkspaceOperation,
-  WorktreeDetails
+  StashDetails
 } from "@/backend/types";
 import { readConfig } from "@/backend/utils/config";
-import { gitVersionAtLeast } from "@/backend/utils/gitVersion";
 import { headBranchName } from "@/backend/utils/refs";
-import { normalizeRepoPath } from "@/backend/utils/repoPath";
-import { readGitCode } from "@/backend/utils/runGit";
 import { readStatus } from "@/backend/utils/status";
 import { listTags } from "@/backend/utils/tags";
 import { remoteBranchLease, resolveCommit } from "@/backend/utils/validation";
 import { autosquashPlan } from "@/shared/autosquash";
-
-const gitDirectories = new WeakMap<GitClient, Promise<string>>();
-
-/**
- * The Git directory of the client's worktree. A client is made for one request in one folder, so
- * it asks Git once and remembers the answer; a failure, as from a cancelled request, is not
- * remembered.
- */
-export function gitDirectory(git: GitClient): Promise<string> {
-  let answer = gitDirectories.get(git);
-  if (answer === undefined) {
-    answer = git
-      .raw(["rev-parse", "--absolute-git-dir"])
-      .then((output) => output.replace(/\n$/, ""));
-    gitDirectories.set(git, answer);
-    answer.catch(() => gitDirectories.delete(git));
-  }
-  return answer;
-}
-
-export async function readOptional(filename: string) {
-  try {
-    return await readFile(filename, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return null;
-    }
-    throw error;
-  }
-}
-
-/**
- * What a repository that keeps its refs in a reftable writes to the file `HEAD`, for tools that
- * look for one there. Its checked-out branch is in the reftable.
- */
-const REFTABLE_HEAD = "ref: refs/heads/.invalid";
-
-/** Whether the repository with the Git directory `directory` keeps its refs in a reftable. */
-async function hasReftable(directory: string) {
-  return (await readOptional(path.join(directory, "HEAD")))?.trim() === REFTABLE_HEAD;
-}
-
-/** The commit that `name`, such as `CHERRY_PICK_HEAD`, holds in the Git directory `cwd`, or null. */
-async function pseudoRef(git: GitClient, cwd: string, name: string) {
-  const { stdout, code } = await readGitCode(
-    git,
-    ["--git-dir=.", "show-ref", "--verify", "--hash", name],
-    // Git says that there is no such ref with 1 or 128, depending on its version.
-    [0, 1, 128],
-    { cwd }
-  );
-  return code === 0 ? stdout : null;
-}
-
-/**
- * What `name`, such as `MERGE_HEAD` or `CHERRY_PICK_HEAD`, holds in the Git directory
- * `directory`, or null. A reftable keeps the marks of a cherry-pick and a revert with the refs.
- */
-export async function readMarker(git: GitClient, directory: string, name: string) {
-  const contents = await readOptional(path.join(directory, name));
-  return contents === null && (await hasReftable(directory))
-    ? pseudoRef(git, directory, name)
-    : contents;
-}
-
-/** The operation that the contents of its marker files, in the order below, say is stopped. */
-function operationIn(contents: (string | null)[]): OperationKind | undefined {
-  if (contents[0] !== null || contents[1] !== null) {
-    return "rebase";
-  }
-  if (contents[2] !== null) {
-    return "merge";
-  }
-  if (contents[3] !== null || contents[5]?.startsWith("pick ")) {
-    return "cherry-pick";
-  }
-  if (contents[4] !== null || contents[5]?.startsWith("revert ")) {
-    return "revert";
-  }
-  return undefined;
-}
-
-/**
- * The operation markers belong to one worktree, including in a shared repository. `directory` is
- * the Git directory of the worktree asked about.
- */
-export async function readOperationMarkers(git: GitClient, directory: string) {
-  const files = [
-    "rebase-merge/head-name",
-    "rebase-apply/head-name",
-    "MERGE_HEAD",
-    "CHERRY_PICK_HEAD",
-    "REVERT_HEAD",
-    "sequencer/todo"
-  ];
-  const contents = await Promise.all(files.map((file) => readOptional(path.join(directory, file))));
-  let kind = operationIn(contents);
-  if (kind === undefined && (await hasReftable(directory))) {
-    // There, the marks of a stopped cherry-pick or revert are kept with the refs, and one of a
-    // single commit leaves no file at all.
-    [contents[3] = null, contents[4] = null] = await Promise.all(
-      ["CHERRY_PICK_HEAD", "REVERT_HEAD"].map((name) => pseudoRef(git, directory, name))
-    );
-    kind = operationIn(contents);
-  }
-  return kind === undefined ? null : { kind, contents };
-}
-
-/** `directory` is the repository's Git directory, when the caller has it already. */
-export async function loadOperation(
-  git: GitClient,
-  directory?: string
-): Promise<OperationState | null> {
-  const markers = await readOperationMarkers(git, directory ?? (await gitDirectory(git)));
-  if (markers === null) {
-    return null;
-  }
-  const { kind, contents } = markers;
-  // A cherry-pick can stop on a branch that has no commit yet.
-  const head = await resolveCommit(git, "HEAD").catch(() => "");
-  return {
-    kind,
-    id: createHash("sha256")
-      .update(JSON.stringify([kind, head, contents]))
-      .digest("hex")
-  };
-}
-
-/**
- * The operation stopped partway, counting a bisect, which the repository state leaves to its own
- * view since a bisect does not block other work the way a stopped merge does.
- */
-export async function loadOperationKind(
-  git: GitClient,
-  directory?: string
-): Promise<WorkspaceOperation | null> {
-  directory ??= await gitDirectory(git);
-  const [operation, bisect] = await Promise.all([
-    loadOperation(git, directory),
-    readOptional(path.join(directory, "BISECT_START"))
-  ]);
-  return operation?.kind ?? (bisect === null ? null : "bisect");
-}
-
-/**
- * The folder of the main worktree that Git lists as `listed`. Git goes by where the repository's
- * Git directory is, so for a submodule, whose Git directory lies inside the superproject's, it
- * names that directory instead of the folder. A Git directory that does not say where its work
- * tree is, as one made with `--separate-git-dir`, stays as listed unless the client works there.
- */
-async function mainWorktree(git: GitClient, listed: string) {
-  const hasGitEntry = await stat(path.join(listed, ".git")).then(
-    () => true,
-    () => false
-  );
-  if (hasGitEntry) {
-    return listed;
-  }
-  try {
-    const root =
-      normalizeRepoPath(await gitDirectory(git)) === listed
-        ? await git.raw(["rev-parse", "--show-toplevel"])
-        : // Run there, Git answers with that folder itself when it knows of no other.
-          (
-            await readGitCode(git, ["--git-dir=.", "rev-parse", "--show-toplevel"], [0], {
-              cwd: listed
-            })
-          ).stdout;
-    return normalizeRepoPath(root.replace(/\n$/, "")) || listed;
-  } catch {
-    return listed;
-  }
-}
-
-/**
- * The repository's worktrees, the main one first. Git 2.36 and later end each field with NUL, so
- * that a folder may have any name. Older Git has only lines, which serve every folder but one
- * with a line break in its name; without them the repository's state could not be read at all.
- */
-export async function loadWorktrees(git: GitClient): Promise<WorktreeDetails[]> {
-  const nul = await gitVersionAtLeast(git, 2, 36);
-  const text = await git.raw(["worktree", "list", "--porcelain", ...(nul ? ["-z"] : [])]);
-  const end = nul ? "\0" : "\n";
-  const worktrees = text
-    .split(end + end)
-    .filter((record) => record.trim() !== "")
-    .map((record) => {
-      const fields = new Map(
-        record.split(end).map((line) => {
-          const separator = line.indexOf(" ");
-          return separator < 0 ? [line, ""] : [line.slice(0, separator), line.slice(separator + 1)];
-        })
-      );
-      return {
-        path: normalizeRepoPath(fields.get("worktree") ?? ""),
-        head: fields.get("HEAD") ?? "",
-        branch: (fields.get("branch") ?? "").replace(/^refs\/heads\//, ""),
-        bare: fields.has("bare"),
-        locked: fields.has("locked"),
-        prunable: fields.has("prunable")
-      };
-    });
-  const [main] = worktrees;
-  if (main !== undefined && !main.bare) {
-    main.path = await mainWorktree(git, main.path);
-  }
-  return worktrees;
-}
 
 /**
  * The remote branches in `name NUL hash NUL symref` lines. A symbolic ref such as `origin/HEAD`

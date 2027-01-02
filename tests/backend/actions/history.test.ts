@@ -14,7 +14,8 @@ import {
   loadRestorePlan,
   loadStagedPlan
 } from "@/backend/queries/history";
-import { loadOperation, repositoryQuery } from "@/backend/queries/repository";
+import { loadOperation } from "@/backend/queries/operation";
+import { repositoryQuery } from "@/backend/queries/repository";
 import { loadWorkspace } from "@/backend/queries/workspace";
 import type { HistoryFilter, RepositoryAction } from "@/backend/types";
 

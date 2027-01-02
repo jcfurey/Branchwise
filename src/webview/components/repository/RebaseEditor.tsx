@@ -13,13 +13,10 @@ import {
 } from "@/webview/components/repository/ReplayForecast";
 import { Button } from "@/webview/components/ui/Button";
 import { Select } from "@/webview/components/ui/Select";
-import { openContentDialog, openErrorDialog } from "@/webview/lib/actions";
+import { openContentDialog, openErrorDialog } from "@/webview/lib/dialogs";
 import { keepDraft, takeDraft } from "@/webview/lib/editor-draft";
-import {
-  confirmRepositoryAction,
-  requestRepositoryQuery,
-  sendRepositoryAction
-} from "@/webview/lib/repository-actions";
+import { requestRepositoryQuery } from "@/webview/lib/queries";
+import { confirmRepositoryAction, sendRepositoryAction } from "@/webview/lib/repository-actions";
 import { commitHead, headBranch, selectedRepo } from "@/webview/lib/stores";
 import { useUnsavedWork } from "@/webview/lib/unsaved-work";
 import { moveButton, useListMove } from "@/webview/lib/use-list-move";

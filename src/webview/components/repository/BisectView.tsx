@@ -2,7 +2,7 @@ import { useState } from "preact/hooks";
 
 import { QueryStatus, TextField } from "@/webview/components/history/QueryControls";
 import { Button } from "@/webview/components/ui/Button";
-import { closeDialog, openContentDialog } from "@/webview/lib/actions";
+import { closeDialog, openContentDialog } from "@/webview/lib/dialogs";
 import { focusHistory } from "@/webview/lib/navigation";
 import { confirmRepositoryAction, sendRepositoryAction } from "@/webview/lib/repository-actions";
 import { selectedRepo } from "@/webview/lib/stores";

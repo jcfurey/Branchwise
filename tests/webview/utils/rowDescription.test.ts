@@ -10,7 +10,7 @@ import type {
 } from "@/backend/types";
 import type { LocalizedStrings } from "@/strings/webview";
 import { CommitRow } from "@/webview/components/commit/CommitRow";
-import { repositoryState } from "@/webview/lib/repository-actions";
+import { repositoryState } from "@/webview/lib/repository-state";
 import { uncommittedChanges } from "@/webview/lib/stores";
 import { commitRowLabel, describeCommitRow, type RowFacts } from "@/webview/utils/rowDescription";
 

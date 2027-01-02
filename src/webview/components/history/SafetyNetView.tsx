@@ -1,7 +1,7 @@
 import type { SafetyNetEntry, SafetyRefChange } from "@/backend/types";
 import { recoverCommit } from "@/webview/components/history/ReflogView";
 import { Button } from "@/webview/components/ui/Button";
-import { openContentDialog } from "@/webview/lib/actions";
+import { openContentDialog } from "@/webview/lib/dialogs";
 import { sendRepositoryAction } from "@/webview/lib/repository-actions";
 import { useRepositoryQuery } from "@/webview/lib/use-repository-query";
 import { getCommitDate } from "@/webview/utils/date";

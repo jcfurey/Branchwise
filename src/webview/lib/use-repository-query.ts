@@ -2,13 +2,13 @@ import { computed } from "@preact/signals";
 import { useEffect, useState } from "preact/hooks";
 
 import type { RepositoryQuery, RepositoryQueryData } from "@/backend/types";
+import { requestPanelQuery } from "@/webview/lib/queries";
 import {
   readFailedSinceRefresh,
   repositoryRevision,
-  requestPanelQuery,
   workspaceRevision,
   workTreeRevision
-} from "@/webview/lib/repository-actions";
+} from "@/webview/lib/repository-state";
 import { selectedRepo } from "@/webview/lib/stores";
 import { sameData } from "@/webview/utils/sameData";
 

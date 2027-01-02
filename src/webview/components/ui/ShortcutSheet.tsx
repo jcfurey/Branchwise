@@ -1,11 +1,11 @@
 import { Fragment } from "preact";
 
-import { openContentDialog } from "@/webview/lib/actions";
+import { openContentDialog } from "@/webview/lib/dialogs";
 import {
   keyLabel,
   SHORTCUT_GROUPS,
-  SHORTCUTS,
   type ShortcutGroup,
+  SHORTCUTS,
   singleKeysOn
 } from "@/webview/lib/shortcuts";
 

@@ -9,7 +9,7 @@ import type { RepositoryQuery, RepositoryQueryData, RepositoryState } from "@/ba
 import type { WebviewConfig } from "@/types";
 import { App } from "@/webview/App";
 import { refresh } from "@/webview/lib/actions";
-import { resetRepositoryState } from "@/webview/lib/repository-actions";
+import { resetRepositoryState } from "@/webview/lib/state-reads";
 import { commitHead, commitList } from "@/webview/lib/stores";
 import { fetchWorkspace } from "@/webview/lib/workspace-actions";
 import { getCommitDate } from "@/webview/utils/date";
@@ -21,8 +21,8 @@ import {
   deliver,
   posted,
   sent,
-  sentQueries,
-  type Sent
+  type Sent,
+  sentQueries
 } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";

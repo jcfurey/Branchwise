@@ -6,8 +6,8 @@ import { describe, expect, it } from "vitest";
 
 import { runRepositoryAction } from "@/backend/actions/repository";
 import { createGit } from "@/backend/gitClient";
-import { loadRepositoryState, loadWorktrees, repositoryQuery } from "@/backend/queries/repository";
-import { loadWorktreeChanges } from "@/backend/queries/worktrees";
+import { loadRepositoryState, repositoryQuery } from "@/backend/queries/repository";
+import { loadWorktreeChanges, loadWorktrees } from "@/backend/queries/worktrees";
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
 
 import { git, gitOutput } from "@tests/backend/helpers";

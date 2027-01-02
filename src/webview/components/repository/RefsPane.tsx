@@ -38,8 +38,6 @@ import { INPUT_CLASS } from "@/webview/components/ui/Input";
 import { Loading } from "@/webview/components/ui/Loading";
 import { SHOW_ALL_BRANCHES } from "@/webview/constants";
 import {
-  openContextMenu,
-  openFormDialog,
   selectBranch,
   setBranchPinned,
   setBranchSort,
@@ -55,16 +53,14 @@ import {
   usePreviewHandlers
 } from "@/webview/lib/branch-preview";
 import { conflictForecastQuery, conflictsByBranch } from "@/webview/lib/conflict-forecast";
-import { DROP_TARGET_CLASS, dragHandlers, refDragAttributes } from "@/webview/lib/drag-drop";
+import { openContextMenu, openFormDialog } from "@/webview/lib/dialogs";
+import { dragHandlers, DROP_TARGET_CLASS, refDragAttributes } from "@/webview/lib/drag-drop";
 import { checkoutBranchAction, refMenu, refMenuSource } from "@/webview/lib/menus";
 import { collapsedSections, focusHistory, toggleSection } from "@/webview/lib/navigation";
 import { openRemoteAction } from "@/webview/lib/remote-actions";
-import {
-  repositoryState,
-  repositoryStateError,
-  requestRepositoryState,
-  sendRepositoryAction
-} from "@/webview/lib/repository-actions";
+import { sendRepositoryAction } from "@/webview/lib/repository-actions";
+import { repositoryState, repositoryStateError } from "@/webview/lib/repository-state";
+import { requestRepositoryState } from "@/webview/lib/state-reads";
 import {
   activeSource,
   branchSort,

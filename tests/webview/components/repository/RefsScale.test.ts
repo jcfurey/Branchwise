@@ -14,7 +14,7 @@ vi.mock("@/webview/lib/vscode", () => ({
 
 let pane: typeof import("@/webview/components/repository/RefsPane");
 let dropdown: typeof import("@/webview/components/ui/Dropdown");
-let actions: typeof import("@/webview/lib/repository-actions");
+let repository: typeof import("@/webview/lib/repository-state");
 let stores: typeof import("@/webview/lib/stores");
 let container: HTMLDivElement;
 
@@ -78,7 +78,7 @@ beforeAll(async () => {
   Element.prototype.scrollIntoView = () => {};
   pane = await import("@/webview/components/repository/RefsPane");
   dropdown = await import("@/webview/components/ui/Dropdown");
-  actions = await import("@/webview/lib/repository-actions");
+  repository = await import("@/webview/lib/repository-state");
   stores = await import("@/webview/lib/stores");
 });
 
@@ -98,7 +98,7 @@ afterEach(() => {
 
 describe(`Branches pane with ${REFS} of each ref`, () => {
   beforeEach(() => {
-    actions.repositoryState.value = state(REFS);
+    repository.repositoryState.value = state(REFS);
     act(() => render(h(pane.RefsPane, {}), container));
   });
 

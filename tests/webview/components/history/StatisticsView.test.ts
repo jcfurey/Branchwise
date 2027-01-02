@@ -12,7 +12,7 @@ import {
 } from "@/webview/components/history/StatisticsView";
 import { refresh } from "@/webview/lib/actions";
 import { activeTab, historyFilter, showTab } from "@/webview/lib/navigation";
-import { repositoryRevision } from "@/webview/lib/repository-actions";
+import { repositoryRevision } from "@/webview/lib/repository-state";
 import * as stores from "@/webview/lib/stores";
 
 import { resetGraphView } from "@tests/webview/components/commit/graph-view-harness";

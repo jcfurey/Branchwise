@@ -4,9 +4,9 @@ import * as l10n from "@vscode/l10n";
 
 import { createGit, type GitClient } from "@/backend/gitClient";
 import { compareCommits, loadComparison, loadHistory } from "@/backend/queries/history";
-import { loadOperationKind, loadWorktrees } from "@/backend/queries/repository";
+import { loadOperationKind } from "@/backend/queries/operation";
 import { submoduleLinks } from "@/backend/queries/workspace";
-import { loadHeldBranches } from "@/backend/queries/worktrees";
+import { loadHeldBranches, loadWorktrees } from "@/backend/queries/worktrees";
 import type {
   BulkSkipReason,
   BulkSyncPlan,

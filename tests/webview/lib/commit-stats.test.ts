@@ -14,7 +14,7 @@ import {
   STATS_MARGIN,
   STATS_SETTLE_MS
 } from "@/webview/lib/commit-stats";
-import { repositoryRevision } from "@/webview/lib/repository-actions";
+import { repositoryRevision } from "@/webview/lib/repository-state";
 import { expandedCommit, repoStates, selectedRepo } from "@/webview/lib/stores";
 
 import {

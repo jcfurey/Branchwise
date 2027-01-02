@@ -2,7 +2,7 @@ import { computed } from "@preact/signals";
 import { useMemo } from "preact/hooks";
 
 import { WorktreeIcon } from "@/webview/components/ui/Icons";
-import { openContextMenu } from "@/webview/lib/actions";
+import { openContextMenu } from "@/webview/lib/dialogs";
 import { worktreeEntries, worktreeMenuSource } from "@/webview/lib/menus";
 import { activeSource } from "@/webview/lib/stores";
 import { type WorktreeMarker, worktreeTooltip } from "@/webview/lib/worktrees";

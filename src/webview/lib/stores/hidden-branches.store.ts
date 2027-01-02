@@ -4,7 +4,7 @@ import type { GitRef } from "@/backend/types";
 import { matchesRemoteBranch, patternMatcher, suggestedPattern } from "@/shared/branchPatterns";
 import { remoteForRef } from "@/shared/remotes";
 import { SHOW_ALL_BRANCHES } from "@/webview/constants";
-import { repositoryState } from "@/webview/lib/repository-actions";
+import { repositoryState } from "@/webview/lib/repository-state";
 import {
   branchList,
   headBranch,
@@ -16,8 +16,7 @@ import {
 } from "@/webview/lib/stores";
 
 // Which branches the hidden-branch patterns hide, as the page shows it. The extension leaves the
-// same branches out of the graph; both match names with `branchPatterns.ts`. This module is part
-// of an import cycle through the actions, so its top level creates computed values only.
+// same branches out of the graph; both match names with `branchPatterns.ts`.
 
 /** A test for a name against the hidden-branch patterns, or `null` while none is set. */
 export const hiddenBranchMatcher = computed(() => patternMatcher(hiddenBranchPatterns.value));

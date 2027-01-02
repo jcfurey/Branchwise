@@ -17,7 +17,7 @@ import {
 import { openGoTo, revealChoice } from "@/webview/lib/go-to";
 import { loadRepoList } from "@/webview/lib/load-repos";
 import { showPane } from "@/webview/lib/navigation";
-import { repositoryRevision } from "@/webview/lib/repository-actions";
+import { repositoryRevision } from "@/webview/lib/repository-state";
 import { selectedRepo } from "@/webview/lib/stores";
 import { repoListStore } from "@/webview/lib/stores/repo-list.store";
 

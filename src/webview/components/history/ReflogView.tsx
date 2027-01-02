@@ -6,7 +6,7 @@ import { Checkbox } from "@/webview/components/ui/Checkbox";
 import { KebabIcon } from "@/webview/components/ui/Icons";
 import { INPUT_CLASS } from "@/webview/components/ui/Input";
 import { Select } from "@/webview/components/ui/Select";
-import { openContextMenu, openFormDialog } from "@/webview/lib/actions";
+import { openContextMenu, openFormDialog } from "@/webview/lib/dialogs";
 import { checkoutCommit, resetToCommit } from "@/webview/lib/menus";
 import { focusHistory } from "@/webview/lib/navigation";
 import { sendRepositoryAction } from "@/webview/lib/repository-actions";

@@ -8,8 +8,8 @@ import { latest, settle } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
-let remote: typeof import("@/webview/lib/remote-actions");
-let actions: typeof import("@/webview/lib/actions");
+let repositoryActions: typeof import("@/webview/lib/repository-actions");
+let dialogs: typeof import("@/webview/lib/dialogs");
 let stores: typeof import("@/webview/lib/stores");
 let activity: typeof import("@/webview/lib/activity");
 let view: typeof import("@/webview/components/history/ActivityView");
@@ -18,8 +18,8 @@ let container: HTMLDivElement;
 
 beforeAll(async () => {
   setupWebviewTest();
-  remote = await import("@/webview/lib/remote-actions");
-  actions = await import("@/webview/lib/actions");
+  repositoryActions = await import("@/webview/lib/repository-actions");
+  dialogs = await import("@/webview/lib/dialogs");
   stores = await import("@/webview/lib/stores");
   activity = await import("@/webview/lib/activity");
   view = await import("@/webview/components/history/ActivityView");
@@ -44,7 +44,9 @@ afterEach(() => {
 });
 
 function fetch() {
-  act(() => remote.startAction({ kind: "fetchRemote", remote: "origin", prune: false }, "/repo"));
+  act(() =>
+    repositoryActions.startAction({ kind: "fetchRemote", remote: "origin", prune: false }, "/repo")
+  );
 }
 
 function fail() {
@@ -56,7 +58,7 @@ const cue = () => container.querySelector("[data-unseen-failures]");
 describe("failures no dialog showed", () => {
   it("stay visible after the running dialog was hidden", () => {
     fetch();
-    act(() => actions.closeDialog());
+    act(() => dialogs.closeDialog());
     fail();
     expect(stores.dialog.value).toBeNull();
     expect(cue()?.textContent).toBe("unseenFailures");
@@ -77,7 +79,7 @@ describe("failures no dialog showed", () => {
 
   it("do not replace a newer dialog", () => {
     fetch();
-    act(() => actions.openErrorDialog("newer"));
+    act(() => dialogs.openErrorDialog("newer"));
     const newer = stores.dialog.value;
     fail();
     expect(stores.dialog.value).toBe(newer);
@@ -93,7 +95,7 @@ describe("failures no dialog showed", () => {
 });
 
 it("keeps a dialog open when the second click of the opening double-click hits the backdrop", () => {
-  act(() => actions.openErrorDialog("opened by a double-click"));
+  act(() => dialogs.openErrorDialog("opened by a double-click"));
   const backdrop = container.querySelector(".fixed.inset-0") as HTMLElement;
   act(() => {
     backdrop.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));

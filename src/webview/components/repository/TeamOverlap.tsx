@@ -1,8 +1,9 @@
 import type { ConflictForecastEntry } from "@/backend/types";
 import { CONFLICTS_LISTED, lastCommitBy } from "@/webview/components/commit/RefLabel";
 import { ConflictIcon, RemoteIcon } from "@/webview/components/ui/Icons";
-import { closeDialog, focusBranchInGraph, openContentDialog } from "@/webview/lib/actions";
-import { checkedOutName } from "@/webview/lib/repository-actions";
+import { focusBranchInGraph } from "@/webview/lib/actions";
+import { closeDialog, openContentDialog } from "@/webview/lib/dialogs";
+import { checkedOutName } from "@/webview/lib/repository-state";
 import { counted } from "@/webview/utils/format";
 
 const LINK_CLASS =

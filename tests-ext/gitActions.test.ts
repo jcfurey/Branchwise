@@ -6,7 +6,8 @@ import * as path from "node:path";
 
 import { runRepositoryAction } from "@/backend/actions/repository";
 import { createGit } from "@/backend/gitClient";
-import { loadOperation, loadRebasePlan } from "@/backend/queries/repository";
+import { loadOperation } from "@/backend/queries/operation";
+import { loadRebasePlan } from "@/backend/queries/repository";
 
 suite("Git actions in the extension host", () => {
   let repo: string;

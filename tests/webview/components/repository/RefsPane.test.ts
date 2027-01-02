@@ -12,7 +12,7 @@ import { setupWebviewTest } from "@tests/webview/test-utils";
 
 let RefsPane: typeof import("@/webview/components/repository/RefsPane").RefsPane;
 let groupRemoteBranches: typeof import("@/webview/components/repository/RefsPane").groupRemoteBranches;
-let actions: typeof import("@/webview/lib/repository-actions");
+let repository: typeof import("@/webview/lib/repository-state");
 let stores: typeof import("@/webview/lib/stores");
 let navigation: typeof import("@/webview/lib/navigation");
 let container: HTMLDivElement;
@@ -81,7 +81,7 @@ beforeAll(async () => {
     configurable: true
   });
   ({ RefsPane, groupRemoteBranches } = await import("@/webview/components/repository/RefsPane"));
-  actions = await import("@/webview/lib/repository-actions");
+  repository = await import("@/webview/lib/repository-state");
   stores = await import("@/webview/lib/stores");
   navigation = await import("@/webview/lib/navigation");
 });
@@ -93,7 +93,7 @@ beforeEach(() => {
   stores.showRemoteBranch.value = true;
   stores.commitHead.value = "a".repeat(40);
   stores.contextMenu.value = null;
-  actions.repositoryState.value = state;
+  repository.repositoryState.value = state;
   container = document.createElement("div");
   document.body.append(container);
   act(() => render(h(RefsPane, {}), container));
@@ -113,8 +113,8 @@ afterEach(() => {
 describe("a repository whose state cannot be read", () => {
   it("says why and offers to try again, instead of loading without end", () => {
     act(() => {
-      actions.repositoryState.value = null;
-      actions.repositoryStateError.value = "fatal: not a git repository";
+      repository.repositoryState.value = null;
+      repository.repositoryStateError.value = "fatal: not a git repository";
     });
     try {
       expect(container.querySelector("[role=alert]")?.textContent).toBe(
@@ -129,14 +129,14 @@ describe("a repository whose state cannot be read", () => {
       expect(sentQueries("state")).toHaveLength(1);
     } finally {
       act(() => {
-        actions.repositoryStateError.value = null;
+        repository.repositoryStateError.value = null;
       });
     }
   });
 
   it("shows that it is loading while there is no answer yet", () => {
     act(() => {
-      actions.repositoryState.value = null;
+      repository.repositoryState.value = null;
     });
     expect(container.querySelector("[role=alert]")).toBeNull();
     expect(container.querySelector("nav [role=status]")).not.toBeNull();
@@ -215,7 +215,7 @@ describe("RefsPane", () => {
     )!;
     expect(sortButton.getAttribute("aria-pressed")).toBe("false");
     act(() => {
-      actions.repositoryState.value = {
+      repository.repositoryState.value = {
         ...state,
         branches: [
           { ...state.branches[0]!, date: 100 },
@@ -235,7 +235,7 @@ describe("RefsPane", () => {
   it("flags merged, gone, stale and diverged branches beside their names, never the checked-out one", () => {
     const now = Date.now() / 1000;
     act(() => {
-      actions.repositoryState.value = {
+      repository.repositoryState.value = {
         ...state,
         branches: [
           { ...state.branches[0]!, merged: true, date: now - 200 * 24 * 60 * 60 },
@@ -282,12 +282,12 @@ describe("RefsPane", () => {
   it("shows rows only once the repository state arrives, and keeps them while the rest loads", () => {
     // A reopened graph can show its rows before the Branches pane has the repository state.
     act(() => {
-      actions.repositoryState.value = null;
+      repository.repositoryState.value = null;
     });
     expect(hasRow("feature\norigin/feature")).toBe(false);
     expect(container.querySelector('nav [role="status"]')).not.toBeNull();
     act(() => {
-      actions.repositoryState.value = state;
+      repository.repositoryState.value = state;
     });
     const button = row("feature\norigin/feature");
 
@@ -303,7 +303,7 @@ describe("RefsPane", () => {
       stores.repoStates.value = {
         "/repo": { columnWidths: null, pinnedBranches: ["main"], branchSort: "recent" }
       };
-      actions.repositoryState.value = { ...state, branches: [...state.branches] };
+      repository.repositoryState.value = { ...state, branches: [...state.branches] };
     });
     expect(row("feature\norigin/feature")).toBe(button);
     act(() => button.click());

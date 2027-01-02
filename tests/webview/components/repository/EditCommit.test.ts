@@ -18,7 +18,7 @@ import {
 } from "@/webview/components/repository/EditCommit";
 import { Dialog } from "@/webview/components/ui/Dialog";
 import { commitMenu } from "@/webview/lib/menus";
-import { repositoryState } from "@/webview/lib/repository-actions";
+import { repositoryState } from "@/webview/lib/repository-state";
 import { commitHead, commitList, dialog, headBranch, selectedRepo } from "@/webview/lib/stores";
 import { holdsUnsavedWork } from "@/webview/lib/unsaved-work";
 import type { ContextMenuEntry } from "@/webview/types";

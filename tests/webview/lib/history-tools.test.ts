@@ -10,8 +10,8 @@ import { CompareView, openBatch, openRestoreFile } from "@/webview/components/hi
 import { SearchBar } from "@/webview/components/history/SearchBar";
 import { RebaseEditor } from "@/webview/components/repository/RebaseEditor";
 import { Dialog } from "@/webview/components/ui/Dialog";
-import { openContentDialog, openErrorDialog } from "@/webview/lib/actions";
 import { activity } from "@/webview/lib/activity";
+import { openContentDialog, openErrorDialog } from "@/webview/lib/dialogs";
 import {
   emptyFilter,
   enterNavigation,
@@ -20,16 +20,14 @@ import {
   leaveNavigation,
   savedFilters,
   saveHistoryFilter,
-  selectedCommits,
   selectCommitRows,
+  selectedCommits,
   selectionInGraphOrder,
   setHistoryFilter
 } from "@/webview/lib/navigation";
-import {
-  repositoryRevision,
-  requestPanelQuery,
-  sendRepositoryAction
-} from "@/webview/lib/repository-actions";
+import { requestPanelQuery } from "@/webview/lib/queries";
+import { sendRepositoryAction } from "@/webview/lib/repository-actions";
+import { repositoryRevision } from "@/webview/lib/repository-state";
 import { contextMenu, dialog, selectedRepo } from "@/webview/lib/stores";
 
 import { tableOf } from "@tests/webview/components/commit/commit-view-fixtures";

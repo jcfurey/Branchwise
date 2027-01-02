@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 
 import { createGit, type GitClient } from "@/backend/gitClient";
-import { loadOperationKind } from "@/backend/queries/repository";
+import { loadOperationKind } from "@/backend/queries/operation";
 import type { WorkspaceEntry } from "@/backend/types";
 import { isRepoWithinPath, normalizeRepoPath } from "@/backend/utils/repoPath";
 import { readStatus } from "@/backend/utils/status";

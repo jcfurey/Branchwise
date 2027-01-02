@@ -4,13 +4,13 @@ import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 import { setupWebviewTest } from "@tests/webview/test-utils";
 
-let actions: typeof import("@/webview/lib/actions");
+let dialogs: typeof import("@/webview/lib/dialogs");
 let stores: typeof import("@/webview/lib/stores");
 let button: HTMLButtonElement;
 
 beforeAll(async () => {
   setupWebviewTest();
-  actions = await import("@/webview/lib/actions");
+  dialogs = await import("@/webview/lib/dialogs");
   stores = await import("@/webview/lib/stores");
 });
 
@@ -26,8 +26,8 @@ beforeEach(() => {
     width: 30,
     height: 24
   } as DOMRect);
-  button.addEventListener("click", (event) => actions.openContextMenu(event, "tools", []));
-  button.addEventListener("contextmenu", (event) => actions.openContextMenu(event, "tools", []));
+  button.addEventListener("click", (event) => dialogs.openContextMenu(event, "tools", []));
+  button.addEventListener("contextmenu", (event) => dialogs.openContextMenu(event, "tools", []));
 });
 
 const position = () => {

@@ -1,11 +1,8 @@
 import { useEffect, useState } from "preact/hooks";
 
 import type { ContainingRefs, RepositoryQuery } from "@/backend/types";
-import {
-  noteFailedRead,
-  repositoryRevision,
-  requestPanelQuery
-} from "@/webview/lib/repository-actions";
+import { requestPanelQuery } from "@/webview/lib/queries";
+import { noteFailedRead, repositoryRevision } from "@/webview/lib/repository-state";
 import { hiddenRemotes, selectedRepo, showRemoteBranch } from "@/webview/lib/stores";
 import { branchPatternScope } from "@/webview/lib/stores/hidden-branches.store";
 

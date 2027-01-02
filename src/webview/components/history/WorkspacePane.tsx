@@ -19,14 +19,16 @@ import {
 } from "@/webview/components/ui/Icons";
 import { INPUT_CLASS } from "@/webview/components/ui/Input";
 import { Select } from "@/webview/components/ui/Select";
-import { openContextMenu, selectRepo } from "@/webview/lib/actions";
+import { selectRepo } from "@/webview/lib/actions";
+import { openContextMenu } from "@/webview/lib/dialogs";
 import {
   setWorkspaceFilter,
   setWorkspaceOrder,
   workspaceFilter,
   workspaceOrder
 } from "@/webview/lib/navigation";
-import { confirmRepositoryAction, repositoryRevision } from "@/webview/lib/repository-actions";
+import { confirmRepositoryAction } from "@/webview/lib/repository-actions";
+import { repositoryRevision } from "@/webview/lib/repository-state";
 import { selectedRepo } from "@/webview/lib/stores";
 import { useSettledRepositoryQuery } from "@/webview/lib/use-repository-query";
 import { workspaceBusy } from "@/webview/lib/workspace-actions";
@@ -36,8 +38,8 @@ import {
   sortSiblings,
   STALE_FETCH_SECONDS,
   WORKSPACE_FILTERS,
-  workspaceTotals,
-  type WorkspaceFilter
+  type WorkspaceFilter,
+  workspaceTotals
 } from "@/webview/lib/workspace-status";
 import { getFullDate, getRelativeDate } from "@/webview/utils/date";
 import { counted, format } from "@/webview/utils/format";

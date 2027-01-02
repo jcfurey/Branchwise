@@ -10,7 +10,7 @@ import { RefsPane } from "@/webview/components/repository/RefsPane";
 import { type Carried, DRAG_TYPE, dropOffer } from "@/webview/lib/drag-drop";
 import { commitMenuSource, refMenuSource } from "@/webview/lib/menus";
 import { focusedCommit, selectedCommits } from "@/webview/lib/navigation";
-import { repositoryState } from "@/webview/lib/repository-actions";
+import { repositoryState } from "@/webview/lib/repository-state";
 import {
   commitHead,
   contextMenu,

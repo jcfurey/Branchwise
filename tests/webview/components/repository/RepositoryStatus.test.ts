@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { BranchDetails, RepositoryState } from "@/backend/types";
 import { RepositoryStatus } from "@/webview/components/repository/RepositoryStatus";
-import { repositoryState, repositoryStateError } from "@/webview/lib/repository-actions";
+import { repositoryState, repositoryStateError } from "@/webview/lib/repository-state";
 import { selectedRepo } from "@/webview/lib/stores";
 
 import { paramsOf } from "@tests/webview/protocol";

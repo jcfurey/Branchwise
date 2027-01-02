@@ -3,14 +3,11 @@ import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { FastForwardSkip, HistoryPage, SyncPlan, WorkspaceEntry } from "@/backend/types";
 import { Button } from "@/webview/components/ui/Button";
 import { Checkbox } from "@/webview/components/ui/Checkbox";
-import { closeDialog, openContentDialog, selectRepo } from "@/webview/lib/actions";
+import { selectRepo } from "@/webview/lib/actions";
+import { closeDialog, openContentDialog } from "@/webview/lib/dialogs";
 import { focusHistory } from "@/webview/lib/navigation";
-import {
-  confirmRepositoryAction,
-  repositoryRevision,
-  repositoryState,
-  sendRepositoryAction
-} from "@/webview/lib/repository-actions";
+import { confirmRepositoryAction, sendRepositoryAction } from "@/webview/lib/repository-actions";
+import { repositoryRevision, repositoryState } from "@/webview/lib/repository-state";
 import { selectedRepo } from "@/webview/lib/stores";
 import { useRepositoryQuery, useSettledRepositoryQuery } from "@/webview/lib/use-repository-query";
 import {

@@ -6,7 +6,8 @@ import * as path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { createGit } from "@/backend/gitClient";
-import { loadRepositoryState, readOperationMarkers } from "@/backend/queries/repository";
+import { readOperationMarkers } from "@/backend/queries/operation";
+import { loadRepositoryState } from "@/backend/queries/repository";
 
 import { git, makeRepo } from "@tests/backend/helpers";
 import { knowsReftable } from "@tests/backend/sandbox";

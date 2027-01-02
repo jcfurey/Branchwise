@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 
 import type { GitClient } from "@/backend/gitClient";
-import { gitDirectory, readOptional } from "@/backend/queries/repository";
 import type { BisectState } from "@/backend/types";
+import { gitDirectory, readOptional } from "@/backend/utils/gitDirectory";
 import { resolveCommit } from "@/backend/utils/validation";
 
 /** Git 2.55 quotes custom/default terms; older Git logs leave them unquoted. */

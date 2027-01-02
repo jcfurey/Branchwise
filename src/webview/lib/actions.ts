@@ -1,7 +1,5 @@
 import { batch } from "@preact/signals";
-import type { ComponentChildren } from "preact";
 
-import type { GitFileChange } from "@/backend/types";
 import { cleanPatterns } from "@/shared/branchPatterns";
 import { remoteForRef } from "@/shared/remotes";
 import type {
@@ -12,7 +10,8 @@ import type {
   WebviewConfig
 } from "@/types";
 import { SHOW_ALL_BRANCHES, UNCOMMITTED_CHANGES } from "@/webview/constants";
-import { captureFocus, restoreFocus } from "@/webview/lib/focus";
+import { openErrorDialog } from "@/webview/lib/dialogs";
+import { restoreFocus } from "@/webview/lib/focus";
 import {
   enterNavigation,
   historyOffset,
@@ -25,13 +24,14 @@ import {
   repositoryRevision,
   repositoryState,
   repositoryStateError,
+  workTreeRevision
+} from "@/webview/lib/repository-state";
+import { type RpcCall, rpcClient } from "@/webview/lib/rpc-client";
+import {
   requestRepositoryState,
   requestStateAfterFileChange,
-  resetRepositoryState,
-  sendRepositoryAction,
-  workTreeRevision
-} from "@/webview/lib/repository-actions";
-import { rpcClient, type RpcCall } from "@/webview/lib/rpc-client";
+  resetRepositoryState
+} from "@/webview/lib/state-reads";
 import {
   branchDisplay,
   branchFocusTarget,
@@ -63,22 +63,8 @@ import {
 import { branchPatternScope, graphVisibilityKey } from "@/webview/lib/stores/hidden-branches.store";
 import { refsReadFailed } from "@/webview/lib/use-repository-query";
 import { getWebviewConfig, updateWebviewConfig } from "@/webview/lib/webview-config";
-import type {
-  BranchDisplay,
-  CommitBranchType,
-  ContextMenuEntry,
-  DialogBody,
-  DialogInput,
-  DialogValues,
-  FocusDimming
-} from "@/webview/types";
+import type { BranchDisplay, CommitBranchType, FocusDimming } from "@/webview/types";
 import { hiddenColumnsOf } from "@/webview/utils/columns";
-
-// This module sits in import cycles with the panels that call it back, so its top level holds
-// plain counters only. Every imported binding is used inside the functions below.
-
-/** Last token handed to a dialog. The Dialog keys its panel by it, so each opening is fresh. */
-let dialogCount = 0;
 
 /* Graph reads */
 
@@ -135,7 +121,10 @@ function requestBranches(repo: string) {
     (list) => {
       // A list made for other remotes than those chosen now would bring hidden ones back.
       if (key === remoteVisibilityKey()) {
-        receiveBranches(repo, list);
+        const replacement = receiveBranches(repo, list);
+        if (replacement !== undefined) {
+          selectBranch(replacement);
+        }
       }
     },
     (reason) => setGraphError("branches", reason)
@@ -160,7 +149,11 @@ function requestCommits(repo: string) {
     (page) => {
       // Rows for another branch, or another choice of remotes or hidden branches, are not these.
       if (branchName === displayedBranch() && key === graphVisibilityKey()) {
-        receiveCommits(page);
+        batch(() => {
+          if (!receiveCommits(page)) {
+            closeCommitDetails();
+          }
+        });
       }
     },
     (reason) => setGraphError("commits", reason)
@@ -311,15 +304,6 @@ function reloadForVisibility() {
 }
 
 /* Dialogs */
-
-function showDialog(body: DialogBody) {
-  // Remember the control in use before the dialog takes focus.
-  captureFocus();
-  batch(() => {
-    contextMenu.value = null;
-    dialog.value = { ...body, token: ++dialogCount };
-  });
-}
 
 /* Exports */
 
@@ -642,7 +626,7 @@ export function refreshFiles(): void {
     return;
   }
   workTreeRevision.value++;
-  requestStateAfterFileChange();
+  requestStateAfterFileChange(refresh);
   requestCommits(repo);
 }
 
@@ -673,109 +657,4 @@ export function toggleCommitDetails(hash: string): void {
   if (hash !== UNCOMMITTED_CHANGES) {
     requestDetails(repo, hash);
   }
-}
-
-/**
- * Open a menu for the element that handled `event`. A menu opened from the keyboard hangs
- * below that element; one opened with the pointer appears at the pointer.
- */
-export function openContextMenu(
-  event: MouseEvent,
-  source: string,
-  entries: Array<ContextMenuEntry>
-): void {
-  event.preventDefault();
-  event.stopPropagation();
-  captureFocus(event.target);
-
-  // Enter or Space clicks with a count of 0; the menu key reports the viewport origin.
-  const fromKeyboard =
-    event.type === "click" ? event.detail === 0 : event.clientX === 0 && event.clientY === 0;
-  const owner = event.currentTarget;
-  let x = event.clientX;
-  let y = event.clientY;
-  if (fromKeyboard && owner instanceof Element) {
-    const box = owner.getBoundingClientRect();
-    x = box.left;
-    y = box.bottom;
-  }
-  contextMenu.value = { x, y, entries, source };
-}
-
-export function closeContextMenu(): void {
-  contextMenu.value = null;
-  restoreFocus();
-}
-
-export function closeDialog(): void {
-  dialog.value = null;
-  restoreFocus();
-}
-
-export function openContentDialog(
-  message: string,
-  content: ComponentChildren,
-  wide: boolean = false
-): void {
-  showDialog({ kind: "content", message, content, wide });
-}
-
-/**
- * Ask for values, or for a yes or no when `inputs` is empty. The answer is dropped, and the
- * dialog closed, when another repository was selected in the meantime.
- */
-export function openFormDialog<const T extends ReadonlyArray<DialogInput>>(options: {
-  message: ComponentChildren;
-  inputs: T;
-  action: string;
-  source: string | null;
-  onSubmit: (values: DialogValues<T>) => void;
-  destructive?: boolean;
-}): void {
-  const repo = selectedRepo.value;
-  const { onSubmit } = options;
-  showDialog({
-    kind: "form",
-    message: options.message,
-    inputs: [...options.inputs],
-    action: options.action,
-    destructive: options.destructive ?? false,
-    onSubmit: (values) => {
-      if (selectedRepo.value !== repo) {
-        closeDialog();
-        return;
-      }
-      onSubmit(values as unknown as DialogValues<T>);
-    },
-    source: options.source
-  });
-}
-
-export function openErrorDialog(message: string, reason: string | null = null): void {
-  showDialog({ kind: "error", message, reason });
-}
-
-export function openRunningDialog(
-  message: string,
-  context?: { detail: string; started: number; onCancel?: () => void } | undefined
-): void {
-  showDialog({ kind: "running", message, ...context });
-}
-
-/** Open every file the commit changes, against its first parent, in one multi-file diff editor. */
-export function openAllCommitChanges(commitHash: string): void {
-  sendRepositoryAction({ kind: "viewCommitChanges", hash: commitHash });
-}
-
-export function viewDiff(commitHash: string, file: GitFileChange): void {
-  const repo = selectedRepo.value;
-  if (repo === undefined) {
-    return;
-  }
-  const { oldFilePath, newFilePath, type } = file;
-  rpcClient.call("diff.open", { repo, commitHash, oldFilePath, newFilePath, type }, ({ error }) => {
-    if (error !== null) {
-      openErrorDialog(window.l10n.unableToViewDiff);
-    }
-  });
 }

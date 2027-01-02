@@ -2,7 +2,7 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { RemoteSettings } from "@/backend/types";
-import { closeDialog, openErrorDialog } from "@/webview/lib/actions";
+import { closeDialog, openErrorDialog } from "@/webview/lib/dialogs";
 import { refMenu } from "@/webview/lib/menus";
 import { openRemoteAction } from "@/webview/lib/remote-actions";
 import { dialog, selectedRepo } from "@/webview/lib/stores";

@@ -2,7 +2,8 @@ import { signal } from "@preact/signals";
 import { useEffect, useState } from "preact/hooks";
 
 import type { GitCommitNode, GitRef } from "@/backend/types";
-import { repositoryRevision, requestPanelQuery } from "@/webview/lib/repository-actions";
+import { requestPanelQuery } from "@/webview/lib/queries";
+import { repositoryRevision } from "@/webview/lib/repository-state";
 import { selectedRepo } from "@/webview/lib/stores";
 import { getWebviewConfig } from "@/webview/lib/webview-config";
 

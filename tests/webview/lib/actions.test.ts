@@ -6,12 +6,11 @@ import type { GitCommitNode, RepositoryState } from "@/backend/types";
 import type { GitRepoState, GraphPreferences, WebviewConfig } from "@/types";
 import * as actions from "@/webview/lib/actions";
 import { activity } from "@/webview/lib/activity";
+import * as dialogs from "@/webview/lib/dialogs";
 import { historyOffset } from "@/webview/lib/navigation";
-import {
-  repositoryRevision,
-  repositoryState,
-  sendRepositoryAction
-} from "@/webview/lib/repository-actions";
+import * as repositoryActions from "@/webview/lib/repository-actions";
+import { sendRepositoryAction } from "@/webview/lib/repository-actions";
+import { repositoryRevision, repositoryState } from "@/webview/lib/repository-state";
 import * as stores from "@/webview/lib/stores";
 import { getWebviewConfig } from "@/webview/lib/webview-config";
 import type { DialogInput } from "@/webview/types";
@@ -86,7 +85,7 @@ function listeningButton(box = { left: 120, bottom: 64 }) {
   document.body.append(button);
   vi.spyOn(button, "getBoundingClientRect").mockReturnValue({ ...box } as DOMRect);
   const entries = [null];
-  const open = (event: MouseEvent) => actions.openContextMenu(event, "the-button", entries);
+  const open = (event: MouseEvent) => dialogs.openContextMenu(event, "the-button", entries);
   button.addEventListener("click", open);
   button.addEventListener("contextmenu", open);
   button.addEventListener("mousedown", open);
@@ -94,7 +93,7 @@ function listeningButton(box = { left: 120, bottom: 64 }) {
 }
 
 function openFromWindow(event: MouseEvent) {
-  actions.openContextMenu(event, "window", []);
+  dialogs.openContextMenu(event, "window", []);
 }
 
 /** Where the open menu was placed, as `[x, y]`. */
@@ -138,7 +137,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   stores.contextMenu.value = null;
-  actions.closeDialog();
+  dialogs.closeDialog();
   await Promise.resolve();
   document.body.replaceChildren();
 });
@@ -827,7 +826,7 @@ describe("viewDiff", () => {
   };
 
   it("sends the file's paths and type only", () => {
-    actions.viewDiff("c1", change);
+    repositoryActions.viewDiff("c1", change);
     expect(methods()).toEqual(["diff.open"]);
     expect(latest("diff.open").params).toEqual({
       repo: "/repo",
@@ -840,9 +839,9 @@ describe("viewDiff", () => {
   });
 
   it("leaves an opened diff alone", () => {
-    actions.viewDiff("c1", change);
+    repositoryActions.viewDiff("c1", change);
     const request = latest("diff.open");
-    actions.openRunningDialog("opening");
+    dialogs.openRunningDialog("opening");
     const shown = stores.dialog.value;
     vi.clearAllMocks();
 
@@ -853,7 +852,7 @@ describe("viewDiff", () => {
   });
 
   it("reports a diff that did not open before dispatchEvent returns, closing the menu", () => {
-    actions.viewDiff("c1", change);
+    repositoryActions.viewDiff("c1", change);
     stores.contextMenu.value = { x: 0, y: 0, entries: [], source: "file:a" };
 
     refuse(latest("diff.open"), "no such commit");
@@ -868,7 +867,7 @@ describe("viewDiff", () => {
 
   it("sends nothing without a repository", () => {
     stores.selectedRepo.value = undefined;
-    actions.viewDiff("c1", change);
+    repositoryActions.viewDiff("c1", change);
     expect(posted()).toEqual([]);
   });
 });
@@ -1068,7 +1067,7 @@ describe("openContextMenu", () => {
     parent.append(child);
     document.body.append(parent);
     vi.spyOn(parent, "getBoundingClientRect").mockReturnValue({ left: 1, bottom: 4 } as DOMRect);
-    parent.addEventListener("click", (event) => actions.openContextMenu(event, "parent", []));
+    parent.addEventListener("click", (event) => dialogs.openContextMenu(event, "parent", []));
     child.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0, clientX: 50 }));
     expect(placed()).toEqual([1, 4]);
   });
@@ -1081,7 +1080,7 @@ describe("openContextMenu", () => {
     } finally {
       window.removeEventListener("contextmenu", openFromWindow);
     }
-    actions.openContextMenu(
+    dialogs.openContextMenu(
       new MouseEvent("click", { detail: 0, clientX: 11, clientY: 12 }),
       "synthetic",
       []
@@ -1091,7 +1090,7 @@ describe("openContextMenu", () => {
 
   it("leaves an open dialog as it is", () => {
     const { button } = listeningButton();
-    actions.openErrorDialog("E");
+    dialogs.openErrorDialog("E");
     const open = stores.dialog.value;
     button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1, clientX: 5 }));
     expect(stores.dialog.value).toBe(open);
@@ -1105,7 +1104,7 @@ describe("openContextMenu", () => {
     button.focus();
     button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1, clientX: 5 }));
     other.focus();
-    actions.closeContextMenu();
+    dialogs.closeContextMenu();
     expect(stores.contextMenu.value).toBeNull();
     expect(document.activeElement).toBe(other);
     await Promise.resolve();
@@ -1118,7 +1117,7 @@ describe("dialogs", () => {
     stores.contextMenu.value = { x: 0, y: 0, entries: [], source: "menu" };
     const runs = notifications(
       () => [stores.contextMenu.value, stores.dialog.value],
-      () => actions.openErrorDialog("E")
+      () => dialogs.openErrorDialog("E")
     );
     expect(runs).toBe(1);
     expect(stores.contextMenu.value).toBeNull();
@@ -1137,37 +1136,37 @@ describe("dialogs", () => {
       const { token: _token, ...fields } = shown;
       return fields;
     };
-    expect(open(() => actions.openRunningDialog("R"))).toStrictEqual({
+    expect(open(() => dialogs.openRunningDialog("R"))).toStrictEqual({
       kind: "running",
       message: "R"
     });
     const stop = vi.fn();
     expect(
-      open(() => actions.openRunningDialog("R", { detail: "d", started: 5, onCancel: stop }))
+      open(() => dialogs.openRunningDialog("R", { detail: "d", started: 5, onCancel: stop }))
     ).toStrictEqual({ kind: "running", message: "R", detail: "d", started: 5, onCancel: stop });
-    expect(open(() => actions.openRunningDialog("R", { detail: "", started: 0 }))).toStrictEqual({
+    expect(open(() => dialogs.openRunningDialog("R", { detail: "", started: 0 }))).toStrictEqual({
       kind: "running",
       message: "R",
       detail: "",
       started: 0
     });
-    expect(open(() => actions.openContentDialog("T", "body"))).toStrictEqual({
+    expect(open(() => dialogs.openContentDialog("T", "body"))).toStrictEqual({
       kind: "content",
       message: "T",
       content: "body",
       wide: false
     });
-    expect(open(() => actions.openContentDialog("T", "body", true))).toMatchObject({ wide: true });
-    expect(open(() => actions.openErrorDialog("E", undefined))).toStrictEqual({
+    expect(open(() => dialogs.openContentDialog("T", "body", true))).toMatchObject({ wide: true });
+    expect(open(() => dialogs.openErrorDialog("E", undefined))).toStrictEqual({
       kind: "error",
       message: "E",
       reason: null
     });
-    expect(open(() => actions.openErrorDialog("E", ""))).toMatchObject({ reason: "" });
+    expect(open(() => dialogs.openErrorDialog("E", ""))).toMatchObject({ reason: "" });
 
-    actions.openErrorDialog("same");
+    dialogs.openErrorDialog("same");
     const first = stores.dialog.value;
-    actions.openErrorDialog("same");
+    dialogs.openErrorDialog("same");
     expect(stores.dialog.value).not.toBe(first);
     tokens.push(first!.token, stores.dialog.value!.token);
     expect(new Set(tokens).size).toBe(tokens.length);
@@ -1175,7 +1174,7 @@ describe("dialogs", () => {
 
   it("copies the form's inputs and defaults to a safe confirmation", () => {
     const inputs: DialogInput[] = [{ kind: "text", value: "x" }];
-    actions.openFormDialog({
+    dialogs.openFormDialog({
       message: "M",
       inputs,
       action: "Go",
@@ -1193,7 +1192,7 @@ describe("dialogs", () => {
     expect(shown.source).toBe("src");
     expect(shown.action).toBe("Go");
 
-    actions.openFormDialog({
+    dialogs.openFormDialog({
       message: "M",
       inputs: [],
       action: "Go",
@@ -1207,7 +1206,7 @@ describe("dialogs", () => {
   it("hands the values over only while the same repository is selected", () => {
     const submitted = vi.fn();
     const openForm = () => {
-      actions.openFormDialog({
+      dialogs.openFormDialog({
         message: "M",
         inputs: [{ kind: "text", value: "" }],
         action: "Go",
@@ -1254,13 +1253,13 @@ describe("dialogs", () => {
     const opener = document.createElement("button");
     document.body.append(opener);
     opener.focus();
-    actions.openErrorDialog("E");
+    dialogs.openErrorDialog("E");
     const inside = document.createElement("button");
     inside.setAttribute("role", "dialog");
     document.body.append(inside);
     inside.focus();
-    actions.openErrorDialog("E2");
-    actions.closeDialog();
+    dialogs.openErrorDialog("E2");
+    dialogs.closeDialog();
     expect(document.activeElement).toBe(inside);
     await Promise.resolve();
     expect(document.activeElement).toBe(opener);

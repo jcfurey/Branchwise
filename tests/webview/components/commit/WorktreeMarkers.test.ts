@@ -12,7 +12,7 @@ import type {
 } from "@/backend/types";
 import { CommitRow } from "@/webview/components/commit/CommitRow";
 import { refMenu } from "@/webview/lib/menus";
-import { requestRepositoryState, resetRepositoryState } from "@/webview/lib/repository-actions";
+import { requestRepositoryState, resetRepositoryState } from "@/webview/lib/state-reads";
 import { contextMenu, selectedRepo } from "@/webview/lib/stores";
 import { worktreeName } from "@/webview/lib/worktrees";
 import type { ContextMenuEntry } from "@/webview/types";

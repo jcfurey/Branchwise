@@ -2,7 +2,7 @@
 import { act } from "preact/test-utils";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { repositoryRevision } from "@/webview/lib/repository-actions";
+import { repositoryRevision } from "@/webview/lib/repository-state";
 import * as stores from "@/webview/lib/stores";
 
 import { answerQuery, latestQuery, refuse, sentQueries } from "@tests/webview/protocol";

@@ -8,7 +8,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runRepositoryAction } from "@/backend/actions/repository";
 import { createGit } from "@/backend/gitClient";
 import { loadBatchPlan } from "@/backend/queries/history";
-import { loadOperation, loadWorktrees } from "@/backend/queries/repository";
+import { loadOperation } from "@/backend/queries/operation";
+import { loadWorktrees } from "@/backend/queries/worktrees";
 import type { RepositoryAction } from "@/backend/types";
 
 import { makeRepo } from "@tests/backend/helpers";

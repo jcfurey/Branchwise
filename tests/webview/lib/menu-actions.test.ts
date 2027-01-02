@@ -12,7 +12,7 @@ import { setupWebviewTest } from "@tests/webview/test-utils";
 
 let menus: typeof import("@/webview/lib/menus");
 let stores: typeof import("@/webview/lib/stores");
-let repositoryActions: typeof import("@/webview/lib/repository-actions");
+let repository: typeof import("@/webview/lib/repository-state");
 
 const hash = "c".repeat(40);
 const commit: GitCommitNode = {
@@ -36,19 +36,19 @@ beforeAll(async () => {
   });
   menus = await import("@/webview/lib/menus");
   stores = await import("@/webview/lib/stores");
-  repositoryActions = await import("@/webview/lib/repository-actions");
+  repository = await import("@/webview/lib/repository-state");
 });
 
 beforeEach(() => {
   vscodeApi.postMessage.mockClear();
   stores.dialog.value = null;
   stores.selectedRepo.value = "/repo";
-  repositoryActions.repositoryState.value = null;
+  repository.repositoryState.value = null;
 });
 
 /** Say that `count` paths have staged changes, which some entries are only offered with. */
 function stage(count: number) {
-  repositoryActions.repositoryState.value = {
+  repository.repositoryState.value = {
     remotes: [],
     pushDefault: null,
     branches: [],

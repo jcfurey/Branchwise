@@ -5,11 +5,8 @@ import { useEffect, useRef } from "preact/hooks";
 import type { CommitStats } from "@/backend/types";
 import { COMMIT_DETAILS_HEIGHT, ROW_HEIGHT, UNCOMMITTED_CHANGES } from "@/webview/constants";
 import { pageViewport } from "@/webview/lib/page-scroll";
-import {
-  noteFailedRead,
-  repositoryRevision,
-  requestPanelQuery
-} from "@/webview/lib/repository-actions";
+import { requestPanelQuery } from "@/webview/lib/queries";
+import { noteFailedRead, repositoryRevision } from "@/webview/lib/repository-state";
 import { rowHeight as currentRowHeight } from "@/webview/lib/webview-config";
 
 /** Rows above and below the window whose counts are read too, so a short scroll finds them. */

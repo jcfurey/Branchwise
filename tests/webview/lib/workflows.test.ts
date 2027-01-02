@@ -20,9 +20,10 @@ import {
   closeDialog,
   openContentDialog,
   openContextMenu
-} from "@/webview/lib/actions";
+} from "@/webview/lib/dialogs";
 import { focusedCommit, historyFilter } from "@/webview/lib/navigation";
-import { repositoryRevision, requestPanelQuery } from "@/webview/lib/repository-actions";
+import { requestPanelQuery } from "@/webview/lib/queries";
+import { repositoryRevision } from "@/webview/lib/repository-state";
 import { contextMenu, dialog, selectedRepo } from "@/webview/lib/stores";
 import { fetchWorkspace, workspaceBusy, workspaceJobs } from "@/webview/lib/workspace-actions";
 

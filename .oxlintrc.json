@@ -38,6 +38,8 @@
     "unicorn/prefer-node-protocol": "error",
     // Other folders are reached through the `@/` and `@tests/` aliases, never through `../`.
     "import/no-relative-parent-imports": "error",
+    // What a module needs while it loads must be there. Types are gone by then.
+    "import/no-cycle": ["error", { "ignoreTypes": true }],
     // Groups node:, packages, @/, @tests/ and ./, one blank line apart, sorted ignoring case.
     "import-js/order": [
       "error",

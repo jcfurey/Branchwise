@@ -5,15 +5,15 @@ import { Button } from "@/webview/components/ui/Button";
 import { Checkbox } from "@/webview/components/ui/Checkbox";
 import { INPUT_CLASS } from "@/webview/components/ui/Input";
 import { Select } from "@/webview/components/ui/Select";
-import { openFormDialog } from "@/webview/lib/actions";
 import { composing } from "@/webview/lib/composing";
+import { openFormDialog } from "@/webview/lib/dialogs";
 import {
   deleteHistoryFilter,
   emptyFilter,
   historyActive,
   historyFilter,
-  saveHistoryFilter,
   savedFilters,
+  saveHistoryFilter,
   setHistoryFilter
 } from "@/webview/lib/navigation";
 import { applySearchPrefixes, hasFieldFilters } from "@/webview/lib/search-query";

@@ -8,7 +8,8 @@ import { runRepositoryAction } from "@/backend/actions/repository";
 import { createGit } from "@/backend/gitClient";
 import { loadRewordPlan } from "@/backend/queries/editCommit";
 import { loadBatchPlan } from "@/backend/queries/history";
-import { loadOperation, loadRebasePlan } from "@/backend/queries/repository";
+import { loadOperation } from "@/backend/queries/operation";
+import { loadRebasePlan } from "@/backend/queries/repository";
 import type { RebaseEntry, RepositoryAction } from "@/backend/types";
 import { combinedMessage, squashGroups } from "@/shared/squashGroups";
 

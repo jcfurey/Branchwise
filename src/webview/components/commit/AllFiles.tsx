@@ -17,8 +17,8 @@ import {
 import { treeFileMenu } from "@/webview/components/history/file-menu";
 import { Icon } from "@/webview/components/ui/Icons";
 import { Loading } from "@/webview/components/ui/Loading";
-import { openContextMenu } from "@/webview/lib/actions";
 import { useCommitTree } from "@/webview/lib/commit-tree";
+import { openContextMenu } from "@/webview/lib/dialogs";
 import { sendRepositoryAction } from "@/webview/lib/repository-actions";
 import type { TreeFolder, TreeNode, TreeRow } from "@/webview/utils/allFiles";
 import { format } from "@/webview/utils/format";

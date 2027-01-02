@@ -15,7 +15,8 @@ import { runRepositoryAction } from "@/backend/actions/repository";
 import { createGit, type GitClient } from "@/backend/gitClient";
 import { loadAmendPlan, loadRewordPlan } from "@/backend/queries/editCommit";
 import { loadBatchPlan } from "@/backend/queries/history";
-import { loadOperationKind, loadRebasePlan, loadStashes } from "@/backend/queries/repository";
+import { loadOperationKind } from "@/backend/queries/operation";
+import { loadRebasePlan, loadStashes } from "@/backend/queries/repository";
 import { loadBulkSyncPlan, loadFastForwardPlan } from "@/backend/queries/workflows";
 import type { RepositoryAction } from "@/backend/types";
 

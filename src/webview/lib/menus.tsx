@@ -17,15 +17,11 @@ import { ReplayForecastFor } from "@/webview/components/repository/ReplayForecas
 import { openSplitCommit } from "@/webview/components/repository/SplitCommit";
 import { openAddWorktree } from "@/webview/components/repository/WorktreeManager";
 import { Explain } from "@/webview/components/ui/Explain";
-import {
-  closeDialog,
-  focusBranchInGraph,
-  openAllCommitChanges,
-  openFormDialog
-} from "@/webview/lib/actions";
+import { focusBranchInGraph } from "@/webview/lib/actions";
 import { copyToClipboard } from "@/webview/lib/actions/clipboard";
 import { openUrl } from "@/webview/lib/actions/open-url";
 import { findEquivalentCommit } from "@/webview/lib/applied-commits";
+import { closeDialog, openFormDialog } from "@/webview/lib/dialogs";
 import {
   branchPage,
   branchReviewRequest,
@@ -38,7 +34,8 @@ import {
 } from "@/webview/lib/host-links";
 import { revealFolderTitle } from "@/webview/lib/platform";
 import { openRemoteAction } from "@/webview/lib/remote-actions";
-import { repositoryState, sendRepositoryAction } from "@/webview/lib/repository-actions";
+import { openAllCommitChanges, sendRepositoryAction } from "@/webview/lib/repository-actions";
+import { repositoryState } from "@/webview/lib/repository-state";
 import type { ShortcutId } from "@/webview/lib/shortcuts";
 import { commitHead } from "@/webview/lib/stores";
 import { patternLike } from "@/webview/lib/stores/hidden-branches.store";

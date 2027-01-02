@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 
-import { closeContextMenu } from "@/webview/lib/actions";
+import { closeContextMenu } from "@/webview/lib/dialogs";
 import { menuHint } from "@/webview/lib/shortcuts";
 import { contextMenu } from "@/webview/lib/stores";
 import type { ContextMenuEntry, ContextMenuState } from "@/webview/types";

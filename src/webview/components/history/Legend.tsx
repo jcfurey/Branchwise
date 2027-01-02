@@ -11,7 +11,7 @@ import { UNCOMMITTED_CHANGES } from "@/webview/constants";
 import { computeGraphLayout } from "@/webview/graph/layout";
 import type { BranchRelation } from "@/webview/graph/types";
 import { FocusBanner } from "@/webview/layout/GraphView";
-import { openContentDialog } from "@/webview/lib/actions";
+import { openContentDialog } from "@/webview/lib/dialogs";
 import { focusDimming } from "@/webview/lib/stores";
 import { rowHeight } from "@/webview/lib/webview-config";
 

@@ -1,4 +1,4 @@
-import { Fragment, type ComponentChildren } from "preact";
+import { type ComponentChildren, Fragment } from "preact";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { Button } from "@/webview/components/ui/Button";
@@ -6,9 +6,9 @@ import { Checkbox } from "@/webview/components/ui/Checkbox";
 import { Icon } from "@/webview/components/ui/Icons";
 import { INPUT_CLASS } from "@/webview/components/ui/Input";
 import { Select } from "@/webview/components/ui/Select";
-import { closeDialog } from "@/webview/lib/actions";
 import { composing } from "@/webview/lib/composing";
 import { copyToClipboard } from "@/webview/lib/copy";
+import { closeDialog } from "@/webview/lib/dialogs";
 import { dialog } from "@/webview/lib/stores";
 import { holdsUnsavedWork } from "@/webview/lib/unsaved-work";
 import type { DialogInput, DialogState } from "@/webview/types";

@@ -5,7 +5,7 @@ import { requireIdle } from "@/backend/actions/rebase";
 import { fetchRemote } from "@/backend/actions/remote";
 import type { GitClient } from "@/backend/gitClient";
 import { loadBisect } from "@/backend/queries/bisect";
-import { loadOperation } from "@/backend/queries/repository";
+import { loadOperation } from "@/backend/queries/operation";
 import {
   loadCleanupPlan,
   loadFastForwardPlan,

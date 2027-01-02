@@ -1,6 +1,7 @@
 import type { OptionalColumn } from "@/types";
 import { OPTIONAL_COLUMNS } from "@/webview/constants";
-import { openFormDialog, setColumnShown, setHiddenColumns } from "@/webview/lib/actions";
+import { setColumnShown, setHiddenColumns } from "@/webview/lib/actions";
+import { openFormDialog } from "@/webview/lib/dialogs";
 import { hiddenColumns } from "@/webview/lib/stores";
 import type { ContextMenuEntry } from "@/webview/types";
 

@@ -1,9 +1,9 @@
 import type { RepositoryQuery, SubjectedCommit } from "@/backend/types";
 import { abbrevCommit } from "@/shared/string";
 import { announce } from "@/webview/components/ui/Announcer";
-import { openContentDialog } from "@/webview/lib/actions";
+import { openContentDialog } from "@/webview/lib/dialogs";
 import { revealCommit } from "@/webview/lib/jump-to-head";
-import { requestRepositoryQuery } from "@/webview/lib/repository-actions";
+import { requestRepositoryQuery } from "@/webview/lib/queries";
 import { branchFocusTarget, displayedBranch, focusPaused, headBranch } from "@/webview/lib/stores";
 import { getWebviewConfig } from "@/webview/lib/webview-config";
 

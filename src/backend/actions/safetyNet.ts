@@ -9,13 +9,8 @@ import { requireNothingInTheWay } from "@/backend/actions/commit";
 import { requireIdle } from "@/backend/actions/rebase";
 import { BranchBatchError } from "@/backend/actions/workflows";
 import type { GitClient } from "@/backend/gitClient";
-import {
-  gitDirectory,
-  loadOperation,
-  loadStashes,
-  loadWorktrees,
-  readOptional
-} from "@/backend/queries/repository";
+import { loadOperation } from "@/backend/queries/operation";
+import { loadStashes } from "@/backend/queries/repository";
 import {
   BACKUP_NAMESPACE,
   backupRef,
@@ -28,6 +23,7 @@ import {
   safetyWorktree,
   shortRef
 } from "@/backend/queries/safetyNet";
+import { loadWorktrees } from "@/backend/queries/worktrees";
 import type {
   OperationKind,
   RepositoryAction,
@@ -35,6 +31,7 @@ import type {
   SafetyRecord,
   SafetyRefChange
 } from "@/backend/types";
+import { gitDirectory, readOptional } from "@/backend/utils/gitDirectory";
 import { gitEnvironment } from "@/backend/utils/gitProcess";
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
 import { readGitBytes, readGitWithInput, runGit, runGitWithInput } from "@/backend/utils/runGit";

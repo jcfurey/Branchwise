@@ -1,13 +1,14 @@
 import { readdir, stat } from "node:fs/promises";
+import path from "node:path";
 import { join, relative } from "node:path";
 
 import type { GitClient } from "@/backend/gitClient";
-import { gitDirectory, loadWorktrees, readOptional } from "@/backend/queries/repository";
-import { commonDirectory } from "@/backend/queries/safetyNet";
 import type { WorktreeChange, WorktreeDetails } from "@/backend/types";
+import { commonDirectory, gitDirectory, readOptional } from "@/backend/utils/gitDirectory";
+import { gitVersionAtLeast } from "@/backend/utils/gitVersion";
 import { evalPromises } from "@/backend/utils/promise";
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
-import { readDirectory, readGitWithTimeout } from "@/backend/utils/runGit";
+import { readDirectory, readGitCode, readGitWithTimeout } from "@/backend/utils/runGit";
 
 /** At most this many worktrees are checked for changes; the rest are reported unchecked. */
 export const WORKTREE_CHECK_LIMIT = 20;
@@ -76,18 +77,18 @@ export async function loadWorktreeChanges(
   const others = worktrees.filter((worktree) => !worktree.bare && worktree.path !== current);
   let checked = 0;
   return evalPromises(others, PARALLEL_CHECKS, async (worktree: WorktreeDetails) => {
-    const { path } = worktree;
+    const { path: folder } = worktree;
     const started = Date.now();
-    const exists = worktree.prunable ? false : await folderExists(path, timeout);
+    const exists = worktree.prunable ? false : await folderExists(folder, timeout);
     if (exists === false) {
-      return { path, state: "missing" as const };
+      return { path: folder, state: "missing" as const };
     }
     if (exists === null || checked >= limit) {
-      return { path, state: "unchecked" as const };
+      return { path: folder, state: "unchecked" as const };
     }
     checked++;
-    const changed = await hasChanges(git, path, Math.max(timeout - (Date.now() - started), 1));
-    return { path, state: changed === null ? "unchecked" : changed ? "dirty" : "clean" };
+    const changed = await hasChanges(git, folder, Math.max(timeout - (Date.now() - started), 1));
+    return { path: folder, state: changed === null ? "unchecked" : changed ? "dirty" : "clean" };
   });
 }
 
@@ -139,4 +140,69 @@ export async function loadHeldBranches(
   ].filter((other) => relative(other, directory) !== "");
   const [here, elsewhere] = await Promise.all([heldIn(directory), Promise.all(others.map(heldIn))]);
   return { here, elsewhere: elsewhere.flat() };
+}
+
+/**
+ * The folder of the main worktree that Git lists as `listed`. Git goes by where the repository's
+ * Git directory is, so for a submodule, whose Git directory lies inside the superproject's, it
+ * names that directory instead of the folder. A Git directory that does not say where its work
+ * tree is, as one made with `--separate-git-dir`, stays as listed unless the client works there.
+ */
+async function mainWorktree(git: GitClient, listed: string) {
+  const hasGitEntry = await stat(path.join(listed, ".git")).then(
+    () => true,
+    () => false
+  );
+  if (hasGitEntry) {
+    return listed;
+  }
+  try {
+    const root =
+      normalizeRepoPath(await gitDirectory(git)) === listed
+        ? await git.raw(["rev-parse", "--show-toplevel"])
+        : // Run there, Git answers with that folder itself when it knows of no other.
+          (
+            await readGitCode(git, ["--git-dir=.", "rev-parse", "--show-toplevel"], [0], {
+              cwd: listed
+            })
+          ).stdout;
+    return normalizeRepoPath(root.replace(/\n$/, "")) || listed;
+  } catch {
+    return listed;
+  }
+}
+
+/**
+ * The repository's worktrees, the main one first. Git 2.36 and later end each field with NUL, so
+ * that a folder may have any name. Older Git has only lines, which serve every folder but one
+ * with a line break in its name; without them the repository's state could not be read at all.
+ */
+export async function loadWorktrees(git: GitClient): Promise<WorktreeDetails[]> {
+  const nul = await gitVersionAtLeast(git, 2, 36);
+  const text = await git.raw(["worktree", "list", "--porcelain", ...(nul ? ["-z"] : [])]);
+  const end = nul ? "\0" : "\n";
+  const worktrees = text
+    .split(end + end)
+    .filter((record) => record.trim() !== "")
+    .map((record) => {
+      const fields = new Map(
+        record.split(end).map((line) => {
+          const separator = line.indexOf(" ");
+          return separator < 0 ? [line, ""] : [line.slice(0, separator), line.slice(separator + 1)];
+        })
+      );
+      return {
+        path: normalizeRepoPath(fields.get("worktree") ?? ""),
+        head: fields.get("HEAD") ?? "",
+        branch: (fields.get("branch") ?? "").replace(/^refs\/heads\//, ""),
+        bare: fields.has("bare"),
+        locked: fields.has("locked"),
+        prunable: fields.has("prunable")
+      };
+    });
+  const [main] = worktrees;
+  if (main !== undefined && !main.bare) {
+    main.path = await mainWorktree(git, main.path);
+  }
+  return worktrees;
 }

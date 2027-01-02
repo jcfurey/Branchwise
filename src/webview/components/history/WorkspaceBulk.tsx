@@ -3,7 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 
 import type { BulkSkipReason, BulkSyncPlan, WorkspaceEntry } from "@/backend/types";
 import { Button } from "@/webview/components/ui/Button";
-import { openContentDialog } from "@/webview/lib/actions";
+import { openContentDialog } from "@/webview/lib/dialogs";
 import {
   backgroundQuery,
   fetchWorkspace,

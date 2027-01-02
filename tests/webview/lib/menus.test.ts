@@ -6,11 +6,11 @@ import {
   checkoutBranchAction,
   commitMenu,
   commitMenuSource,
+  type CommitMessages,
   refMenu,
-  refMenuSource,
-  type CommitMessages
+  refMenuSource
 } from "@/webview/lib/menus";
-import { repositoryState } from "@/webview/lib/repository-actions";
+import { repositoryState } from "@/webview/lib/repository-state";
 import { contextMenu, dialog, selectedRepo } from "@/webview/lib/stores";
 import type { ContextMenuEntry, DialogInput, DialogState } from "@/webview/types";
 

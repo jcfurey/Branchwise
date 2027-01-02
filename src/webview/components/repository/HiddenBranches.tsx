@@ -3,7 +3,8 @@ import { useState } from "preact/hooks";
 import { cleanPatterns, patternMatcher } from "@/shared/branchPatterns";
 import { Button } from "@/webview/components/ui/Button";
 import { INPUT_CLASS } from "@/webview/components/ui/Input";
-import { closeDialog, openContentDialog, setHiddenBranchPatterns } from "@/webview/lib/actions";
+import { setHiddenBranchPatterns } from "@/webview/lib/actions";
+import { closeDialog, openContentDialog } from "@/webview/lib/dialogs";
 import { hiddenBranchPatterns } from "@/webview/lib/stores";
 import { countHiddenBranches, hiddenBranchCount } from "@/webview/lib/stores/hidden-branches.store";
 

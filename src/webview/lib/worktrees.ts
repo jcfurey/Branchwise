@@ -1,7 +1,8 @@
 import { computed, signal } from "@preact/signals";
 
 import type { RepositoryState, WorktreeChange, WorktreeDetails } from "@/backend/types";
-import { repositoryState, requestPanelQuery } from "@/webview/lib/repository-actions";
+import { requestPanelQuery } from "@/webview/lib/queries";
+import { repositoryState } from "@/webview/lib/repository-state";
 import { selectedRepo } from "@/webview/lib/stores";
 import { getWebviewConfig } from "@/webview/lib/webview-config";
 import { sameData } from "@/webview/utils/sameData";

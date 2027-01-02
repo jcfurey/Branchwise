@@ -13,7 +13,7 @@ let HiddenBranches: typeof import("@/webview/components/repository/HiddenBranche
 let RefsPane: typeof import("@/webview/components/repository/RefsPane").RefsPane;
 let Dialog: typeof import("@/webview/components/ui/Dialog").Dialog;
 let menus: typeof import("@/webview/lib/menus");
-let repositoryState: typeof import("@/webview/lib/repository-actions").repositoryState;
+let repositoryState: typeof import("@/webview/lib/repository-state").repositoryState;
 let stores: typeof import("@/webview/lib/stores");
 let container: HTMLDivElement;
 
@@ -108,7 +108,7 @@ beforeAll(async () => {
   ({ RefsPane } = await import("@/webview/components/repository/RefsPane"));
   ({ Dialog } = await import("@/webview/components/ui/Dialog"));
   menus = await import("@/webview/lib/menus");
-  ({ repositoryState } = await import("@/webview/lib/repository-actions"));
+  ({ repositoryState } = await import("@/webview/lib/repository-state"));
   stores = await import("@/webview/lib/stores");
 });
 

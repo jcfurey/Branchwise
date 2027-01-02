@@ -9,8 +9,9 @@ import { manageRemote } from "@/backend/actions/remotes";
 import { recordedAction } from "@/backend/actions/safetyNet";
 import { createGit } from "@/backend/gitClient";
 import { loadBatchPlan } from "@/backend/queries/history";
-import { gitDirectory, loadRebasePlan } from "@/backend/queries/repository";
+import { loadRebasePlan } from "@/backend/queries/repository";
 import type { RepositoryAction } from "@/backend/types";
+import { gitDirectory } from "@/backend/utils/gitDirectory";
 import { protectFromChanges } from "@/backend/utils/untracked";
 
 import { git, gitOutput, makeRepo } from "@tests/backend/helpers";

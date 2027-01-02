@@ -10,7 +10,7 @@ import {
   historyOffset,
   selectedCommits
 } from "@/webview/lib/navigation";
-import { repositoryRevision } from "@/webview/lib/repository-actions";
+import { repositoryRevision } from "@/webview/lib/repository-state";
 import * as stores from "@/webview/lib/stores";
 import type { BranchDisplay } from "@/webview/types";
 

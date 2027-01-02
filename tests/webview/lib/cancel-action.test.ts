@@ -6,9 +6,10 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { FileRestorePlan, RepositoryAction } from "@/backend/types";
 import { openActivity } from "@/webview/components/history/ActivityView";
 import { Dialog } from "@/webview/components/ui/Dialog";
-import { closeDialog, openErrorDialog } from "@/webview/lib/actions";
 import { activity } from "@/webview/lib/activity";
-import { openRemoteAction, startAction } from "@/webview/lib/remote-actions";
+import { closeDialog, openErrorDialog } from "@/webview/lib/dialogs";
+import { openRemoteAction } from "@/webview/lib/remote-actions";
+import { startAction } from "@/webview/lib/repository-actions";
 import { dialog, selectedRepo } from "@/webview/lib/stores";
 import { backgroundAction } from "@/webview/lib/workspace-actions";
 

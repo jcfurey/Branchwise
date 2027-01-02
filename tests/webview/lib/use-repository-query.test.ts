@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import type { RepositoryQuery, RepositoryQueryData } from "@/backend/types";
 import { refresh } from "@/webview/lib/actions";
-import { repositoryRevision, workspaceRevision } from "@/webview/lib/repository-actions";
+import { repositoryRevision, workspaceRevision } from "@/webview/lib/repository-state";
 import { selectedBranch, selectedRepo } from "@/webview/lib/stores";
 import { useRepositoryQuery } from "@/webview/lib/use-repository-query";
 

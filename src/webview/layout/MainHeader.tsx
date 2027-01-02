@@ -39,14 +39,13 @@ import {
 import { openShortcutSheet } from "@/webview/components/ui/ShortcutSheet";
 import { SHOW_ALL_BRANCHES } from "@/webview/constants";
 import {
-  openContextMenu,
-  openFormDialog,
   refresh,
   selectBranch,
   selectRepo,
   setBranchDisplay,
   setShowRemoteBranch
 } from "@/webview/lib/actions";
+import { openContextMenu, openFormDialog } from "@/webview/lib/dialogs";
 import { focusSearch } from "@/webview/lib/focus";
 import { openGoTo } from "@/webview/lib/go-to";
 import { jumpToHead, useHeadOutOfSight } from "@/webview/lib/jump-to-head";
@@ -63,7 +62,8 @@ import {
   workspaceVisible
 } from "@/webview/lib/navigation";
 import { openRemoteAction } from "@/webview/lib/remote-actions";
-import { repositoryState, sendRepositoryAction } from "@/webview/lib/repository-actions";
+import { sendRepositoryAction } from "@/webview/lib/repository-actions";
+import { repositoryState } from "@/webview/lib/repository-state";
 import { rpcClient } from "@/webview/lib/rpc-client";
 import {
   branchDisplay,

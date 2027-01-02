@@ -3,18 +3,15 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { RepositoryAction } from "@/backend/types";
-import { closeDialog, openErrorDialog, openRunningDialog, selectRepo } from "@/webview/lib/actions";
+import { selectRepo } from "@/webview/lib/actions";
 import { activity } from "@/webview/lib/activity";
-import { startAction } from "@/webview/lib/remote-actions";
-import {
-  repositoryRevision,
-  sendRepositoryAction,
-  workspaceRevision
-} from "@/webview/lib/repository-actions";
+import { closeDialog, openErrorDialog, openRunningDialog } from "@/webview/lib/dialogs";
+import { sendRepositoryAction, startAction } from "@/webview/lib/repository-actions";
+import { repositoryRevision, workspaceRevision } from "@/webview/lib/repository-state";
 import * as stores from "@/webview/lib/stores";
 import { backgroundAction } from "@/webview/lib/workspace-actions";
 
-import { latest, methods, posted, sent, settle, type Sent } from "@tests/webview/protocol";
+import { latest, methods, posted, sent, type Sent, settle } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";
 

@@ -1,7 +1,7 @@
 import type { ConflictForecastEntry, GitRef, HistoryEntry } from "@/backend/types";
 import { UNCOMMITTED_CHANGES } from "@/webview/constants";
 import { conflictForRef } from "@/webview/lib/conflict-forecast";
-import { checkedOutName } from "@/webview/lib/repository-actions";
+import { checkedOutName } from "@/webview/lib/repository-state";
 import { getRelativeDate } from "@/webview/utils/date";
 
 /** What a commit row shows, as far as its spoken summary needs it. */

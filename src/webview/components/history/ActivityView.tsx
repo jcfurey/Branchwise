@@ -1,9 +1,9 @@
 import { useEffect, useState } from "preact/hooks";
 
 import { Button } from "@/webview/components/ui/Button";
-import { openContentDialog } from "@/webview/lib/actions";
 import { activity, markFailuresSeen } from "@/webview/lib/activity";
 import { copyToClipboard } from "@/webview/lib/copy";
+import { openContentDialog } from "@/webview/lib/dialogs";
 import { formatSeconds } from "@/webview/utils/date";
 
 function ActivityView() {

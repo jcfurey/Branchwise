@@ -7,9 +7,9 @@ import type { BulkSyncPlan, RepositoryQueryData, SyncPlan, WorkspaceEntry } from
 import type { LocalizedStrings } from "@/strings/webview";
 import { WorkspacePane } from "@/webview/components/history/WorkspacePane";
 import { Dialog } from "@/webview/components/ui/Dialog";
-import { closeDialog } from "@/webview/lib/actions";
+import { closeDialog } from "@/webview/lib/dialogs";
 import { setWorkspaceFilter, setWorkspaceOrder, workspaceFilter } from "@/webview/lib/navigation";
-import { repositoryRevision } from "@/webview/lib/repository-actions";
+import { repositoryRevision } from "@/webview/lib/repository-state";
 import { dialog, selectedRepo } from "@/webview/lib/stores";
 import { workspaceJobs } from "@/webview/lib/workspace-actions";
 
@@ -19,9 +19,9 @@ import {
   paramsOf,
   refuse,
   sent,
+  type Sent,
   sentQueries,
-  settle,
-  type Sent
+  settle
 } from "@tests/webview/protocol";
 import { vscodeApi } from "@tests/webview/setup";
 import { setupWebviewTest } from "@tests/webview/test-utils";

@@ -7,7 +7,7 @@ import type { ContainingRefs as Refs } from "@/backend/types";
 import { BRANCHES_SHOWN, ContainingRefs } from "@/webview/components/commit/ContainingRefs";
 import { focusBranchInGraph } from "@/webview/lib/actions";
 import { revealCommit } from "@/webview/lib/jump-to-head";
-import { repositoryRevision } from "@/webview/lib/repository-actions";
+import { repositoryRevision } from "@/webview/lib/repository-state";
 import { selectedRepo, showRemoteBranch } from "@/webview/lib/stores";
 
 import { attachHost, speak } from "@tests/webview/components/commit/commit-view-fixtures";

@@ -13,18 +13,15 @@ import type {
   StashDetails
 } from "@/backend/types";
 import { Dialog } from "@/webview/components/ui/Dialog";
-import { closeDialog, openErrorDialog } from "@/webview/lib/actions";
+import { closeDialog, openErrorDialog } from "@/webview/lib/dialogs";
 import {
-  confirmRepositoryAction,
   openRepositoryManager,
-  repositoryState,
-  repositoryStateError,
   requestPanelQuery,
-  requestRepositoryQuery,
-  requestRepositoryState,
-  resetRepositoryState,
-  sendRepositoryAction
-} from "@/webview/lib/repository-actions";
+  requestRepositoryQuery
+} from "@/webview/lib/queries";
+import { confirmRepositoryAction, sendRepositoryAction } from "@/webview/lib/repository-actions";
+import { repositoryState, repositoryStateError } from "@/webview/lib/repository-state";
+import { requestRepositoryState, resetRepositoryState } from "@/webview/lib/state-reads";
 import { dialog, selectedRepo } from "@/webview/lib/stores";
 
 import {

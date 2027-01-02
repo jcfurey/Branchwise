@@ -10,7 +10,7 @@ import { Announcer } from "@/webview/components/ui/Announcer";
 import { UNCOMMITTED_CHANGES } from "@/webview/constants";
 import { commitMenu, refMenu } from "@/webview/lib/menus";
 import { focusedCommit, selectedCommits } from "@/webview/lib/navigation";
-import { repositoryState } from "@/webview/lib/repository-actions";
+import { repositoryState } from "@/webview/lib/repository-state";
 import type { RowShortcutId } from "@/webview/lib/shortcuts";
 import {
   commitHead,

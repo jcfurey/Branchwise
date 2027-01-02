@@ -6,7 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { GitCommitNode, GitRef } from "@/backend/types";
 import { CommitRow, type PushState, shownRefs } from "@/webview/components/commit/CommitRow";
 import { conflictsByBranch } from "@/webview/lib/conflict-forecast";
-import { repositoryState } from "@/webview/lib/repository-actions";
+import { repositoryState } from "@/webview/lib/repository-state";
 import { contextMenu, headBranch as checkedOutBranch } from "@/webview/lib/stores";
 
 import { tableOf } from "@tests/webview/components/commit/commit-view-fixtures";

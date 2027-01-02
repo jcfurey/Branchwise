@@ -28,7 +28,8 @@ afterEach(() => {
 async function oldGit() {
   vi.resetModules();
   const { createGit } = await import("@/backend/gitClient");
-  const queries = await import("@/backend/queries/repository");
+  const { loadRepositoryState } = await import("@/backend/queries/repository");
+  const { loadWorktrees } = await import("@/backend/queries/worktrees");
   const { normalizeRepoPath } = await import("@/backend/utils/repoPath");
   const client = createGit(repo, "git");
   const raw = client.raw.bind(client);
@@ -43,7 +44,7 @@ async function oldGit() {
     }
     return raw(args);
   }) as typeof client.raw;
-  return { client, asked, normalizeRepoPath, ...queries };
+  return { client, asked, normalizeRepoPath, loadWorktrees, loadRepositoryState };
 }
 
 it("lists worktrees with a Git older than 2.36, and so reads the repository state", async () => {

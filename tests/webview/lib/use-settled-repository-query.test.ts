@@ -8,7 +8,7 @@ import {
   repositoryRevision,
   workspaceRevision,
   workTreeRevision
-} from "@/webview/lib/repository-actions";
+} from "@/webview/lib/repository-state";
 import { selectedRepo } from "@/webview/lib/stores";
 import { useSettledRepositoryQuery } from "@/webview/lib/use-repository-query";
 

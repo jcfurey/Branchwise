@@ -10,14 +10,10 @@ import { openRemotes, openTracking } from "@/webview/components/repository/Remot
 import { RepositoryStatus } from "@/webview/components/repository/RepositoryStatus";
 import { openStashes } from "@/webview/components/repository/StashManager";
 import { Dialog } from "@/webview/components/ui/Dialog";
-import { openErrorDialog } from "@/webview/lib/actions";
+import { openErrorDialog } from "@/webview/lib/dialogs";
 import { openRemoteAction } from "@/webview/lib/remote-actions";
-import {
-  repositoryRevision,
-  repositoryState,
-  requestRepositoryState,
-  resetRepositoryState
-} from "@/webview/lib/repository-actions";
+import { repositoryRevision, repositoryState } from "@/webview/lib/repository-state";
+import { requestRepositoryState, resetRepositoryState } from "@/webview/lib/state-reads";
 import { dialog, selectedRepo } from "@/webview/lib/stores";
 
 import {

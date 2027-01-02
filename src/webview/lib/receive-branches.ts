@@ -2,17 +2,19 @@ import { batch } from "@preact/signals";
 
 import type { BranchList } from "@/backend/types";
 import { SHOW_ALL_BRANCHES } from "@/webview/constants";
-import { selectBranch } from "@/webview/lib/actions";
 import { savedFocusBranch } from "@/webview/lib/navigation";
 import { branchDisplay, branchList, headBranch, selectedBranch } from "@/webview/lib/stores";
 import { getWebviewConfig } from "@/webview/lib/webview-config";
 import type { CommitBranchType } from "@/webview/types";
 
 /**
- * Take the branch list of `repo`, the selected repository, and choose another branch when the one chosen
- * is not in it (or none is chosen yet).
+ * Take the branch list of `repo`, the selected repository. Returns the branch to choose when the
+ * one chosen is not in it, or when none is chosen yet.
  */
-export function receiveBranches(repo: string, { branches, head }: BranchList): void {
+export function receiveBranches(
+  repo: string,
+  { branches, head }: BranchList
+): CommitBranchType | undefined {
   batch(() => {
     branchList.value = branches;
     headBranch.value = head;
@@ -20,9 +22,9 @@ export function receiveBranches(repo: string, { branches, head }: BranchList): v
 
   const current = selectedBranch.value;
   if (current === SHOW_ALL_BRANCHES || (current !== undefined && branches.includes(current))) {
-    return;
+    return undefined;
   }
-  selectBranch(replacementBranch(repo, current, branches, head));
+  return replacementBranch(repo, current, branches, head);
 }
 
 /** What to show in place of `current`, which is not among `branches`. */

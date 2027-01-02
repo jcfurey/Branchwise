@@ -25,7 +25,7 @@ vi.mock("@/webview/lib/vscode", () => ({
 let Dialog: typeof import("@/webview/components/ui/Dialog").Dialog;
 let ContextMenu: typeof import("@/webview/components/ui/ContextMenu").ContextMenu;
 let menus: typeof import("@/webview/lib/menus");
-let actions: typeof import("@/webview/lib/actions");
+let dialogs: typeof import("@/webview/lib/dialogs");
 let repositoryActions: typeof import("@/webview/lib/repository-actions");
 let stores: typeof import("@/webview/lib/stores");
 let container: HTMLDivElement;
@@ -48,7 +48,7 @@ beforeAll(async () => {
   Dialog = (await import("@/webview/components/ui/Dialog")).Dialog;
   ContextMenu = (await import("@/webview/components/ui/ContextMenu")).ContextMenu;
   menus = await import("@/webview/lib/menus");
-  actions = await import("@/webview/lib/actions");
+  dialogs = await import("@/webview/lib/dialogs");
   repositoryActions = await import("@/webview/lib/repository-actions");
   stores = await import("@/webview/lib/stores");
 });
@@ -169,7 +169,7 @@ describe("held Enter", () => {
 
   it("lets a held Enter add lines in a text area", () => {
     act(() =>
-      actions.openFormDialog({
+      dialogs.openFormDialog({
         message: "Message",
         inputs: [{ kind: "textarea", value: "" }],
         action: "Save",
@@ -182,7 +182,7 @@ describe("held Enter", () => {
 
   it("focuses the first field or button of other dialogs", () => {
     act(() =>
-      actions.openFormDialog({
+      dialogs.openFormDialog({
         message: "Merge",
         inputs: [{ kind: "checkbox", label: "No fast-forward", value: true }],
         action: "Merge",
@@ -192,7 +192,7 @@ describe("held Enter", () => {
     );
     expect(document.activeElement?.textContent).toBe("Merge");
     act(() =>
-      actions.openFormDialog({
+      dialogs.openFormDialog({
         message: "Name",
         inputs: [{ kind: "ref", value: "" }],
         action: "Create",

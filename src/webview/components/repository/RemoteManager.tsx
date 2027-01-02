@@ -3,14 +3,10 @@ import { useState } from "preact/hooks";
 import type { RemoteDetails, RepositoryState } from "@/backend/types";
 import { Button } from "@/webview/components/ui/Button";
 import { Select } from "@/webview/components/ui/Select";
-import { closeDialog, openFormDialog } from "@/webview/lib/actions";
+import { closeDialog, openFormDialog } from "@/webview/lib/dialogs";
+import { openRepositoryManager, requestRepositoryQuery } from "@/webview/lib/queries";
 import { openRemoteAction } from "@/webview/lib/remote-actions";
-import {
-  confirmRepositoryAction,
-  openRepositoryManager,
-  requestRepositoryQuery,
-  sendRepositoryAction
-} from "@/webview/lib/repository-actions";
+import { confirmRepositoryAction, sendRepositoryAction } from "@/webview/lib/repository-actions";
 import { selectedRepo } from "@/webview/lib/stores";
 import type { ContextMenuEntry } from "@/webview/types";
 import { format } from "@/webview/utils/format";

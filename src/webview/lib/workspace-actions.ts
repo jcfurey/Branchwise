@@ -8,8 +8,8 @@ import type {
   SyncPlan,
   WorkspaceEntry
 } from "@/backend/types";
-import { startAction } from "@/webview/lib/remote-actions";
-import { requestPanelQuery } from "@/webview/lib/repository-actions";
+import { requestPanelQuery } from "@/webview/lib/queries";
+import { startAction } from "@/webview/lib/repository-actions";
 
 export type WorkspaceJob = {
   repo: string;
@@ -22,18 +22,6 @@ export const workspaceJobs = signal<WorkspaceJob[]>([]);
 export const workspaceBusy = computed(() =>
   workspaceJobs.value.some((job) => job.state === "queued" || job.state === "running")
 );
-
-/**
- * Whether what happens in `repo` can show in the graph of `shown`: the same repository, one
- * inside it, such as a submodule, or one around it. A repository elsewhere changes nothing
- * there, and should it share its refs, as a linked worktree does, the watcher reports them.
- */
-export function reaches(repo: string, shown: string | undefined): boolean {
-  return (
-    shown !== undefined &&
-    (repo === shown || repo.startsWith(`${shown}/`) || shown.startsWith(`${repo}/`))
-  );
-}
 
 /**
  * Work belongs to the captured repository, even when its dialog is hidden. The graph shown is

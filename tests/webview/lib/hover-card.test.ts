@@ -6,7 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { CommitTable } from "@/webview/components/commit/CommitTable";
 import { UNCOMMITTED_CHANGES } from "@/webview/constants";
 import { HOVER_CARD_DELAY, placeCard, pointerBox } from "@/webview/lib/hover-card";
-import { repositoryRevision } from "@/webview/lib/repository-actions";
+import { repositoryRevision } from "@/webview/lib/repository-state";
 import {
   contextMenu,
   dialog,

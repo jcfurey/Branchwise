@@ -6,9 +6,9 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { openActivity } from "@/webview/components/history/ActivityView";
 import { QueryStatus } from "@/webview/components/history/QueryControls";
 import { Dialog } from "@/webview/components/ui/Dialog";
-import { closeDialog, openErrorDialog } from "@/webview/lib/actions";
 import { copyToClipboard } from "@/webview/lib/actions/clipboard";
 import { activity } from "@/webview/lib/activity";
+import { closeDialog, openErrorDialog } from "@/webview/lib/dialogs";
 import { rpcClient } from "@/webview/lib/rpc-client";
 import { dialog } from "@/webview/lib/stores";
 

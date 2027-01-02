@@ -9,15 +9,15 @@ import { checkoutBranch } from "@/backend/actions/branch";
 import { runRepositoryAction } from "@/backend/actions/repository";
 import { pushTag } from "@/backend/actions/tag";
 import { createGit } from "@/backend/gitClient";
+import { loadOperation } from "@/backend/queries/operation";
 import {
-  loadOperation,
   loadRebasePlan,
   loadRepositoryState,
   loadStashes,
-  loadWorktrees,
   repositoryQuery
 } from "@/backend/queries/repository";
 import { loadSyncPlan } from "@/backend/queries/workflows";
+import { loadWorktrees } from "@/backend/queries/worktrees";
 import type { RepositoryAction } from "@/backend/types";
 import { normalizeRepoPath } from "@/backend/utils/repoPath";
 import { combinedMessage, squashGroups } from "@/shared/squashGroups";

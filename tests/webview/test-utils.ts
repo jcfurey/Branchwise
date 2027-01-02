@@ -2,8 +2,8 @@ import type { LocalizedStrings } from "@/strings/webview";
 import type { WebviewConfig } from "@/types";
 import { selectRepo } from "@/webview/lib/actions";
 import { receiveNotification } from "@/webview/lib/notifications";
-import { resetRepositoryState } from "@/webview/lib/repository-actions";
 import { rpcClient } from "@/webview/lib/rpc-client";
+import { resetRepositoryState } from "@/webview/lib/state-reads";
 import { selectedRepo } from "@/webview/lib/stores";
 import { initializeWebviewConfig } from "@/webview/lib/webview-config";
 

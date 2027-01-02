@@ -15,7 +15,7 @@ import {
 
 import type { GitCommitDetails } from "@/backend/types";
 import { CommitDetails, DetailsRow } from "@/webview/components/commit/CommitDetails";
-import { repositoryState } from "@/webview/lib/repository-actions";
+import { repositoryState } from "@/webview/lib/repository-state";
 import { rpcClient } from "@/webview/lib/rpc-client";
 import { commitDetails, dialog, expandedCommit, selectedRepo } from "@/webview/lib/stores";
 import { buildFileTree } from "@/webview/utils/fileTree";

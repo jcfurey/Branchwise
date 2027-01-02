@@ -2,10 +2,10 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GitRepoState, WebviewConfig } from "@/types";
-import { openErrorDialog } from "@/webview/lib/actions";
+import { openErrorDialog } from "@/webview/lib/dialogs";
 import { repoListError } from "@/webview/lib/load-repos";
 import { historyFilter, workspaceVisible } from "@/webview/lib/navigation";
-import { repositoryRevision } from "@/webview/lib/repository-actions";
+import { repositoryRevision } from "@/webview/lib/repository-state";
 import {
   branchList,
   commitList,

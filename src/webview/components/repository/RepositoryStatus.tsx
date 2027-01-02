@@ -4,13 +4,9 @@ import { openTracking } from "@/webview/components/repository/RemoteManager";
 import { Button } from "@/webview/components/ui/Button";
 import { BranchIcon } from "@/webview/components/ui/Icons";
 import { openRemoteAction } from "@/webview/lib/remote-actions";
-import {
-  confirmRepositoryAction,
-  repositoryState,
-  repositoryStateError,
-  requestRepositoryState,
-  sendRepositoryAction
-} from "@/webview/lib/repository-actions";
+import { confirmRepositoryAction, sendRepositoryAction } from "@/webview/lib/repository-actions";
+import { repositoryState, repositoryStateError } from "@/webview/lib/repository-state";
+import { requestRepositoryState } from "@/webview/lib/state-reads";
 import { selectedRepo } from "@/webview/lib/stores";
 import { format } from "@/webview/utils/format";
 

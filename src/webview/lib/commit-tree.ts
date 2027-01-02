@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 
 import type { TreeEntry } from "@/backend/types";
-import { requestPanelQuery } from "@/webview/lib/repository-actions";
+import { requestPanelQuery } from "@/webview/lib/queries";
 import { selectedRepo } from "@/webview/lib/stores";
 import { LazyTree } from "@/webview/utils/allFiles";
 

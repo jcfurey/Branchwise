@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ContextMenu } from "@/webview/components/ui/ContextMenu";
 import { Dialog } from "@/webview/components/ui/Dialog";
-import { closeContextMenu, openContentDialog, openContextMenu } from "@/webview/lib/actions";
+import { closeContextMenu, openContentDialog, openContextMenu } from "@/webview/lib/dialogs";
 import { contextMenu, dialog } from "@/webview/lib/stores";
 import type { ContextMenuEntry, ContextMenuState } from "@/webview/types";
 
