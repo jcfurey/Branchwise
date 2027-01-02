@@ -13,7 +13,10 @@ loading the same rows again, finding the signed commits among 3,000, hiding one 
 local/remote branches, and cancellation.
 It also lays out 10,000 rows with merges and a wide page of 1,000 tips whose parent lies beyond
 the page. The last case previews **Push All** with 25 branches one commit ahead of their
-upstreams, without contacting a remote. Each case runs three sequential samples.
+upstreams, without contacting a remote. Each case runs five sequential samples.
+The history page, the repository state, the conflict forecast and the three loads run twice: first
+without a commit-graph file, which a fresh clone does not have, and then with one. The fixture turns
+off Git's automatic maintenance, which could otherwise write that file between two samples.
 The default fixture has 53,158 commits (including the submodule commit),
 999 merges, 16 remote lanes, and 40 submodules.
 

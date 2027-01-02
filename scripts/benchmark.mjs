@@ -120,7 +120,7 @@ export {computeGraphLayout} from "./src/webview/graph/layout";`,
     assert.equal((await loadHistory(client, filter, 0)).entries.length, 100);
   const repositoryState = async () =>
     assert.equal((await loadRepositoryState(client)).head, "main");
-  // Every remote lane is ahead of main and merges cleanly.
+  // The lanes' commits are older than the forecast looks back, so this times finding that out.
   const conflictForecast = async () =>
     assert.deepEqual(await loadConflictForecast(client, { scope: "localAndRemote" }), []);
   await measure("historyPage", historyPage);
