@@ -35,6 +35,7 @@ code --install-extension branchwise.vsix --force
 | `src/strings/`               | The text the page shows, in English, as it is handed to the page    |
 | `src/extension/`             | The extension host: commands, the webview panel, watchers and diffs |
 | `src/webview/`               | The graph page, written in Preact and styled with Tailwind          |
+| `src/window/`                | The `branchwise` command, which shows that page in a browser window |
 | `tests/`                     | Vitest tests for the backend, the extension host and the webview    |
 | `tests-ext/`                 | Tests that drive the graph inside a real VS Code                    |
 | `l10n/`, `package.nls*.json` | Translations of the page and of the manifest                        |
@@ -76,4 +77,5 @@ Add a line under **Unreleased** in the [changelog](CHANGELOG.md) for anything a 
 - [VS Code UI tests](docs/testing.md): running one scenario, failure artifacts, and the
   minimum-version check.
 - [Graph performance](docs/performance.md): the benchmarks and what they measured.
+- [The graph beside Zed](docs/zed.md): the page in a browser window of its own, a prototype.
 - [Packaging and releases](docs/packaging.md): building a VSIX and publishing a release.

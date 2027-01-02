@@ -1033,5 +1033,8 @@
   "Columns": "列",
   "Columns to show in the graph. The graph and the message are always shown. You can also right-click the column headings.": "分支图中要显示的列。分支图和消息列始终显示。也可以右键单击列标题进行选择。",
   "Read-only": "只读",
-  "This window only shows the repository. Change it in your editor or a terminal.": "此窗口仅显示仓库。请在编辑器或终端中进行更改。"
+  "This window only shows the repository. Change it in your editor or a terminal.": "此窗口仅显示仓库。请在编辑器或终端中进行更改。",
+  "Zed's command-line tool was not found. Install it from Zed with “cli: install”.": "找不到 Zed 的命令行工具。请在 Zed 中通过“cli: install”安装。",
+  "Only the first {0} of {1} changed files are open.": "仅打开了 {1} 个已更改文件中的前 {0} 个。",
+  "Branchwise has stopped. Open its window again from your editor.": "Branchwise 已停止。请从编辑器中重新打开其窗口。"
 }

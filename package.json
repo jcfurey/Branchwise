@@ -42,8 +42,9 @@
   "main": "./out/extension.js",
   "scripts": {
     "clean": "node -e \"require('node:fs').rmSync('out', { recursive: true, force: true })\"",
-    "clean:all": "node -e \"const fs = require('node:fs'); for (const entry of ['out', 'tests-ext/out', '.vscode-test', 'test-results', ...fs.readdirSync('.').filter((name) => name.endsWith('.vsix'))]) fs.rmSync(entry, { recursive: true, force: true })\"",
+    "clean:all": "node -e \"const fs = require('node:fs'); for (const entry of ['out', 'window/out', 'tests-ext/out', '.vscode-test', 'test-results', ...fs.readdirSync('.').filter((name) => name.endsWith('.vsix'))]) fs.rmSync(entry, { recursive: true, force: true })\"",
     "compile": "pnpm run clean && node esbuild.js",
+    "compile:window": "node esbuild.js --production --window",
     "watch:esbuild": "node esbuild.js --watch",
     "watch:tsc": "tsc -p . --watch",
     "typecheck": "tsc -p . && tsc -p src/webview && tsc -p tests && tsc -p tests/webview && tsc -p tests-ext --noEmit",

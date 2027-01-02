@@ -1033,5 +1033,8 @@
   "None of the staged changes can be absorbed.": "Hazırlanan değişikliklerin hiçbiri commit'lere dağıtılamıyor.",
   "The fixup commits and the changes left staged would not add up to the staged changes, so nothing was changed.": "Düzeltme commit'leri ve hazırlama alanında kalan değişiklikler birlikte ilk hazırlanan içeriği oluşturmayacağı için hiçbir şey değiştirilmedi.",
   "Read-only": "Salt okunur",
-  "This window only shows the repository. Change it in your editor or a terminal.": "Bu pencere depoyu yalnızca gösterir. Depoyu düzenleyicinizde veya bir terminalde değiştirin."
+  "This window only shows the repository. Change it in your editor or a terminal.": "Bu pencere depoyu yalnızca gösterir. Depoyu düzenleyicinizde veya bir terminalde değiştirin.",
+  "Zed's command-line tool was not found. Install it from Zed with “cli: install”.": "Zed'in komut satırı aracı bulunamadı. Zed'de “cli: install” ile yükleyin.",
+  "Only the first {0} of {1} changed files are open.": "Değişen {1} dosyadan yalnızca ilk {0} tanesi açık.",
+  "Branchwise has stopped. Open its window again from your editor.": "Branchwise durdu. Penceresini düzenleyicinizden yeniden açın."
 }

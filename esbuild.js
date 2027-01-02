@@ -4,6 +4,8 @@
 //   node esbuild.js                development build: readable output with source maps
 //   node esbuild.js --production   minified, no source maps
 //   node esbuild.js --watch        rebuild whenever an input changes (combines with --production)
+//   node esbuild.js --window       also the `branchwise` command, which shows the page in a browser
+//                                  window of its own; it goes to window/out/ and is not packaged
 //
 // esbuild takes the @/ path mapping and the webview's Preact JSX settings from the tsconfig.json
 // nearest to each source file. Type errors do not stop the build; `pnpm run typecheck` reports them.
@@ -16,6 +18,7 @@ const postcss = require("postcss");
 
 const production = process.argv.includes("--production");
 const watch = process.argv.includes("--watch");
+const withWindow = process.argv.includes("--window");
 
 /** Paths in options and in reports are relative to the repository root, wherever this runs. */
 const root = __dirname;
@@ -24,7 +27,9 @@ const outputs = {
   extension: "out/extension.js",
   script: "out/web.min.js",
   // esbuild names the CSS that the script imports after the script.
-  stylesheet: "out/web.min.css"
+  stylesheet: "out/web.min.css",
+  // Not in out/, which is packaged whole.
+  window: "window/out/branchwise.js"
 };
 
 // Progress is printed in the form of the `$esbuild-watch` problem matcher, which the VS Code tasks
@@ -198,6 +203,18 @@ const webview = {
   plugins: [reporter("webview"), tailwind()]
 };
 
+/** The command that shows the page in a window of its own, without VS Code. */
+const windowCommand = {
+  ...shared,
+  entryPoints: ["src/window/main.ts"],
+  outfile: outputs.window,
+  platform: "node",
+  format: "cjs",
+  target: "es2024",
+  banner: { js: "#!/usr/bin/env node" },
+  plugins: [reporter("window")]
+};
+
 async function main() {
   if (production) {
     // out/ is packaged whole, so maps from an earlier development build must not stay behind.
@@ -213,12 +230,19 @@ async function main() {
       esbuild.context(webview)
     ]);
     contexts.set("extension", extensionContext).set("webview", webviewContext);
-    await Promise.all([extensionContext.watch(), webviewContext.watch()]);
+    if (withWindow) {
+      contexts.set("window", await esbuild.context(windowCommand));
+    }
+    await Promise.all([...contexts.values()].map((context) => context.watch()));
     return;
   }
   // The extension first; a failure ends the run before the webview is built.
   await esbuild.build(extension);
   await esbuild.build(webview);
+  if (withWindow) {
+    await esbuild.build(windowCommand);
+    await fs.promises.chmod(path.join(root, outputs.window), 0o755);
+  }
 }
 
 main().catch((error) => {

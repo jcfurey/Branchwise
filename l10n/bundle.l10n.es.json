@@ -1033,5 +1033,8 @@
   "None of the staged changes can be absorbed.": "No se puede absorber ninguno de los cambios preparados.",
   "The fixup commits and the changes left staged would not add up to the staged changes, so nothing was changed.": "Los commits de corrección y los cambios que quedarían preparados no reproducirían en conjunto los cambios preparados originales, por lo que no se modificó nada.",
   "Read-only": "Solo lectura",
-  "This window only shows the repository. Change it in your editor or a terminal.": "Esta ventana solo muestra el repositorio. Modifíquelo en su editor o en un terminal."
+  "This window only shows the repository. Change it in your editor or a terminal.": "Esta ventana solo muestra el repositorio. Modifíquelo en su editor o en un terminal.",
+  "Zed's command-line tool was not found. Install it from Zed with “cli: install”.": "No se encontró la herramienta de línea de comandos de Zed. Instálela desde Zed con «cli: install».",
+  "Only the first {0} of {1} changed files are open.": "Solo están abiertos los primeros {0} de {1} archivos modificados.",
+  "Branchwise has stopped. Open its window again from your editor.": "Branchwise se ha detenido. Vuelva a abrir su ventana desde el editor."
 }

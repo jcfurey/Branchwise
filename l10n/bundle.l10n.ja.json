@@ -1033,5 +1033,8 @@
   "None of the staged changes can be absorbed.": "ステージ済みの変更に取り込めるものはありません。",
   "The fixup commits and the changes left staged would not add up to the staged changes, so nothing was changed.": "修正コミットとステージに残す変更を合わせた結果が元のステージ済みの変更と一致しないため、何も変更しませんでした。",
   "Read-only": "読み取り専用",
-  "This window only shows the repository. Change it in your editor or a terminal.": "このウィンドウはリポジトリを表示するだけです。変更はエディターまたはターミナルで行ってください。"
+  "This window only shows the repository. Change it in your editor or a terminal.": "このウィンドウはリポジトリを表示するだけです。変更はエディターまたはターミナルで行ってください。",
+  "Zed's command-line tool was not found. Install it from Zed with “cli: install”.": "Zed のコマンドライン ツールが見つかりません。Zed で「cli: install」を実行してインストールしてください。",
+  "Only the first {0} of {1} changed files are open.": "変更された {1} 個のファイルのうち、最初の {0} 個だけを開いています。",
+  "Branchwise has stopped. Open its window again from your editor.": "Branchwise は終了しました。エディターからウィンドウをもう一度開いてください。"
 }

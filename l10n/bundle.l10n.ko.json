@@ -1033,5 +1033,8 @@
   "None of the staged changes can be absorbed.": "기존 커밋에 반영할 수 있는 스테이징된 변경 내용이 없습니다.",
   "The fixup commits and the changes left staged would not add up to the staged changes, so nothing was changed.": "수정 커밋과 스테이징 상태로 남을 변경 내용을 합한 결과가 원래 스테이징된 내용과 일치하지 않아 아무것도 변경하지 않았습니다.",
   "Read-only": "읽기 전용",
-  "This window only shows the repository. Change it in your editor or a terminal.": "이 창은 리포지토리를 보여 주기만 합니다. 변경은 편집기나 터미널에서 하세요."
+  "This window only shows the repository. Change it in your editor or a terminal.": "이 창은 리포지토리를 보여 주기만 합니다. 변경은 편집기나 터미널에서 하세요.",
+  "Zed's command-line tool was not found. Install it from Zed with “cli: install”.": "Zed의 명령줄 도구를 찾을 수 없습니다. Zed에서 “cli: install”로 설치하세요.",
+  "Only the first {0} of {1} changed files are open.": "변경된 파일 {1}개 중 처음 {0}개만 열려 있습니다.",
+  "Branchwise has stopped. Open its window again from your editor.": "Branchwise가 종료되었습니다. 편집기에서 창을 다시 여세요."
 }

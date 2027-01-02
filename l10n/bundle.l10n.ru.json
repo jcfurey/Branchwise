@@ -1033,5 +1033,8 @@
   "None of the staged changes can be absorbed.": "Ни одно изменение из индекса нельзя распределить по коммитам.",
   "The fixup commits and the changes left staged would not add up to the staged changes, so nothing was changed.": "Исправляющие коммиты и оставшиеся в индексе изменения вместе не воспроизводят исходное содержимое индекса, поэтому ничего не изменено.",
   "Read-only": "Только чтение",
-  "This window only shows the repository. Change it in your editor or a terminal.": "Это окно только показывает репозиторий. Изменяйте его в редакторе или терминале."
+  "This window only shows the repository. Change it in your editor or a terminal.": "Это окно только показывает репозиторий. Изменяйте его в редакторе или терминале.",
+  "Zed's command-line tool was not found. Install it from Zed with “cli: install”.": "Программа командной строки Zed не найдена. Установите её из Zed командой «cli: install».",
+  "Only the first {0} of {1} changed files are open.": "Открыты только первые {0} из {1} изменённых файлов.",
+  "Branchwise has stopped. Open its window again from your editor.": "Branchwise завершил работу. Откройте его окно снова из редактора."
 }
